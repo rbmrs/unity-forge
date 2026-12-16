@@ -1,0 +1,14 @@
+{
+  "name": "rbmrs",
+  "description": "Unity game-making kit for Claude Code.",
+  "owner": {
+    "name": "Rafael Moraes"
+  },
+  "plugins": [
+    {
+      "name": "unity-forge",
+      "source": "./",
+      "description": "Unity game kit: forge-game, forge-sound and forge-mobile skills, with the project template, art style guides and Freesound picker they use."
+    }
+  ]
+}

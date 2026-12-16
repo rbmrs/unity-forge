@@ -1,0 +1,37 @@
+# Unity's generated folders and build output, anchored to the repo root. Everything else is committed, every asset
+# with its .meta; binaries go through LFS (.gitattributes).
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emory[Cc]aptures/
+/[Bb]uild/
+/[Bb]uilds/
+# Unity regenerates these on every open; they hold machine paths
+/*.csproj
+/*.sln
+/*.slnx
+/*.suo
+/*.user
+/*.pidb
+/*.booproj
+/*.svd
+/*.pdb
+/*.mdb
+/*.opendb
+/*.VC.db
+/.vs/
+/.idea/
+/.vscode/
+/.consulo/
+/sysinfo.txt
+/crashlytics-build.properties
+/Assets/AssetStoreTools*
+# written by every player build and left behind when one fails (URP pulls in the performance-testing package)
+/Assets/Resources/PerformanceTestRun*
+__pycache__/
+*.pyc
+# secrets and Unity licence files, anywhere
+.env
+*.ulf
