@@ -13,8 +13,9 @@ sys.dont_write_bytecode = True       # no __pycache__ in the kit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bpy, bmesh
 import numpy as np
-from mathutils import kdtree
+from mathutils import Vector, kdtree
 import model_kit as kit
+import model_parts as parts
 
 RASTER = 1024
 PASS, WARN, FAIL, INFO = 'PASS', 'WARN', 'FAIL', 'INFO'
@@ -121,6 +122,70 @@ def normal_deviation(obj):
 
 
 silhouette_iou = kit.silhouette_iou
+
+
+def cutout_alphas(obj, materials):
+    """{slot index: (alpha mip pyramid, cutoff)} for the object's alpha-clip slots (cutout leaves, grilles). Each level
+    is the one before box-filtered 2 x 2, as mipmaps are."""
+    out = {}
+    for i, m in enumerate(obj.data.materials):
+        found = materials.get(m.name) if m else None
+        if found and found[0].get('alpha_clip') and found[0].get('base_map'):
+            img = kit.load_image(os.path.join(found[1], found[0]['base_map']))
+            if img.shape[2] >= 4:
+                pyr = [img[..., 3].astype(np.float32)]
+                while min(pyr[-1].shape) > 1:
+                    a = pyr[-1]
+                    h, w = a.shape[0] // 2 * 2, a.shape[1] // 2 * 2
+                    pyr.append(a[:h, :w].reshape(h // 2, 2, w // 2, 2).mean(axis=(1, 3)))
+                out[i] = (pyr, float(found[0].get('cutoff', 0.5)))
+    return out
+
+
+def outline(obj, axes, lo, span, px, alphas):
+    """The filled outline of a mesh seen along one axis, as rendered at `px` pixels: a cutout triangle counts only
+    where its texture's alpha, box-filtered to the size the triangle has on screen (the mip a GPU would pick), passes
+    the cutoff. A distant leaf card is a blob, not its leaves."""
+    co, uv, mi, _ = kit.mesh_arrays(obj.data)
+    p2 = (co[..., list(axes)] - lo[list(axes)]) / span
+    cut = np.array([m in alphas for m in mi]) if alphas and uv is not None else np.zeros(len(co), bool)
+    mask = kit.raster_uv(p2[~cut], px)[0] > 0 if (~cut).any() else np.zeros((px, px), bool)
+    for t in np.where(cut)[0]:
+        count, at, _ = kit.raster_uv(p2[t:t + 1], px, attr=uv[t:t + 1])
+        hit = count > 0
+        if not hit.any():
+            continue
+        pyr, cutoff = alphas[mi[t]]
+        h0, w0 = pyr[0].shape
+        uv_area = abs(float(kit.uv_area(uv[t:t + 1])[0])) * h0 * w0          # texels
+        tpp = math.sqrt(uv_area / max(int(hit.sum()), 1))                     # texels per screen pixel
+        alpha = pyr[min(len(pyr) - 1, max(0, int(math.floor(math.log2(max(tpp, 1.0))))))]
+        h, w = alpha.shape
+        u = at[hit]
+        x = np.clip((u[:, 0] % 1.0 * w).astype(int), 0, w - 1)
+        y = np.clip((u[:, 1] % 1.0 * h).astype(int), 0, h - 1)
+        sub = np.zeros_like(hit)
+        sub[hit] = alpha[y, x] >= cutoff
+        mask |= sub
+    return mask
+
+
+def silhouette_iou_cut(a, b, px, materials):
+    """silhouette_iou with cutout materials drawn by their alpha (what a player sees of a leaf card)."""
+    al, bl = cutout_alphas(a, materials), cutout_alphas(b, materials)
+    if not al and not bl:
+        return silhouette_iou(a, b, px)
+    ca, cb = kit.mesh_arrays(a.data)[0].reshape(-1, 3), kit.mesh_arrays(b.data)[0].reshape(-1, 3)
+    lo = np.minimum(ca.min(0), cb.min(0))
+    hi = np.maximum(ca.max(0), cb.max(0))
+    span = float(max(hi - lo)) or 1.0
+    worst = 1.0
+    for axes in ((0, 2), (1, 2), (0, 1)):
+        ma, mb = outline(a, axes, lo, span, px, al), outline(b, axes, lo, span, px, bl)
+        union = (ma | mb).sum()
+        if union:
+            worst = min(worst, float((ma & mb).sum()) / float(union))
+    return worst
 
 
 def texture_checks(R, mside, folder, cls, platform, mode, cover=None):
@@ -256,6 +321,95 @@ def style_gate(R, stamp, a, what=''):
                 '' if stamp == now else (what or 'made under another Docs/ModelStyle.json') + ': run models.py restyle')
 
 
+def surface_gates(R, lod0, found_materials, side, cls, mode, platform, built, a, label=''):
+    """G9 to G16 and G23 on one mesh and the material sidecars of its slots (UVs, textures, style)."""
+    A = {'materials': found_materials}
+    slots = [m.name if m else '' for m in lod0.data.materials]
+    co, uv, mi, pi = kit.mesh_arrays(lod0.data)
+    R.check('G9', 'UV0', uv is not None, 'present' if uv is not None else 'none', 'present')
+    lm = len(lod0.data.uv_layers) >= 2 or side.get('lightmap_uv') == 'generate' or not side.get('static', True)
+    R.check('G9', 'lightmap UVs', lm, 'UV1' if len(lod0.data.uv_layers) >= 2 else side.get('lightmap_uv', 'none'), 'UV1 or generated on import')
+    target = kit.texel_density(kit.load_style(a.get('game')), platform) if a.get('game') else (side.get('texel_density_target') or 512.0) * (0.5 if platform == 'mobile' and side.get('platform') != 'mobile' else 1.0)
+    if uv is not None:
+        islands = kit.uv_islands(lod0.data)
+        area = kit.tri_area(co)
+        ua = kit.uv_area(uv)
+        for si, slot in enumerate(slots):
+            found = A['materials'].get(slot)
+            if not found:
+                continue
+            mside, mfolder = found
+            kind = mside.get('kind', 'unique')
+            sel = mi == si
+            cover = None
+            if kind == 'palette':
+                R.add('G10', 'UVs', INFO, 'palette', '', f'{slot}: corners sit on swatches; overlap, stretch and density do not apply')
+            else:
+                zero = int(((ua < 1e-12) & (area > 1e-8) & sel).sum())
+                R.check('G9', 'zero-area UV faces', zero == 0, zero, '0', slot, soft=not built)
+                ok = sel & (area > 1e-10) & (ua > 1e-12)
+                if kind == 'unique':
+                    count, _, idimg = kit.raster_uv(uv[sel], RASTER, ids=islands[pi[sel]])
+                    cover = count > 0
+                    over = float((count > 1).sum()) / max(int(cover.sum()), 1)
+                    R.check('G10', 'UV overlap', over <= 0.005, f'{over * 100:.2f}% of covered texels', '<= 0.5%', slot, soft=not built)
+                    inside = float(uv[sel].min()) >= -1e-4 and float(uv[sel].max()) <= 1 + 1e-4
+                    R.check('G11', 'UVs inside 0..1', inside, f'{float(uv[sel].min()):.3f}..{float(uv[sel].max()):.3f}', '0..1', slot, soft=not built)
+                    clash = np.zeros(idimg.shape, bool)
+                    for dy in range(-3, 4):
+                        for dx in range(-3, 4):
+                            if (dx or dy) and dx * dx + dy * dy <= 9:
+                                other = np.roll(idimg, (dy, dx), (0, 1))
+                                clash |= (idimg >= 0) & (other >= 0) & (idimg != other)
+                    R.check('G11', 'island padding', int(clash.sum()) == 0, f'{int(clash.sum())} texels closer than 4 px', '0 at 1024 px', slot, soft=not built)
+                if ok.any():
+                    ratio = ua[ok] / area[ok]
+                    order = np.argsort(ratio)
+                    cum = np.cumsum(area[ok][order])
+                    med = ratio[order][np.searchsorted(cum, cum[-1] / 2)]
+                    good = float(area[ok][(ratio >= med * 0.5) & (ratio <= med * 2)].sum() / area[ok].sum())
+                    R.check('G12', 'UV stretch', good >= 0.95, f'{good * 100:.1f}% of area within 0.5-2x median', '>= 95%', slot, soft=not built)
+                    px = mside.get('size_px') or 1024
+                    tile = mside.get('tiling', [1, 1])[0] if kind != 'unique' else 1.0
+                    imp = min(px, mside.get('max_px_mobile' if platform == 'mobile' else 'max_px_pc', px))
+                    td = imp * tile * math.sqrt(float(med))
+                    cap = kit.TEXTURE_PX[cls][1 if platform == 'mobile' else 0]
+                    lo_k, hi_k = (0.7, 2.0 if cls == 'hero_prop' else 1.42) if kind == 'unique' else (0.8, 1.25)
+                    r = td / target
+                    capped = r < lo_k and imp >= cap
+                    floor = r > hi_k and imp <= 128
+                    R.check('G13', 'texel density', lo_k <= r <= hi_k or capped or floor, f'{td:.0f} px/m ({r:.2f}x)',
+                            f'{lo_k}-{hi_k}x of {target:.0f}', slot + (' (at the class texture cap)' if capped else ''), soft=not built)
+                    if kind == 'unique':
+                        tds = []
+                        for isl in np.unique(islands[pi[ok]]):
+                            k = ok & (islands[pi] == isl)
+                            if area[k].sum() > 0.002 * area[ok].sum():
+                                tds.append(math.sqrt(float(ua[k].sum() / area[k].sum())))
+                        cv = float(np.std(tds) / np.mean(tds)) if len(tds) > 1 else 0.0
+                        R.check('G13', 'density spread', cv <= 0.15, f'CV {cv:.2f} over {len(tds)} islands', '<= 0.15', slot, soft=not built)
+            alb = texture_checks(R, mside, mfolder, cls, platform, mode, cover if cover is not None and mside.get('size_px') == RASTER else None)
+            # G16 baked light: up-facing against down-facing albedo of the scan as it came (normalise measured it
+            # before the restyle, whose height gradient lightens tops on purpose); older sidecars: the file
+            if not built and alb is not None and kind == 'unique' and uv is not None:
+                ratio, what = mside.get('source_light'), 'source'
+                if ratio is None and 'source_light' not in mside:
+                    ratio, what = kit.up_down_light(alb, co, uv, sel), 'file'
+                if ratio is not None:
+                    R.check('G16', 'baked light in albedo', ratio <= 1.3, f'up/down luminance {ratio:.2f} ({what})', '<= 1.3', slot, soft=True)
+                else:
+                    R.add('G16', 'baked light in albedo', INFO, 'n/a', '', 'too little up- or down-facing area to compare')
+            if alb is not None and kind != 'palette':
+                scover = None
+                if kind == 'unique':
+                    suv = uv[sel] % 1.0 if float(uv[sel].max()) > 1.001 or float(uv[sel].min()) < -0.001 else uv[sel]
+                    scover = kit.raster_uv(suv, kit.STATS_PX)[0] > 0
+                style_measured(R, alb, scover, slot, a, mode, not built or (mside.get('origin') or {}).get('type') == 'download')
+            if a.get('game') and mside.get('style_hash') != kit.style_hash(kit.load_style(a['game'])):
+                style_gate(R, mside.get('style_hash'), a, f'{slot}: material made under another profile')
+
+
+
 def gate_asset(sidecar, a):
     kit.reset()
     A = kit.load_asset(sidecar)
@@ -346,88 +500,7 @@ def gate_asset(sidecar, a):
     R.check('G17', 'material slots', 0 < len(slots) <= kit.MATERIAL_SLOTS[cls] and all(slots), len(slots), f'1..{kit.MATERIAL_SLOTS[cls]}')
     missing = [s for s in slots if not A['materials'].get(s)]
     R.check('G17', 'material sidecars', not missing, 'all found' if not missing else f'missing {missing}', 'M_<slot>.material.json')
-    co, uv, mi, pi = kit.mesh_arrays(lod0.data)
-    R.check('G9', 'UV0', uv is not None, 'present' if uv is not None else 'none', 'present')
-    lm = len(lod0.data.uv_layers) >= 2 or side.get('lightmap_uv') == 'generate' or not side.get('static', True)
-    R.check('G9', 'lightmap UVs', lm, 'UV1' if len(lod0.data.uv_layers) >= 2 else side.get('lightmap_uv', 'none'), 'UV1 or generated on import')
-    target = kit.texel_density(kit.load_style(a.get('game')), platform) if a.get('game') else (side.get('texel_density_target') or 512.0) * (0.5 if platform == 'mobile' and side.get('platform') != 'mobile' else 1.0)
-    if uv is not None:
-        islands = kit.uv_islands(lod0.data)
-        area = kit.tri_area(co)
-        ua = kit.uv_area(uv)
-        for si, slot in enumerate(slots):
-            found = A['materials'].get(slot)
-            if not found:
-                continue
-            mside, mfolder = found
-            kind = mside.get('kind', 'unique')
-            sel = mi == si
-            cover = None
-            if kind == 'palette':
-                R.add('G10', 'UVs', INFO, 'palette', '', f'{slot}: corners sit on swatches; overlap, stretch and density do not apply')
-            else:
-                zero = int(((ua < 1e-12) & (area > 1e-8) & sel).sum())
-                R.check('G9', 'zero-area UV faces', zero == 0, zero, '0', slot, soft=not built)
-                ok = sel & (area > 1e-10) & (ua > 1e-12)
-                if kind == 'unique':
-                    count, _, idimg = kit.raster_uv(uv[sel], RASTER, ids=islands[pi[sel]])
-                    cover = count > 0
-                    over = float((count > 1).sum()) / max(int(cover.sum()), 1)
-                    R.check('G10', 'UV overlap', over <= 0.005, f'{over * 100:.2f}% of covered texels', '<= 0.5%', slot, soft=not built)
-                    inside = float(uv[sel].min()) >= -1e-4 and float(uv[sel].max()) <= 1 + 1e-4
-                    R.check('G11', 'UVs inside 0..1', inside, f'{float(uv[sel].min()):.3f}..{float(uv[sel].max()):.3f}', '0..1', slot, soft=not built)
-                    clash = np.zeros(idimg.shape, bool)
-                    for dy in range(-3, 4):
-                        for dx in range(-3, 4):
-                            if (dx or dy) and dx * dx + dy * dy <= 9:
-                                other = np.roll(idimg, (dy, dx), (0, 1))
-                                clash |= (idimg >= 0) & (other >= 0) & (idimg != other)
-                    R.check('G11', 'island padding', int(clash.sum()) == 0, f'{int(clash.sum())} texels closer than 4 px', '0 at 1024 px', slot, soft=not built)
-                if ok.any():
-                    ratio = ua[ok] / area[ok]
-                    order = np.argsort(ratio)
-                    cum = np.cumsum(area[ok][order])
-                    med = ratio[order][np.searchsorted(cum, cum[-1] / 2)]
-                    good = float(area[ok][(ratio >= med * 0.5) & (ratio <= med * 2)].sum() / area[ok].sum())
-                    R.check('G12', 'UV stretch', good >= 0.95, f'{good * 100:.1f}% of area within 0.5-2x median', '>= 95%', slot, soft=not built)
-                    px = mside.get('size_px') or 1024
-                    tile = mside.get('tiling', [1, 1])[0] if kind != 'unique' else 1.0
-                    imp = min(px, mside.get('max_px_mobile' if platform == 'mobile' else 'max_px_pc', px))
-                    td = imp * tile * math.sqrt(float(med))
-                    cap = kit.TEXTURE_PX[cls][1 if platform == 'mobile' else 0]
-                    lo_k, hi_k = (0.7, 2.0 if cls == 'hero_prop' else 1.42) if kind == 'unique' else (0.8, 1.25)
-                    r = td / target
-                    capped = r < lo_k and imp >= cap
-                    floor = r > hi_k and imp <= 128
-                    R.check('G13', 'texel density', lo_k <= r <= hi_k or capped or floor, f'{td:.0f} px/m ({r:.2f}x)',
-                            f'{lo_k}-{hi_k}x of {target:.0f}', slot + (' (at the class texture cap)' if capped else ''), soft=not built)
-                    if kind == 'unique':
-                        tds = []
-                        for isl in np.unique(islands[pi[ok]]):
-                            k = ok & (islands[pi] == isl)
-                            if area[k].sum() > 0.002 * area[ok].sum():
-                                tds.append(math.sqrt(float(ua[k].sum() / area[k].sum())))
-                        cv = float(np.std(tds) / np.mean(tds)) if len(tds) > 1 else 0.0
-                        R.check('G13', 'density spread', cv <= 0.15, f'CV {cv:.2f} over {len(tds)} islands', '<= 0.15', slot, soft=not built)
-            alb = texture_checks(R, mside, mfolder, cls, platform, mode, cover if cover is not None and mside.get('size_px') == RASTER else None)
-            # G16 baked light: up-facing against down-facing albedo of the scan as it came (normalise measured it
-            # before the restyle, whose height gradient lightens tops on purpose); older sidecars: the file
-            if not built and alb is not None and kind == 'unique' and uv is not None:
-                ratio, what = mside.get('source_light'), 'source'
-                if ratio is None and 'source_light' not in mside:
-                    ratio, what = kit.up_down_light(alb, co, uv, sel), 'file'
-                if ratio is not None:
-                    R.check('G16', 'baked light in albedo', ratio <= 1.3, f'up/down luminance {ratio:.2f} ({what})', '<= 1.3', slot, soft=True)
-                else:
-                    R.add('G16', 'baked light in albedo', INFO, 'n/a', '', 'too little up- or down-facing area to compare')
-            if alb is not None and kind != 'palette':
-                scover = None
-                if kind == 'unique':
-                    suv = uv[sel] % 1.0 if float(uv[sel].max()) > 1.001 or float(uv[sel].min()) < -0.001 else uv[sel]
-                    scover = kit.raster_uv(suv, kit.STATS_PX)[0] > 0
-                style_measured(R, alb, scover, slot, a, mode, not built or (mside.get('origin') or {}).get('type') == 'download')
-            if a.get('game') and mside.get('style_hash') != kit.style_hash(kit.load_style(a['game'])):
-                style_gate(R, mside.get('style_hash'), a, f'{slot}: material made under another profile')
+    surface_gates(R, lod0, A['materials'], side, cls, mode, platform, built, a)
 
     # G18 colliders
     ctypes = [c['type'] for c in side.get('colliders', [])]
@@ -437,8 +510,21 @@ def gate_asset(sidecar, a):
     else:
         cl = np.min([kit.bounds(c)[0] for c in cols], axis=0)
         ch = np.max([kit.bounds(c)[1] for c in cols], axis=0)
-        err = max(max(abs(cl[i] - lo[i]), abs(ch[i] - hi[i])) / max(dims[i], 0.4) for i in range(3))
-        R.check('G18', 'collider fits', err <= 0.05, f'{err * 100:.1f}% off the render bounds', '<= 5%')
+        if side.get('tree'):
+            # a tree's collider is its trunk only (branches and leaves let things through): inside the mesh, standing
+            # on the trunk's base
+            out = max(max(lo[i] - cl[i], ch[i] - hi[i], 0) for i in range(3))
+            R.check('G18', 'collider on the trunk', out <= 0.01 and abs(cl[2] - lo[2]) <= 0.05,
+                    f'{out * 1000:.0f} mm outside, base {abs(cl[2] - lo[2]) * 1000:.0f} mm off', 'inside, from the base')
+            # no wider than 1.5 x the trunk between 0.3 and 1.3 m up (a collider round the crown blocks the player)
+            co0 = kit.mesh_arrays(lod0.data)[0].reshape(-1, 3)
+            band = co0[(co0[:, 2] >= lo.z + 0.3) & (co0[:, 2] <= lo.z + 1.3)]
+            trunk = float(max(np.ptp(band[:, 0]), np.ptp(band[:, 1]))) if len(band) else 0.0
+            width = float(max(ch[0] - cl[0], ch[1] - cl[1]))
+            R.check('G18', 'collider width', trunk > 0 and width <= 1.5 * trunk, f'{width:.2f} m (trunk {trunk:.2f} m)', '<= 1.5x the trunk')
+        else:
+            err = max(max(abs(cl[i] - lo[i]), abs(ch[i] - hi[i])) / max(dims[i], 0.4) for i in range(3))
+            R.check('G18', 'collider fits', err <= 0.05, f'{err * 100:.1f}% off the render bounds', '<= 5%')
         for c, ty in zip(cols, ctypes):
             n = kit.tri_count(c)
             limit = 255 if ty == 'convex' else max(64, int(0.05 * m0['tris'])) if ty == 'mesh' else 12
@@ -456,8 +542,9 @@ def gate_asset(sidecar, a):
     # G21 LOD silhouettes at their switch size
     for i in range(1, len(lods)):
         px = int(min(512, max(48, side['lods'][i - 1]['screen'] * 1080)))
-        iou = silhouette_iou(lod0, lods[i], px)
-        R.check('G21', f'LOD{i} silhouette', iou >= 0.92, f'IoU {iou:.3f} at {px} px', '>= 0.92')
+        iou = silhouette_iou_cut(lod0, lods[i], px, A['materials'])
+        R.check('G21', f'LOD{i} silhouette', iou >= 0.92, f'IoU {iou:.3f} at {px} px', '>= 0.92',
+                'cutouts by their alpha' if cutout_alphas(lod0, A['materials']) else '')
     # G24 what the budget cut did to a download's LOD0 (measured in normalise against the source as it came)
     src = side.get('source')
     if not built and src:
@@ -471,6 +558,231 @@ def gate_asset(sidecar, a):
         R.add('G24', 'LOD0 against source', INFO, 'not measured', '', 'made before v1.1: get it again')
     style_gate(R, side.get('style_hash'), a)
     R.add('G20', 'visual', INFO, 'read the contact sheet', '', 'Blockers / Majors / Minors, at least one fix pass')
+    return R
+
+
+# --- assets with moving parts: M1 to M6, then the G gates on the parts ----------------------------------------------
+
+def worst_part(values):
+    """[(part, value)] -> (worst value, 'part' or '')."""
+    if not values:
+        return 0.0, ''
+    p, v = max(values, key=lambda x: x[1])
+    return v, p
+
+
+def gate_assembly(sidecar, a):
+    kit.reset()
+    A = parts.load_assembly(sidecar)
+    side, objs, root = A['side'], A['objects'], A['root']
+    cls = a.get('class') or side['class']
+    mode = a.get('mode') or side['mode']
+    platform = a.get('platform') or side['platform']
+    built = side.get('origin', {}).get('type') == 'built'
+    prows = side.get('parts', [])
+    R = Report(f"{side['kit']}/{side['name']}  (assembly {side['assembly']}: {len(prows)} parts, {cls}, {mode}, {platform}, "
+               f"{'built' if built else 'download'})")
+    want = [side.get('root', '')] + [p['node'] for p in prows] + [r['object'] for p in prows for r in p['lods']] + \
+           [c['object'] for p in prows for c in p['colliders']] + [s['node'] for s in side.get('sockets', [])]
+    missing = sorted({n for n in want if n not in objs})
+    R.check('G19', 'objects in the FBX', not missing, 'all found' if not missing else ', '.join(missing[:5]),
+            f'{len(set(want))} named in the sidecar')
+    if missing or root is None:
+        return R
+    inv = root.matrix_world.inverted()
+
+    # M1: every child at rest: rotation 0, scale 1; meshes and colliders sit on their part's origin
+    rot, sca, off = [], [], []
+    for o in objs.values():
+        if o is root:
+            continue
+        _, q, sc = o.matrix_local.decompose()
+        rot.append((o.name, math.degrees(q.angle) if q.angle <= math.pi else 360 - math.degrees(q.angle)))
+        sca.append((o.name, max(abs(x - 1) for x in sc)))
+        if o.type == 'MESH':
+            off.append((o.name, o.matrix_local.to_translation().length))
+    _, rq, rs = root.matrix_world.decompose()
+    rot.append((root.name + ' (root, world)', min(math.degrees(rq.angle), 360 - math.degrees(rq.angle))))
+    sca.append((root.name + ' (root, world)', max(abs(x - 1) for x in rs)))
+    v, n = worst_part(rot)
+    R.check('M1', 'child rotations 0', v <= 0.01, f'{v:.3f} deg', '<= 0.01 deg', n if v > 0.01 else f'{len(rot)} nodes')
+    v, n = worst_part(sca)
+    R.check('M1', 'child scales 1', v <= 1e-4, f'{v:.5f}', '<= 0.0001', n if v > 1e-4 else '')
+    v, n = worst_part(off)
+    R.check('M1', 'meshes on their part', v <= 1e-4, f'{v * 1000:.2f} mm', '0: no offset under the part', n if v > 1e-4 else '')
+    piv = []
+    for p in prows:
+        got = inv @ objs[p['node']].matrix_world.to_translation()
+        piv.append((p['name'], (got - Vector(p['pivot'])).length))
+    v, n = worst_part(piv)
+    R.check('M1', 'part origins as designed', v <= 0.001, f'{v * 1000:.2f} mm', '<= 1 mm', n)
+
+    def lod0_of(p):
+        return [objs[r['object']] for r in p['lods'] if r['level'] == 0]
+
+    # M2 pivots, M3 wheel run-out
+    hinges = [p for p in prows if p['role'] == 'hinge']
+    wheels = [p for p in prows if p['role'] == 'wheel']
+    for p in hinges:
+        d = parts.hinge_offset(lod0_of(p), p['axis'], p.get('knuckle', 0.0))
+        R.check('M2', f"pivot on hinge: {p['name']}", d <= parts.PIVOT_TOL, f'{d * 1000:.2f} mm from the hinge corner',
+                '<= 1 mm' + (f" (knuckle {p['knuckle'] * 1000:.0f} mm)" if p.get('knuckle') else ''))
+    for p in wheels:
+        d, run, radius = parts.wheel_runout(lod0_of(p), p['axis'])
+        R.check('M2', f"pivot on axle: {p['name']}", d <= parts.PIVOT_TOL, f'{d * 1000:.2f} mm', '<= 1 mm', f'radius {radius:.3f} m')
+        worst, at = run, 0
+        for r in p['lods']:                          # every level: a reduced wheel that wobbles shows at distance too
+            o = objs.get(r['object'])
+            if o is not None:
+                _, rr, _ = parts.wheel_runout([o], p['axis'])
+                if rr > worst:
+                    worst, at = rr, r['level']
+        R.check('M3', f"wheel run-out: {p['name']}", worst <= parts.RUNOUT_TOL, f'{worst * 1000:.2f} mm (worst LOD{at})', '<= 1 mm, every LOD')
+    if not hinges and not wheels:
+        R.add('M2', 'pivots', INFO, 'no hinge or wheel', '', '')
+
+    # M4 colliders
+    need = [p for p in prows if p['role'] in ('shell', 'hinge')]
+    bare = [p['name'] for p in need if not p['colliders']]
+    R.check('M4', 'colliders present', not bare and any(p['colliders'] for p in prows),
+            'every shell and hinge' if not bare else f'none on {", ".join(bare)}', '>= 1 per shell and hinge')
+    worst_tris = []
+    over, under = [], []
+    for p in prows:
+        cols = [objs[c['object']] for c in p['colliders']]
+        for c, row in zip(cols, p['colliders']):
+            n = kit.tri_count(c)
+            limit = parts.CONVEX_MAX if row['type'] == 'convex' else 12
+            worst_tris.append((f"{c.name} ({row['type']}, {n} tris)", n / limit))
+        if not cols:
+            continue
+        lo, hi = kit.bounds(baked := parts.baked_copy(lod0_of(p), p['name'] + '_fit'))
+        bpy.data.objects.remove(baked, do_unlink=True)
+        cb = parts.baked_copy(cols, p['name'] + '_colfit')
+        cl, ch = kit.bounds(cb)
+        bpy.data.objects.remove(cb, do_unlink=True)
+        dims = hi - lo
+        for i in range(3):
+            span = max(dims[i], 0.4)
+            over.append((p['name'], max(lo[i] - cl[i], ch[i] - hi[i], 0) / span))
+            under.append((p['name'], max(cl[i] - lo[i], hi[i] - ch[i], 0) / span))
+    v, n = worst_part(worst_tris)
+    R.check('M4', 'collider triangles', v <= 1.0, n or 'none', 'convex <= 255, box 12')
+    v, n = worst_part(over)
+    R.check('M4', 'colliders inside the mesh', v <= 0.05, f'{v * 100:.1f}% past the render bounds', '<= 5%', n)
+    v, n = worst_part(under)
+    R.check('M4', 'colliders cover the mesh', v <= 0.05, f'{v * 100:.1f}% short of the render bounds', '<= 5%',
+            n + (' (handles and trim need no collision)' if v > 0.05 else ''), soft=True)
+
+    # M5 materials
+    used = {}
+    per = []
+    for p in prows:
+        ms = {m.name for o in lod0_of(p) for m in o.data.materials if m}
+        per.append((p['name'], len(ms)))
+        for m in ms:
+            used.setdefault(m, []).append(p['name'])
+    own = sorted(m for m in used if m.startswith(f"{side['kit']}_{side['name']}"))
+    shared = sorted(m for m in used if m not in own)
+    ob, sb = side.get('own_budget', parts.MATERIAL_BUDGET_DEFAULT), side.get('shared_budget', 0)
+    R.check('M5', 'own materials at LOD0', 0 < len(own) <= ob, f"{len(own)}: {', '.join(own)}", f'<= {ob} (atlas, glass, lights)')
+    R.check('M5', 'shared kit materials', len(shared) <= sb, f"{len(shared)}: {', '.join(shared) or 'none'}", f'<= {sb} (tiling, trim)')
+    v, n = worst_part(per)
+    R.check('M5', 'slots per part', v <= 1, int(v), '1', n if v > 1 else '')
+    for slot, found in A['materials'].items():
+        if not found:
+            continue
+        ms = found[0]
+        if slot.endswith('Glass'):
+            R.check('M5', 'glass transparent', ms.get('surface') == 'transparent', ms.get('surface', 'opaque'), 'transparent', slot)
+        if slot.endswith('Lights'):
+            R.check('M5', 'lights emissive', bool(ms.get('emission_map')), ms.get('emission_map') or 'no emission map', 'emission map', slot)
+    gone = [p['name'] for p in prows if p['role'] in ('interior', 'glass') and p['until'] >= len(side['lods']) - 1 and len(side['lods']) > 1]
+    R.check('M5', 'interior and glass drop out', not gone, 'by the last LOD' if not gone else ', '.join(gone), 'not in the last LOD')
+
+    # M6 the sweep, read back from the file
+    level0 = {o.name: o for o in parts.level_objects(A, 0)}
+    for p in hinges:
+        moving = parts.subtree_rows(side, p['node'])
+        mov = [o for q in moving for o in lod0_of(q)]
+        rest = [o for n, o in level0.items() if o not in mov]
+        mw = root.matrix_world
+        pivot = mw @ Vector(p['pivot'])
+        axis = (mw.to_3x3() @ Vector(p['axis'])).normalized()
+        s = parts.sweep(parts.tris_world(mov), parts.tris_world(rest), pivot, axis, p['open'] - p['closed'], sign=p['sign'])
+        R.check('M6', f"opens clear: {p['name']}", not s['hits'],
+                f"{s['steps']} steps of {s['step']} deg to {p['sign'] * (p['open'] - p['closed']):+.0f} deg" + (f", touches at {s['hits'][:4]}" if s['hits'] else ', no overlap'),
+                f"0 overlaps, <= {parts.SWEEP_MM * 1000:.0f} mm a step")
+        tw = p.get('towards') or []
+        if tw:
+            d = float(np.dot(p['open_dir'], tw))
+            R.check('M6', f"opens toward: {p['name']}", d > 0, f"open_dir {p['open_dir']}", f'toward {tw}')
+    if not hinges:
+        R.add('M6', 'opens clear', INFO, 'no hinge', '', '')
+
+    # the G gates on the parts: topology per part, surfaces on LOD0 as one, LODs on the level totals
+    topo = {k: [] for k in ('multi', 'border', 'loose', 'zero', 'doubles', 'flipped', 'inside_out', 'dev', 'razor')}
+    for p in prows:
+        for o in lod0_of(p):
+            t = topology(o)
+            for k in ('multi', 'border', 'loose', 'zero', 'doubles', 'flipped'):
+                topo[k].append((p['name'], t[k]))
+            if t['volume'] is not None:
+                topo['inside_out'].append((p['name'], 1 if t['volume'] <= 0 else 0))
+            if built and side.get('shading') == 'weighted' and p['role'] not in ('glass', 'lights'):
+                topo['dev'].append((p['name'], normal_deviation(o)))
+                topo['razor'].append((p['name'], t['razor'] / max(t['hard'], 1)))
+    for k, gate, title, limit in (('multi', 'G6', 'edges with 3+ faces', 0), ('border', 'G6', 'open borders', 0),
+                                  ('loose', 'G6', 'loose verts and edges', 0), ('zero', 'G6', 'zero-area faces', 0),
+                                  ('doubles', 'G6', 'doubles in a shell', 0), ('flipped', 'G7', 'flipped faces', 0),
+                                  ('inside_out', 'G7', 'normals point out', 0)):
+        v, n = worst_part(topo[k])
+        total = sum(x for _, x in topo[k])
+        R.check(gate, title, total <= limit, total, '0 in every part', n if total else f'{len(topo[k])} meshes',
+                soft=(k in ('border', 'doubles') and not built))
+    if topo['dev']:
+        v, n = worst_part(topo['dev'])
+        R.check('G7', 'flat faces shade flat', v <= 5.0, f'{v:.1f} deg', '<= 5 deg', n)
+        v, n = worst_part(topo['razor'])
+        R.check('G8', 'unchamfered edges', v <= 0.05, f'{v * 100:.1f}% of hard edges', '<= 5% per part', n)
+
+    lod0 = parts.baked_copy(list(level0.values()), 'assembly_lod0')
+    lo, hi = kit.bounds(lod0)
+    dims = [hi[i] - lo[i] for i in range(3)]
+    smin, smax = kit.SIZE_M[cls]
+    R.check('G3', 'real-world size', smin <= max(dims) <= smax, f'{fmt(dims)} m', f'longest {smin}-{smax} m ({cls})')
+    want = side.get('size_m') or []
+    if want:
+        tol = max(0.002, 0.005 * max(want))
+        err = max(abs(d - w) for d, w in zip(sorted(dims), sorted(want)))
+        R.check('G3', 'size as specified', err <= tol, f'{err * 1000:.1f} mm off {fmt(want)}', f'<= {tol * 1000:.1f} mm')
+    budget = kit.tri_budget(cls, mode, platform)
+    tris = [sum(kit.tri_count(o) for o in parts.level_objects(A, i)) for i in range(len(side['lods']))]
+    R.check('G4', 'triangles LOD0', tris[0] <= budget, tris[0], f'<= {budget} (all parts)')
+    need_lv = kit.LOD_LEVELS[cls] if tris[0] >= kit.LOD_MIN_TRIS else 0
+    R.check('G5', 'LOD levels', len(tris) - 1 >= need_lv, f"{len(tris) - 1} reduced ({'/'.join(map(str, tris))})", f'>= {need_lv}')
+    for i in range(1, len(tris)):
+        r = tris[i] / max(tris[i - 1], 1)
+        R.check('G5', f'LOD{i} reduction', r <= 0.55, f'{r:.2f} of LOD{i - 1}', '<= 0.55')
+    slots = sorted({m.name for o in level0.values() for m in o.data.materials if m})
+    missing = [x for x in slots if not A['materials'].get(x)]
+    R.check('G17', 'material sidecars', not missing, 'all found' if not missing else f'missing {missing}', 'M_<slot>.material.json')
+    surface_gates(R, lod0, A['materials'], side, cls, mode, platform, built, a)
+    exp = [l['tris'] for l in side['lods']]
+    R.check('G19', 'round trip: triangles', tris == exp, '/'.join(map(str, tris)), '/'.join(map(str, exp)))
+    err = max(abs(d - e) for d, e in zip(dims, side['dims_m']))
+    R.check('G19', 'round trip: size', err <= 0.001, f'{err * 1000:.2f} mm', '<= 1 mm')
+    want_slots = sorted(m['slot'] for m in side.get('materials', []))
+    R.check('G19', 'round trip: materials', slots == want_slots, ', '.join(slots), ', '.join(want_slots))
+    for i in range(1, len(side['lods'])):
+        lv = parts.baked_copy(parts.level_objects(A, i), f'assembly_lod{i}')
+        if lv is None:
+            continue
+        px = int(min(512, max(48, side['lods'][i - 1]['screen'] * 1080)))
+        iou = silhouette_iou_cut(lod0, lv, px, A['materials'])
+        R.check('G21', f'LOD{i} silhouette', iou >= 0.92, f'IoU {iou:.3f} at {px} px', '>= 0.92')
+    style_gate(R, side.get('style_hash'), a)
+    R.add('G20', 'visual', INFO, 'read the contact sheet', '', 'closed and open; Blockers / Majors / Minors')
     return R
 
 
@@ -509,7 +821,10 @@ def main():
     reports = []
     for path in a['_']:
         with kit.step(f'gates {os.path.basename(path)[:40]}'):
-            R = gate_material(path, a) if path.endswith('.material.json') else gate_asset(path, a)
+            if path.endswith('.material.json'):
+                R = gate_material(path, a)
+            else:
+                R = gate_assembly(path, a) if kit.read_json(path).get('assembly') else gate_asset(path, a)
         R.show()
         reports.append(R)
     if a.get('json'):

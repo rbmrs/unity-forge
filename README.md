@@ -87,14 +87,15 @@ templates/unity-game/        project skeleton: editor tools, .gitattributes (LFS
 templates/unity-game-mobile/ laid over it for an Android phone game
 skills/forge-game            how to build a game: design doc, art style, editor steps, feel, playtests, commits
 skills/forge-sound           finding, measuring and wiring sound effects
-skills/forge-models          environment models: download or build in Blender, restyle, gates, import
+skills/forge-models          environment models: download or build in Blender, restyle, gates, import;
+                             moving parts (doors, chests, vehicles, buildings with doors) and trees with wind
 skills/forge-characters      playable characters: animation slots per genre, CC0 packs, Humanoid import, Animator, checks;
                              standard set (8-way, crouch, turns, upper-body combo, reactions), override controllers
 skills/forge-mobile          Android phone games: rendering budgets, touch, APK
 tools/art-style.py           pick / adopt one of 100 art styles (docs/art-styles/)
 tools/sfx.py                 Freesound search, download, measure, credit (no API key)
 tools/characters.py          characters: sets, seed, get, adopt, add, build, override, adapt, measure, gate, sheet, check
-tools/models.py              models: style, search, get, build, restyle, import, measure, gate, sheet (Poly Haven, ambientCG)
+tools/models.py              models: style, search, get, build, restyle, import, measure, gate, sheet, parts, adopt
 tools/blender/               Blender-side scripts (run in blender -b): char_*.py for clips, model_*.py for models
 ```
 

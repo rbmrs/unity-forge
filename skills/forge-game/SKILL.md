@@ -1,6 +1,6 @@
 ---
 name: forge-game
-description: 'How to build a Unity 6 game with unity-forge (macOS first, Windows too; one Python command line, tools/forge.py): creating the project, the design doc, art style, editor steps, headless builds and plays, art, UI, camera, gameplay depth, playtest rounds with the person, and commit discipline. Use at the start of every Unity game session and whenever deciding about art, UI, story, feel, editor work or commits. Mobile games add forge-mobile; every sound goes through forge-sound; every character that moves goes through forge-characters; every environment model goes through forge-models.'
+description: 'How to build a Unity 6 game with unity-forge (macOS first, Windows too; one Python command line, tools/forge.py): creating the project, the design doc, art style, editor steps, headless builds and plays, art, UI, camera, gameplay depth, playtest rounds with the person, and commit discipline. Use at the start of every Unity game session and whenever deciding about art, UI, story, feel, editor work or commits. Mobile games add forge-mobile; every sound goes through forge-sound; every character that moves goes through forge-characters; every environment model (props, buildings with doors, vehicles, trees) goes through forge-models.'
 ---
 
 # Build a game (Unity)
@@ -131,7 +131,9 @@ Look at the PNGs from `shot` (and from in-play captures, below) before calling a
   came beside restyled ones breaks the style.
 - **Where art comes from:** every environment model, surface and sky goes through **forge-models**: download from
   CC0 libraries (Poly Haven, ambientCG) or build by script in Blender (`python3 "<forge>/tools/forge.py" blender`
-  prints the binary), then gates, a contact sheet, the restyle to the game's art style, and the Unity import. Store
+  prints the binary), then gates, a contact sheet, the restyle to the game's art style, and the Unity import. Doors, chests, vehicles,
+  buildings with doors and trees too (moving parts, colliders, LODs); after a scene step places them, run
+  `python3 Scripts/forge.py step --method <Project>.EditorTools.Models.PartsCheck.Sweep` (no door swings into a wall). Store
   packs and other libraries are allowed under the licence rule below; bring them to the style the same way. Every skinned
   character and its clips go through **forge-characters**. **Licences:** only CC0, CC BY, or a store licence that covers a shipped
   commercial game. Never non-commercial, no-derivatives, personal-use, unstated, or ripped from another game. Record

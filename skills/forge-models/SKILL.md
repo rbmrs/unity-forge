@@ -1,6 +1,6 @@
 ---
 name: forge-models
-description: 'Static environment models for a unity-forge Unity 6 URP game: props, architecture, foliage, tiling surfaces and skies, downloaded from CC0 libraries (Poly Haven, ambientCG) or built by script in Blender, brought to the game''s art style, gated by numbers and by a contact sheet, and imported as prefabs with LODs and colliders (tools/models.py). Use whenever a game needs an environment model or surface: writing the asset list in the design doc, adding or replacing any prop, wall, floor, rock, plant, ground material or sky, restyling assets after an art-style change, and the art pass of the quality bar. Not for characters or for anything with moving parts.'
+description: 'Environment models for a unity-forge Unity 6 URP game: props, architecture, foliage, tiling surfaces and skies, and assets with moving parts (doors, chests, vehicles with interiors, houses with doors, trees with wind), downloaded from CC0 libraries (Poly Haven, ambientCG) or built by script in Blender, brought to the game''s art style, gated by numbers and by a contact sheet, and imported as prefabs with LODs, colliders, hinges and wheels (tools/models.py). Use whenever a game needs an environment model or surface: writing the asset list in the design doc, adding or replacing any prop, wall, floor, rock, plant, door, vehicle, tree, ground material or sky, restyling assets after an art-style change, and the art pass of the quality bar. Not for characters (forge-characters).'
 ---
 
 # Environment models (Unity)
@@ -19,6 +19,8 @@ python3 "$M" restyle <game> [--all]                    # after Docs/ModelStyle.j
 python3 "$M" gate <game | kit folder | asset> [--platform mobile]     # exit 1 on a FAIL
 python3 "$M" sheet <game | kit folder | asset>         # Logs/models/<Kit>_<Name>_sheet.png
 python3 "$M" measure [--px N] <file.fbx|.glb|.gltf>    # tris, size, UVs, texel density of any model file
+python3 "$M" parts <game | kit folder | asset>         # moving parts: pivots, angles, colliders, sockets, LODs
+python3 "$M" adopt <file.glb> [--rule 'Door=hinge:z:-x:+y']   # a download's parts re-pivoted onto hinges, or why not
 ```
 
 On Windows write `python` for `python3`. `get`, `build` and `restyle` already run the gates, the sheets and the Unity
@@ -29,7 +31,7 @@ prints its wall time. Blender runs in the background only (`blender -b`); Unity 
 
 The design doc lists every model the game needs, per scene: what it is, its class (table in
 `references/budgets.md`), how many are on screen, how close the camera gets, and whether it is downloaded or built.
-Assets with moving parts (doors that open, vehicles, wind) and characters are not this skill's.
+Assets with moving parts (doors, lids, vehicles) and trees are this skill's too (section 8); characters are not.
 
 ## 2. Style before assets
 
@@ -102,7 +104,29 @@ static flags. It fails when Unity reads a different size than Blender wrote. Det
 - Commit the FBX, PNG, sidecar `.json`, `.mat`, `.prefab` and every `.meta` together, with the build script.
 - Before a playtest build, count what a view draws against the scene caps in `references/budgets.md`.
 
-## 8. Ask
+## 8. Moving parts and trees
+
+Doors, chests, vehicles, buildings with doors and trees are assemblies: one object per moving part, its origin on the
+hinge or axle, named sockets, colliders per part, one atlas plus at most a glass and an emissive material. A script
+builds them with `model_parts` (`references/moving-parts.md`; start from `example_parts.py`, `example_door.py`,
+`example_vehicle.py`, `example_building.py` or `example_tree.py`). Gates M1 to M6 check the rest pose, pivots, wheel
+run-out, colliders, materials, and sweep every hinge through its range against the rest of the asset. Read the
+sheet's "every hinge open" tile.
+
+- Unity gets `HingedPart` (open, close, events) on each hinge, `VehicleRig` (`Drive(throttle, steer, brake)`) and
+  WheelColliders on a vehicle, a LOD Group that drops interiors and glass, and a tree prefab a terrain accepts. A
+  controller that reads input is a sample (`VehicleDriveSample.cs`): copy it into the game.
+- Prove it in play: `python3 Scripts/forge.py test --platform PlayMode` opens every hinge without its colliders
+  entering the frame, stops a door at a character, drives and turns every vehicle, puts every tree on a terrain. Then
+  `step --method <Project>.EditorTools.Models.PartsCheck.Sweep` (placed doors against the scene),
+  `step --method <Project>.EditorTools.Models.PartsCheck.Lod --render` (the LOD switch, rendered), and `shot` the
+  scene closed and open.
+- Big shells (walls, roofs) take a shared tiling material, not the atlas (`parts.tiling_material`): the atlas spread
+  over a house falls far under the texel density.
+- Placing: open a door or lid in a scene step with `SetOpen(1)`; paint trees with `TreePrototype` and
+  `SetTreeInstances` on the terrain.
+
+## 9. Ask
 
 - You can't walk the level; the person can. Show the `shot` PNGs and name the assets you are least sure of.
 - A timeout: check that `api.polyhaven.com` or `ambientcg.com` answers and that the terminal's proxy settings work.

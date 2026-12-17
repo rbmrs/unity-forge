@@ -804,6 +804,8 @@ def cylinder(name, radius, height, segments=24, loc=(0, 0, 0), radius_top=None, 
             v.co = Vector((z + loc[0], y + loc[1], x + loc[2]))
         else:
             v.co = Vector((x + loc[0], z + loc[1], y + loc[2]))
+    if axis != 'z':                     # swapping two axes mirrors the mesh: its faces would point inward
+        bmesh.ops.reverse_faces(bm, faces=bm.faces)
     return new_object(name, bm)
 
 
@@ -884,7 +886,9 @@ def duplicate(obj, name):
 
 
 def apply_transforms(obj):
-    """Bakes the object's transform into its mesh: location 0, rotation 0, scale 1."""
+    """Bakes the object's transform into its mesh: location 0, rotation 0, scale 1. A location or rotation a script
+    just set counts: the world matrix is brought up to date first."""
+    bpy.context.view_layer.update()
     m = obj.matrix_world.copy()
     obj.data.transform(m)
     obj.matrix_world.identity()
@@ -1012,13 +1016,24 @@ def bevel_wn(obj, width=0.015, segments=1, angle=30.0, flat=False, creases=False
     loose = [v for v in bm.verts if not v.link_faces]
     if loose:
         bmesh.ops.delete(bm, geom=loose, context='VERTS')
+    # dissolving slivers can leave a face wound against its neighbours: wind every shell outward again
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.normal_update()
+    # an unchamfered concave edge sharper than 60 degrees (a room's inner corner) stays a hard edge: weighted
+    # normals must not blend a wall into the floor it meets
+    bm.edges.index_update()
+    sharp = [e.index for e in bm.edges if len(e.link_faces) == 2 and not e.is_convex and e.calc_face_angle(0.0) > math.radians(60)]
     bm.to_mesh(me)
     bm.free()
     if flat:
         me.shade_flat()
         return obj
     me.shade_smooth()
+    if sharp:
+        attr = me.attributes.get('sharp_edge') or me.attributes.new('sharp_edge', 'BOOLEAN', 'EDGE')
+        flags = np.zeros(len(me.edges), bool)
+        flags[sharp] = True
+        attr.data.foreach_set('value', flags)
     w = obj.modifiers.new('weighted', 'WEIGHTED_NORMAL')
     w.mode = 'FACE_AREA'
     w.weight = 100
@@ -1160,8 +1175,9 @@ class Palette:
     COLUMN = 8      # texels per colour column
     HEIGHT = 64
 
-    def __init__(self, K, paints, name='Palette', gradient=None, edge=0.25):
+    def __init__(self, K, paints, name='Palette', gradient=None, edge=0.25, props=None):
         self.K = K
+        self.props = dict(props or {})   # extra material sidecar keys for the palette set (another shader, say)
         self.name = name
         self.paints = {}
         for key, v in paints.items():
@@ -1219,8 +1235,8 @@ class Palette:
                                    {'albedo': alb, 'metallic': metal, 'smoothness': smooth, 'ao': np.ones((h, w), np.float32),
                                     'emission': emis if glow > 0 else None},
                                    self.K.style, kind='palette',
-                                   props={'mipmaps': False, 'filter': 'bilinear', 'emission_intensity': glow or 1.0,
-                                          'max_px_mobile': w, 'max_px_pc': max(w, h)})
+                                   props=dict({'mipmaps': False, 'filter': 'bilinear', 'emission_intensity': glow or 1.0,
+                                               'max_px_mobile': w, 'max_px_pc': max(w, h)}, **self.props))
         return self.side
 
     def map_uvs(self, obj, height=None):
@@ -1244,7 +1260,8 @@ class Palette:
         single_material(obj, side['name'][2:])
         return side
 
-    def bake(self, obj, name, size=1024, samples=32, edge=None, ao_in_albedo=None, margin=None, unwrap=True):
+    def bake(self, obj, name, size=1024, samples=32, edge=None, ao_in_albedo=None, margin=None, unwrap=True, dirt=0.0,
+             dirt_height=0.35, ao_distance=None):
         """Unique UVs and baked maps for one asset: base colour from the paints with the height gradient, AO, lighter
         and smoother chamfers (edge = strength, default the palette's), and the paints' metallic, smoothness and
         emission. Writes T_<Kit>_<Name>_*.png and the material sidecar; leaves the object with that one slot."""
@@ -1260,6 +1277,10 @@ class Palette:
         scene.render.bake.margin = margin if margin is not None else max(4, size // 128)
         scene.render.bake.use_clear = True
         scene.render.bake.target = 'IMAGE_TEXTURES'
+        if ao_distance:                     # contact shadow, not a room's worth of darkness
+            if scene.world is None:
+                scene.world = bpy.data.worlds.new('forge_bake_world')
+            scene.world.light_settings.distance = ao_distance
         scene.render.bake.use_selected_to_active = False
         img = bpy.data.images.new('forge_bake', size, size, alpha=False, float_buffer=True)
         img.colorspace_settings.name = 'Non-Color'
@@ -1328,6 +1349,10 @@ class Palette:
         lab[..., 0] *= 1.0 + self.gradient * (2.0 * height - 1.0)
         k = K.style['restyle']['ao_in_albedo'] if ao_in_albedo is None else ao_in_albedo
         lab[..., 0] *= 1.0 - k * (1.0 - ao) * (1.0 - pbr[..., 0])       # never into metal: its colour is its reflectance
+        if dirt > 0:                       # grime near the ground: darker over the lowest dirt_height metres
+            frac = min(0.25, dirt_height / max(hi.z - lo.z, 1e-3))     # never more than the lowest quarter
+            t = np.clip(height / frac, 0, 1)
+            lab[..., 0] *= 1.0 - dirt * (1.0 - t * t * (3 - 2 * t))
         smooth = pbr[..., 1].copy()
         if chamfer is not None:
             e = np.clip(chamfer, 0, 1)                    # the fillets in creases (negative) are left to the AO
@@ -1464,7 +1489,8 @@ def measure(obj, tex_px=None):
 FBX_EXPORT = dict(use_selection=True, object_types={'MESH'}, apply_unit_scale=True, apply_scale_options='FBX_SCALE_ALL',
                   axis_forward='-Z', axis_up='Y', bake_space_transform=True, use_mesh_modifiers=True,
                   mesh_smooth_type='OFF', use_tspace=False, use_triangles=False, add_leaf_bones=False, bake_anim=False,
-                  path_mode='STRIP', embed_textures=False, use_custom_props=False)
+                  path_mode='STRIP', embed_textures=False, use_custom_props=False,
+                  colors_type='LINEAR')     # vertex colours as written: the tree wind masks are data, not sRGB
 
 
 def export_fbx(path, objs):
@@ -1649,8 +1675,8 @@ class Kit:
         reset()
         print(f'kit {self.kit}: mode {self.mode}, platform {self.platform}, {self.td:.0f} px/m, style {style_hash(self.style)} -> {self.out}')
 
-    def palette(self, paints, name='Palette', gradient=None, edge=0.25):
-        return Palette(self, paints, name, gradient, edge)
+    def palette(self, paints, name='Palette', gradient=None, edge=0.25, props=None):
+        return Palette(self, paints, name, gradient, edge, props)
 
     def material_ref(self, kit_name, name):
         """A material another kit owns (a downloaded tiling set, say): its sidecar, for materials=[...]. Give the
@@ -1668,7 +1694,8 @@ class Kit:
         return int(min(cap or 4096, max(128, pow2(ideal))))
 
     def export(self, name, lod0, cls='medium_prop', material=None, materials=None, lods=0, collider='box',
-               pivot='base', static=True, uv='unique', size_m=None, flat=False, lod_objects=None):
+               pivot='base', static=True, uv='unique', size_m=None, flat=False, lod_objects=None, extra=None,
+               shading=None):
         """One asset out: LODs (lods = how many levels to make by edge collapse, then lod_objects = levels you built,
         each with its own material slot, e.g. palette-mapped), collider ('box', 'hull', 'none', or a list of objects
         from collider_boxes), FBX and sidecars. Returns the model sidecar."""
@@ -1681,12 +1708,17 @@ class Kit:
             cols, ctype = [collider_hull(lod0)], 'convex'
         elif collider in ('none', None):
             cols, ctype = [], 'none'
+        elif collider == 'capsule':
+            cols, ctype = [collider_box(lod0)], 'capsule'
+        elif isinstance(collider, tuple) and collider and collider[0] == 'capsule':     # ('capsule', obj): fitted to obj
+            cols, ctype = [collider_box(collider[1], lod0.name + '_col')], 'capsule'
+            bpy.data.objects.remove(collider[1], do_unlink=True)
         else:
             cols, ctype = list(collider), 'box'
         side = export_asset(self.out, self.kit, name, lod0, chain, cols, ctype, cls, self.mode, self.platform, mats,
                             self.style, pivot, {'type': 'built', 'script': self.script.replace(os.sep, '/')},
                             static=static, uv_kind=uv, size_m=size_m, grid=self.spec.get('grid'),
-                            extra={'shading': 'flat' if flat else 'weighted'})
+                            extra=dict({'shading': shading or ('flat' if flat else 'weighted')}, **(extra or {})))
         side['seconds'] = round(time.time() - t, 2)
         self.assets.append(side)
         for o in [lod0] + chain + cols:           # gone before the next asset: a hidden object still occludes its bake

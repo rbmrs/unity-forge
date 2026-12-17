@@ -50,6 +50,22 @@ the mesh bounds, `convex` and `mesh` as Mesh Colliders; the collider meshes are 
 sidecar says `static` (Contribute GI, occluder, occludee, batching, reflection probe). LOD0 receives lightmaps, the
 rest light probes.
 
+**Assets with moving parts** (`ModelAssembly.cs`): the FBX imported with `bakeAxisConversion` and
+`preserveHierarchy`, then the prefab built from the hierarchy: compound colliders per part, `HingedPart` with its open
+sign measured, kinematic Rigidbodies on hinges (not on a vehicle), `VehicleRig` with WheelColliders and the centre of
+mass, a LOD Group on the root, static flags and lightmaps only on non-moving parts of doors and buildings. Glass:
+URP Lit Transparent (`surface` in the material sidecar). Cutout textures keep their coverage in every mip
+(`mipMapsPreserveCoverage`, `alphaTestReferenceValue` = the cutoff). Trees always get a LOD Group. Details:
+`references/moving-parts.md`.
+
+The import also installs, from the template, the runtime it adds (`Assets/Scripts/Parts`: `HingedPart`, `VehicleRig`,
+its own assembly), the tree shader (`Assets/Art/Shaders/ForgeTreeWind.shader`), the PlayMode gate
+(`Assets/Tests/PlayMode/Parts`), and the built-in Vehicles module in `Packages/manifest.json`.
+
+Two editor steps every game can run (`PartsCheck.cs`): `PartsCheck.Sweep` turns every `HingedPart` placed in the
+game's scenes through its range against the scene's other colliders, and `PartsCheck.Lod --render` proves that
+interiors and glass draw near and not far, with a forced-LOD0 control.
+
 ## What it checks
 
 One `[forge]` row per material and prefab. The run fails (exit 1) when:
@@ -58,6 +74,9 @@ One `[forge]` row per material and prefab. The run fails (exit 1) when:
   the "1 m is 1 m, nothing rotated" proof.
 - A texture a sidecar names is not imported, or a shader is not found.
 - A renderer slot has no kit material (the magenta case).
+- An assembly: a node rotated or scaled at rest (M1), a part more than 1 mm from its sidecar pivot (the axis mapping),
+  a hinge whose measured opening is more than 10 degrees off the direction Blender measured, more LOD0 materials than
+  the budget (M5).
 
 ## Placing assets
 

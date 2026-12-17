@@ -1,0 +1,14 @@
+{
+    "name": "__PROJECT__.Parts",
+    "rootNamespace": "__PROJECT__.Parts",
+    "references": [],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

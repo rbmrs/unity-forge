@@ -143,6 +143,7 @@ namespace __PROJECT__.EditorTools.Models
                 Keyword(mat, "_ALPHATEST_ON", side.alpha_clip);
                 mat.renderQueue = side.alpha_clip ? (int)RenderQueue.AlphaTest : -1;
                 SetFloat(mat, "_Cull", side.double_sided ? (float)CullMode.Off : (float)CullMode.Back);
+                Transparent(mat, side.surface == "transparent");
                 mat.doubleSidedGI = side.double_sided;
                 mat.enableInstancing = true;
 
@@ -163,6 +164,23 @@ namespace __PROJECT__.EditorTools.Models
             if (!ok) p["error"] = "texture not imported: " + string.Join(", ", missing);
             ForgeLog.Row("model.material", matPath, p, status: ok ? "ok" : "failed");
             return mat;
+        }
+
+        /// <summary>URP Lit's transparent surface (glass): alpha blend, no depth write, the transparent queue.</summary>
+        static void Transparent(Material m, bool on)
+        {
+            SetFloat(m, "_Surface", on ? 1f : 0f);
+            SetFloat(m, "_Blend", 0f);
+            SetFloat(m, "_SrcBlend", on ? (float)BlendMode.SrcAlpha : (float)BlendMode.One);
+            SetFloat(m, "_DstBlend", on ? (float)BlendMode.OneMinusSrcAlpha : (float)BlendMode.Zero);
+            SetFloat(m, "_SrcBlendAlpha", (float)BlendMode.One);
+            SetFloat(m, "_DstBlendAlpha", on ? (float)BlendMode.OneMinusSrcAlpha : (float)BlendMode.Zero);
+            SetFloat(m, "_ZWrite", on ? 0f : 1f);
+            Keyword(m, "_SURFACE_TYPE_TRANSPARENT", on);
+            m.SetOverrideTag("RenderType", on ? "Transparent" : "");
+            if (on) m.renderQueue = (int)RenderQueue.Transparent;
+            m.SetShaderPassEnabled("DepthOnly", !on);
+            m.SetShaderPassEnabled("SHADOWCASTER", !on);
         }
 
         static void Set(Material m, string name, Texture t, Vector2 tiling)
@@ -213,6 +231,7 @@ namespace __PROJECT__.EditorTools.Models
                 ForgeLog.Row("model.import", fbxPath, new Dictionary<string, object> { ["error"] = "no model in the FBX" }, status: "failed");
                 return false;
             }
+            if (!string.IsNullOrEmpty(side.assembly)) return ModelAssembly.Build(side, fbxPath, prefabPath, model, materials, slots, errors);
             var source = UnityEngine.Object.Instantiate(model);
             var root = new GameObject(side.name);
             try
@@ -249,7 +268,7 @@ namespace __PROJECT__.EditorTools.Models
                     lods.Add(new LOD(Mathf.Clamp01(side.lods[i].screen), new Renderer[] { r }));
                     if (i == 0) size = f.sharedMesh.bounds;
                 }
-                if (lods.Count > 1)
+                if (lods.Count > 1 || side.@class == "tree")        // a terrain tree needs a LOD Group even with LOD0 only
                 {
                     var group = root.AddComponent<LODGroup>();
                     group.SetLODs(lods.ToArray());

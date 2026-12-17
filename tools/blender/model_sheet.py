@@ -15,6 +15,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 import model_kit as kit
+import model_parts as parts
 
 TILE = 512
 
@@ -127,7 +128,7 @@ def render(scene, path, note):
 def sheet(sidecar, out_dir):
     t0 = time.time()
     scene, cam = setup_scene()
-    a = kit.load_asset(sidecar)
+    a = parts.sheet_view(sidecar) if kit.read_json(sidecar).get('assembly') else kit.load_asset(sidecar)
     side, lods, cols = a['side'], [o for o in a['lods'] if o], [o for o in a['colliders'] if o]
     name = f"{side['kit']}_{side['name']}"
     lod0 = lods[0]
@@ -158,10 +159,23 @@ def sheet(sidecar, out_dir):
     tiles.append(render(scene, tmp, 'final, back 3/4'))
     aim(cam, centre, radius, -62, 0, eye=lo.z + 1.6)
     tiles.append(render(scene, tmp, 'final, eye level 1.6 m'))
-    aim(cam, centre, radius, 30, 58)
-    tiles.append(render(scene, tmp, 'final, top 3/4'))
+    if a.get('open') is not None:                     # an assembly: every hinge at its open angle instead of the top view
+        op = a['open']
+        olo, ohi = kit.bounds(op)
+        lod0.hide_render, op.hide_render = True, False
+        aim(cam, (olo + ohi) / 2, max((ohi - olo).length / 2, 0.05), -35, 30)
+        tiles.append(render(scene, tmp, 'final, every hinge open'))
+        lod0.hide_render, op.hide_render = False, True
+    else:
+        aim(cam, centre, radius, 30, 58)
+        tiles.append(render(scene, tmp, 'final, top 3/4'))
 
     originals = [list(o.data.materials) for o in lods]
+    indices = []                                     # paint() below puts every face on slot 0: keep each face's slot
+    for o in lods:
+        idx = np.empty(len(o.data.polygons), np.int32)
+        o.data.polygons.foreach_get('material_index', idx)
+        indices.append(idx)
 
     def paint(obj, mat):
         obj.data.materials.clear()
@@ -192,6 +206,7 @@ def sheet(sidecar, out_dir):
         lod0.data.materials.clear()
         for m in originals[0]:
             lod0.data.materials.append(m)
+        lod0.data.polygons.foreach_set('material_index', indices[0])
         for slot, found in a['materials'].items():
             if found:
                 kit.preview_material(bpy.data.materials[slot], found[0], found[1], look='albedo')
@@ -205,10 +220,11 @@ def sheet(sidecar, out_dir):
         tiles.append(render(scene, tmp, f"UV checker  {slot0.get('size_px', 0)} px  {td:.0f} px/m"))
 
     # every LOD in a row, final material, colliders in green on the last
-    for o, mats in zip(lods, originals):
+    for o, mats, idx in zip(lods, originals, indices):
         o.data.materials.clear()
         for m in mats:
             o.data.materials.append(m)
+        o.data.polygons.foreach_set('material_index', idx)
         o.hide_render = False
     # a grid of cells: one per LOD, then the last LOD again under its colliders
     cell = max(hi.x - lo.x, hi.y - lo.y) * 1.35 + 0.05
@@ -227,7 +243,7 @@ def sheet(sidecar, out_dir):
     c_row = Vector((centre.x + (per_row - 1) * cell / 2, centre.y - (rows - 1) * cell / 2, centre.z))
     r_row = math.sqrt((per_row * cell / 2) ** 2 + (rows * cell / 2) ** 2 + ((hi.z - lo.z) / 2) ** 2) * 0.9
     aim(cam, c_row, r_row, -20, 30)
-    tiles.append(render(scene, tmp, f"LOD0..{len(lods) - 1}: {tris} tris | colliders: {len(cols)} {side['colliders'][0]['type'] if side['colliders'] else 'none'}"))
+    tiles.append(render(scene, tmp, f"LOD0..{len(lods) - 1}: {tris} tris | colliders: {len(cols)} {a.get('collider_label') or (side['colliders'][0]['type'] if side['colliders'] else 'none')}"))
 
     h = np.concatenate([np.concatenate(tiles[4:8], axis=1), np.concatenate(tiles[0:4], axis=1)], axis=0)   # rows bottom-up
     os.makedirs(out_dir, exist_ok=True)

@@ -17,6 +17,8 @@ This repo is the kit, not a game. Games are created elsewhere (`$UNITY_FORGE_GAM
   `models.py` (BUDGETS) and `model_kit.py`: change both.
 - `tools/blender/char_adapt.py` builds clips a pack lacks; the recipes for the default pack live in `tools/characters.py`
   (`PACKS['ual1']['build']`), built files are cached in `<cache>/characters/<key>-built/`.
+- The template's `Assets/Scripts/Parts/` and `Assets/Tests/PlayMode/Parts/` have their own asmdef; the template manifest
+  lists `com.unity.modules.vehicles` (WheelCollider). `Assets/Art/Shaders/ForgeTreeWind.shader` is the tree wind shader.
 - The template's `Assets/Editor/Tools/Characters/`, `Assets/Scripts/Characters/` and
   `Assets/Tests/PlayMode/Characters/` each have their own asmdef.
 - `templates/unity-game/` is copied by new-game with `__PROJECT__`, `__SLUG__`, `__TITLE__`, `__DESCRIPTION__`,

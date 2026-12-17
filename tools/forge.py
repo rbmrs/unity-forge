@@ -336,7 +336,7 @@ def cmd_test(a):
         more += ['-testFilter', a.filter]
     if xml.exists():
         xml.unlink()
-    code = g.run(log, more, quit=False)   # -runTests quits by itself: never with -quit
+    code = g.run(log, more, graphics=getattr(a, 'render', False), quit=False)   # -runTests quits by itself: never with -quit
     if xml.is_file():
         r = ET.parse(str(xml)).getroot()
         print(f"tests: {r.get('total')} total, {r.get('passed')} passed, {r.get('failed')} failed, {r.get('skipped')} skipped")
@@ -869,6 +869,7 @@ def main():
     c = command('test', cmd_test, help='Unity Test Framework')
     c.add_argument(*flag('platform'), choices=['EditMode', 'PlayMode'], default='EditMode')
     c.add_argument(*flag('filter'), default='')
+    c.add_argument(*flag('render'), action='store_true', help='run with a graphics device (rendered checks)')
     c = command('build', cmd_build, help="this machine's player in Build/<OS>/")
     c.add_argument(*flag('development'), action='store_true')
     c.add_argument(*flag('backend'), choices=['mono', 'il2cpp'])

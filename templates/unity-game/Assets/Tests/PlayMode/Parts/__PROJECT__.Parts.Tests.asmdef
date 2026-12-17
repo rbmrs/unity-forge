@@ -1,0 +1,29 @@
+{
+    "name": "__PROJECT__.Parts.Tests",
+    "rootNamespace": "__PROJECT__.Parts.Tests",
+    "references": [
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "__PROJECT__.Parts"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS",
+        "FORGE_TEST_FRAMEWORK"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.test-framework",
+            "expression": "1.0.0",
+            "define": "FORGE_TEST_FRAMEWORK"
+        }
+    ],
+    "noEngineReferences": false
+}

@@ -37,16 +37,53 @@ from its FBX and PNGs, as Unity will get them, in `blender -b`. It prints value,
 | G15 | Metallic 0 or 1 | at most 25% of non-metal texels at a metallic of 0.1 to 0.9 | WARN | WARN |
 | G16 | Baked light in albedo | up-facing over down-facing luminance at most 1.3, on the source albedo before restyle | - | WARN |
 | G17 | Material slots | at most the class's count; a sidecar for every slot | FAIL | FAIL |
-| G18 | Collider | one at least; within 5% of the render bounds; convex at most 255 triangles | FAIL | FAIL |
+| G18 | Collider | one at least; within 5% of the render bounds (a tree: inside the mesh, on the trunk's base, at most 1.5x the trunk's width); convex at most 255 triangles | FAIL | FAIL |
 | G19 | FBX round trip | triangles, size (1 mm), UV layers and slots equal what the exporter measured | FAIL | FAIL |
 | G20 | Visual | the contact sheet, read by you: Blockers, Majors, Minors, one fix pass | you | you |
-| G21 | LOD silhouette | IoU with LOD0 at least 0.92 at the level's switch size, three axis views | FAIL | FAIL |
+| G21 | LOD silhouette | IoU with LOD0 at least 0.92 at the level's switch size, three axis views; cutout materials by their alpha, box-filtered to the size each triangle has on screen | FAIL | FAIL |
 | G22 | Style stamp | the asset was made under the current `Docs/ModelStyle.json` (mode, platform, density, palette, restyle, material) | FAIL | FAIL |
 | G23 | Style measured | median CIEDE2000 of the used albedo texels to their nearest palette colour: stylised WARN over 6, FAIL over 10; realistic WARN over 15 | as left | as left |
 | G23 | Grain, contrast | stylised: fine grain (median L* high-pass at 512 px) at most 1.5x the built kit's median (min 0.6), FAIL; L* spread at most 1.25x the built kit's largest, WARN | FAIL / WARN | FAIL / WARN |
 | G24 | LOD0 against the source | a download's budget cut: at most 10x fewer triangles; silhouette IoU at least 0.95 (three axes); surface distance p99 at most 1% of the diagonal | - | FAIL |
 
 Palette-mapped assets skip G10 to G13: their UV corners sit on colour swatches on purpose.
+
+## Assets with moving parts (M1 to M6)
+
+An assembly (`model_parts.Assembly`, `references/moving-parts.md`) is read back from its FBX with its hierarchy. The
+G gates run on its parts: topology, normals and chamfers on each part's LOD0; UVs, textures and style on LOD0 as one
+mesh (one atlas); budget, LODs, silhouettes and round trip on the level totals.
+
+| # | Gate | Limit | Status |
+|---|---|---|---|
+| M1 | Rest pose | every node below the root: rotation 0 (0.01 degree), scale 1; meshes and colliders at their part's origin; each part's origin where the sidecar says (1 mm) | FAIL |
+| M2 | Pivot | a hinge's origin on a corner of the part's hinge end (its thickness measured within 5 cm of that end), or `knuckle` metres out from it; a wheel's origin on its axle: 1 mm | FAIL |
+| M3 | Wheel run-out | the spread of the largest radius in 16 sectors round the axle, on every LOD: 1 mm | FAIL |
+| M4 | Colliders | one at least per shell and hinge; convex at most 255 triangles, a box 12; not past the render bounds by more than 5% (FAIL); short of them by more than 5% (WARN: handles and trim need no collision) | FAIL / WARN |
+| M5 | Materials | at LOD0 at most 3 of the asset's own (atlas, glass, lights) and 2 shared kit materials (tiling, trim); one slot per part; glass transparent; lights emissive; interior and glass gone by the last LOD | FAIL |
+| M6 | Opens clear | each hinge (with what moves with it) turned from closed to open in steps that move its farthest point at most 5 mm, and at the end, a BVH overlap test against every other part at each step: 0 overlaps; and it moves toward `towards` | FAIL |
+
+The Unity import checks M1 and the Blender to Unity mapping again, measures each hinge's open sign, and fails a prefab
+with more materials than the budget. The PlayMode gate (`Assets/Tests/PlayMode/Parts`) opens and closes every hinge
+with `Physics.ComputePenetration` against the rest of the asset at every physics step; starts a part saved open, open;
+stops a door at a CharacterController standing in its way (Blocked, the character not moved); drives every vehicle (at
+least 4 m in 4 s on flat ground, upright, wheels turning), holds it under its top speed and turns it at full steer
+without rolling; puts every tree on a terrain (with a control: the same meshes without a LOD Group must be refused).
+Two editor steps finish the proof, because a batch test run has no graphics device and does not see the scene:
+`PartsCheck.Lod --render` renders every prefab whose interior or glass drops out, near and far, with a forced-LOD0
+control; `PartsCheck.Sweep` turns every hinge placed in the game's scenes against every other collider there (a door
+that opens into a wall or a crate), at most 5 mm a step.
+
+| Fails | Look at |
+|---|---|
+| M1 part origins | a part's pivot changed after a script edit: rebuild; never move nodes by hand |
+| M2 | the pivot is inside the part, not on its edge; for a wheel, the mesh is not centred on `centre` |
+| M3 | a wheel built off its centre, or a hub part that is not round |
+| M5 | a part painted with two materials, or a fourth material: glass and lights take their own roles |
+| M6 at 0 degrees | no gap at rest: leave 2 to 4 mm |
+| M6 at 1 to 3 degrees, latch side | an offset hinge (`knuckle`) swings the latch edge out first by (knuckle + thickness)^2 / (2 x width): widen the latch-side gap |
+| M6 past 90 | a door hinged on its face swings back into the jamb past 90: open 90, or move the axis out past the frame (`knuckle`) |
+| M6 mid-way | a handle or trim in the sweep; the hinge on the wrong face (the part turns through its frame) |
 
 The Unity import adds its own proof (`references/unity-import.md`): the size Unity reads, node transforms, every slot
 on a kit material.
@@ -88,3 +125,11 @@ on a kit material.
   photo wooden crate 24.
 - **G24** is new: G21 compares LODs with LOD0, which says nothing when LOD0 itself was cut from a dense scan.
 - Hero self-intersection (part of G6) is not measured: kit-bashed shells intersect on purpose.
+- **G18** for trees: the collider is the trunk only (things pass through branches and leaves), so it is held inside
+  the mesh and on the trunk's base instead of to the render bounds.
+- **G21** draws a cutout material by its alpha: a leaf card's quad is not what a player sees. Without it a card tree
+  fails on geometry that never renders.
+- **G7, G8** with the kit's `bevel_wn`: concave edges sharper than 60 degrees stay hard (weighted normals no longer blend
+  a wall into the floor it meets), and faces are wound outward again after its sliver clean-up.
+- **M1 to M6** are new (the moving-parts research, section 6). M4 "short of the render bounds" is WARN, not FAIL: a
+  door's handles and trims carry no collider on purpose.

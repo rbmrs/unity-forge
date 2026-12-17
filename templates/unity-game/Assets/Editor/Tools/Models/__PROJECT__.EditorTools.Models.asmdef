@@ -2,7 +2,8 @@
     "name": "__PROJECT__.EditorTools.Models",
     "rootNamespace": "__PROJECT__.EditorTools.Models",
     "references": [
-        "__PROJECT__.EditorTools"
+        "__PROJECT__.EditorTools",
+        "__PROJECT__.Parts"
     ],
     "includePlatforms": [
         "Editor"

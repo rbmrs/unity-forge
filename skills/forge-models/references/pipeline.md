@@ -89,7 +89,10 @@ assets, `K.end()`. Units are metres, Z is up, a front faces -Y. Start from `exam
 | `K.material_ref(kit, name)` | another kit's material for a slot |
 | `kit.make_lods(obj, levels)` | edge-collapse levels; stops and says so when the collapse stalls |
 | `kit.collider_box`, `collider_boxes`, `collider_hull` | one box, several boxes, a reduced convex hull |
-| `K.export(name, obj, cls, material, lods, lod_objects, collider, pivot, static, uv, size_m)` | LODs, collider, FBX, sidecars |
+| `K.export(name, obj, cls, material, lods, lod_objects, collider, pivot, static, uv, size_m, extra, shading)` | LODs, collider (`'box'`, `'hull'`, `'capsule'`, `('capsule', obj)`, a list), FBX, sidecars |
+| `K.palette(paints, name, gradient, edge, props)` | `props`: extra material sidecar keys, e.g. `{'shader': 'Forge/TreeWind'}` |
+
+Assets with moving parts and trees: `model_parts` (`import model_parts as parts`), in `references/moving-parts.md`.
 
 Rules that the gates check:
 

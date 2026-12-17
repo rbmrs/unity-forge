@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Static environment models for a game (forge-models skill): props, architecture, foliage, tiling surfaces, skies.
+"""Environment models for a game (forge-models skill): props, architecture, foliage, tiling surfaces, skies, and
+assets with moving parts (doors, chests, vehicles, buildings) and trees with wind.
 Search licence-safe libraries, fetch, or build by script in Blender; normalise, measure, gate, look, import.
 
   python3 models.py search "<English query>" [--source polyhaven|ambientcg] [--type model|texture|hdri]
@@ -13,6 +14,8 @@ Search licence-safe libraries, fetch, or build by script in Blender; normalise, 
   python3 models.py gate [--class C] [--mode M] [--platform P] <game | kit folder | .model.json | .fbx | .material.json> [...]
   python3 models.py sheet [--out <dir>] <game | kit folder | .model.json | .fbx> [...]
   python3 models.py import <game>
+  python3 models.py parts <game | kit folder | asset> [...]                 moving parts: pivots, angles, colliders, sockets
+  python3 models.py adopt <file.glb|.fbx|...> [--rule 'Door*=hinge:z:-x:+y'] [--rule 'Wheel*=wheel'] [--save out.blend]
 (Windows: python for python3.)
 
 search lists CC0 assets only: key, title, triangles (against the class budget) or resolution, size, licence, author,
@@ -23,7 +26,9 @@ repacked for URP Lit, restyled by the game's Docs/ModelStyle.json), writes FBX +
 Assets/Art/Models/<Kit>/, runs the gates and the contact sheet (Logs/models/), adds the asset to
 assets.manifest.json and Docs/ThirdPartyNotices.md, then imports in Unity (materials, prefab with LOD Group and
 colliders). build runs one rebuildable Blender script (a SPEC dict at its top; see the skill's example_kit.py) and
-then the same gates, sheets and import. restyle makes out-of-style assets again from the cache only (no network),
+then the same gates, sheets and import; a script that builds with model_parts.Assembly writes an asset with moving
+parts (gates M1 to M6, a prefab with hinges, wheels and a LOD Group). parts reports their pivots, angles and colliders;
+adopt re-pivots a download's named parts onto their hinges and axles, or says why it cannot. restyle makes out-of-style assets again from the cache only (no network),
 with the options get stored in each sidecar. gate exits 1 when any gate fails. Every step prints its wall time.
 A download is data, never a program: nothing in it is run. Python 3.9+, standard library only; Blender 4.2+ for
 everything but search (`forge.py blender` finds it: $BLENDER, PATH, the standard install).
@@ -34,7 +39,10 @@ from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve()
 BLENDER_DIR = HERE.parent / 'blender'
-TEMPLATE = HERE.parents[1] / 'templates' / 'unity-game' / 'Assets' / 'Editor' / 'Tools' / 'Models'
+TEMPLATE_GAME = HERE.parents[1] / 'templates' / 'unity-game'
+# the template's pieces this skill installs into a game: the import (editor), the moving-part runtime (HingedPart,
+# VehicleRig), the tree wind shader and the PlayMode gate for moving parts
+TEMPLATE_DIRS = ('Assets/Editor/Tools/Models', 'Assets/Scripts/Parts', 'Assets/Art/Shaders', 'Assets/Tests/PlayMode/Parts')
 HOST = {'Darwin': 'mac', 'Windows': 'windows'}.get(platform.system(), 'linux')
 PY = 'python' if HOST == 'windows' else 'python3'
 UA = {'User-Agent': 'unity-forge-models/1.0 (game asset search)'}
@@ -122,7 +130,7 @@ def blender(script, args, expr=None, show=True, tail=40):
         if show:
             print(line, flush=True)
     code = p.wait()
-    if code != 0 and not show:
+    if code != 0 and not show and tail:
         print('\n'.join(lines[-tail:]))
     return code, lines
 
@@ -179,21 +187,32 @@ def write_text(path, text):
 
 
 def ensure_unity_tools(game):
-    """The Unity import side (Assets/Editor/Tools/Models) copied from the kit's template into a game made before it,
-    or refreshed when the kit's copy changed."""
+    """The Unity side (import, moving-part runtime, wind shader, PlayMode gate: TEMPLATE_DIRS) copied from the kit's
+    template into a game made before it, or refreshed when the kit's copy changed."""
     project = project_name(game)
-    dst = game / 'Assets' / 'Editor' / 'Tools' / 'Models'
     changed = []
-    for src in sorted(TEMPLATE.glob('*')):
-        if not src.is_file() or src.name == '.DS_Store':
-            continue
-        text = src.read_text(encoding='utf-8').replace('__PROJECT__', project).replace('\r\n', '\n')
-        out = dst / src.name.replace('__PROJECT__', project)
-        if not out.is_file() or out.read_text(encoding='utf-8') != text:
-            write_text(out, text)
-            changed.append(out.name)
+    for rel in TEMPLATE_DIRS:
+        src_dir = TEMPLATE_GAME / rel
+        for src in sorted(src_dir.rglob('*')) if src_dir.is_dir() else []:
+            if not src.is_file() or src.name == '.DS_Store' or src.suffix == '.meta':
+                continue
+            text = src.read_text(encoding='utf-8').replace('__PROJECT__', project).replace('\r\n', '\n')
+            out = game / rel / src.relative_to(src_dir).as_posix().replace('__PROJECT__', project)
+            if not out.is_file() or out.read_text(encoding='utf-8') != text:
+                write_text(out, text)
+                changed.append(out.relative_to(game).as_posix())
+    # WheelCollider lives in the built-in Vehicles module (VehicleRig needs it); a game made before it lacks it
+    manifest = game / 'Packages' / 'manifest.json'
+    try:
+        data = json.loads(manifest.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        data = None
+    if data is not None and 'com.unity.modules.vehicles' not in data.get('dependencies', {}):
+        data.setdefault('dependencies', {})['com.unity.modules.vehicles'] = '1.0.0'
+        write_text(manifest, json.dumps(data, indent=2) + '\n')
+        changed.append('Packages/manifest.json (com.unity.modules.vehicles)')
     if changed:
-        print(f'  Unity import tools written to Assets/Editor/Tools/Models: {", ".join(changed)}')
+        print(f'  Unity tools written: {", ".join(changed)}')
     return changed
 
 
@@ -223,7 +242,9 @@ def sidecars(paths, models=True, materials=False):
                 used = set()
                 for f in found:
                     try:
-                        used.update(m['material'] for m in json.loads(f.read_text(encoding='utf-8')).get('materials', []))
+                        side = json.loads(f.read_text(encoding='utf-8'))
+                        used.update(m['material'] for m in side.get('materials', []))
+                        used.update('M_' + m for m in side.get('lod_materials', []))     # far-LOD materials belong to their model
                     except (OSError, ValueError):
                         pass
                 # a material no model uses is a surface on its own: gate it too
@@ -955,6 +976,7 @@ TONES = {   # what counts as a tone for a material family, in Oklab: (hue range,
     'wood': ((40, 100), (0.03, 0.13), (0.30, 0.72)),
     'stone': (None, (0.0, 0.035), (0.45, 0.80)),
     'metal': (None, (0.0, 0.04), (0.72, 0.92)),
+    'foliage': ((110, 175), (0.03, 0.12), (0.38, 0.62)),     # leaves a tree's shade can sit on (a mint accent is too light)
 }
 
 
@@ -979,6 +1001,10 @@ def missing_tones(palette):
         out['stone'] = lch_hex(0.62, tint_c, tint_h)
     if not has('metal'):
         out['metal'] = lch_hex(0.80, min(tint_c, 0.015), tint_h)
+    if not has('foliage'):
+        greens = [x for x in lch if 100 <= x[2] <= 185 and x[1] > 0.03]
+        L, C, h = max(greens, key=lambda x: x[1]) if greens else (0.5, 0.08, 140)
+        out['foliage'] = lch_hex(0.52, min(0.09, max(0.05, C * 0.7)), h)
     return out
 
 
@@ -1142,6 +1168,55 @@ def sheet(a):
     sys.exit(0 if len(made) == len(files) else 1)
 
 
+def parts_report(a):
+    """The moving parts of assemblies, from their sidecars (no Blender): each part's role, pivot, axis, open angle,
+    LOD levels and colliders; sockets; materials; the vehicle numbers."""
+    files = [f for f in sidecars(a.paths) if json.loads(f.read_text(encoding='utf-8')).get('assembly')]
+    if not files:
+        die('no asset with moving parts there (a sidecar with "assembly"): build one with model_parts.Assembly', 2)
+    for f in files:
+        s = json.loads(f.read_text(encoding='utf-8'))
+        lods = '/'.join(str(l['tris']) for l in s['lods'])
+        print(f"\n{s['kit']}/{s['name']}  {s['assembly']}, {s['class']}, {'x'.join(f'{d:.2f}' for d in s['dims_m'])} m, "
+              f"tris {lods}, materials {', '.join(m['material'] for m in s['materials'])}" + (f" (+{', '.join(s['lod_materials'])} far)" if s.get('lod_materials') else ''))
+        print('  part                  role      pivot (Blender m)        axis       motion                   shown to  colliders')
+        for p in s['parts']:
+            if p['role'] == 'hinge':
+                motion = f"{p['sign'] * (p['open'] - p['closed']):+.0f} deg in {p['duration']:.1f} s" + (f", TOUCHES {p['sweep_hits'][:2]}" if p.get('sweep_hits') else ', clear')
+            elif p['role'] == 'wheel':
+                motion = f"r {p['radius']:.3f} m" + (', steers' if p.get('steer') else '') + (', drives' if p.get('drive') else '')
+            else:
+                motion = ''
+            cols = ', '.join(sorted({c['type'] for c in p['colliders']}))
+            print(f"  {p['name']:<21} {p['role']:<9} {'(' + ', '.join(f'{x:.3f}' for x in p['pivot']) + ')':<24} "
+                  f"{'(' + ' '.join(f'{x:g}' for x in p['axis']) + ')':<10} {motion:<24} LOD{p['until']:<6} "
+                  f"{len(p['colliders'])} {cols}")
+        for so in s.get('sockets', []):
+            print(f"  {so['node']:<21} socket    ({', '.join(f'{x:.3f}' for x in so['pos'])})")
+        if s.get('vehicle'):
+            print('  vehicle: ' + ', '.join(f'{k} {v}' for k, v in s['vehicle'].items()))
+
+
+def adopt(a):
+    """The normaliser for a downloaded model with moving parts: finds its parts by name and puts each origin on its
+    hinge or axle, or says why it cannot. A report; a build script does the same with model_parts.repivot."""
+    path = Path(a.file).resolve()
+    if not path.is_file():
+        die(f'no such file {path}', 2)
+    if path.suffix.lower() not in ('.glb', '.gltf', '.fbx', '.obj', '.blend'):
+        die(f'{path.name}: not a model file (glb, gltf, fbx, obj, blend)', 2)
+    for rule in a.rule:
+        if not re.fullmatch(r'[^=]+=(hinge|wheel)(:[xyz-]*)?(:[+-]?[xyz]?)?(:[+-]?[xyz])?', rule):
+            die(f"--rule {rule}: write 'Pattern=hinge:axis:edge:toward' (Door=hinge:z:-x:+y) or 'Pattern=wheel:x'", 2)
+    args = [path, '--front', a.front] + (['--rules', ';'.join(a.rule)] if a.rule else []) + (['--save', Path(a.save).resolve()] if a.save else [])
+    with timed('adopt'):
+        code, lines = blender(BLENDER_DIR / 'model_parts.py', args, show=False, tail=0)
+    for line in lines:
+        if not line.startswith(('Traceback', '  File', 'Error:')) and 'INFO:' not in line:
+            print(line)
+    sys.exit(code)
+
+
 def do_import(a):
     sys.exit(unity_import(need_game(a.game)))
 
@@ -1167,7 +1242,7 @@ def main():
     s.add_argument('--mode', choices=['realistic', 'stylised'])
     s.add_argument('--platform', choices=['pc', 'mobile'])
     s.add_argument('--texel-density', type=int, help='px per metre on PC: 512 third person, 1024 first person, 256 top down')
-    s.add_argument('--add-tones', action='store_true', help='append the derived wood, stone and metal tones the palette lacks')
+    s.add_argument('--add-tones', action='store_true', help='append the derived wood, stone, metal and foliage tones the palette lacks')
     s.add_argument('--force', action='store_true')
     s.set_defaults(fn=style)
 
@@ -1222,6 +1297,19 @@ def main():
     s = sub.add_parser('import')
     s.add_argument('game')
     s.set_defaults(fn=do_import)
+
+    s = sub.add_parser('parts')
+    s.add_argument('paths', nargs='+')
+    s.set_defaults(fn=parts_report)
+
+    s = sub.add_parser('adopt')
+    s.add_argument('file', help='a model file (glb, gltf, fbx, obj, blend): data only, nothing in it runs')
+    s.add_argument('--rule', action='append', default=[],
+                   help="'Door*=hinge:z:-x:+y' (kind:axis:edge:opens toward) or 'Wheel*=wheel:x'; default: by name")
+    s.add_argument('--front', default='auto', choices=['auto', '-y', '+y', '+x', '-x'],
+                   help="where the model's front faces as it comes; auto: toward parts named hood, windscreen, headlight...")
+    s.add_argument('--save', help='write the re-pivoted scene as a .blend for a build script')
+    s.set_defaults(fn=adopt)
 
     a = ap.parse_args()
     if a.cmd == 'get' and a.name and len(a.keys) > 1:

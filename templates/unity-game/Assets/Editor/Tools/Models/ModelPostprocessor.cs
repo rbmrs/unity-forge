@@ -17,7 +17,7 @@ namespace __PROJECT__.EditorTools.Models
 {
     public class ModelPostprocessor : AssetPostprocessor
     {
-        public override uint GetVersion() => 7;
+        public override uint GetVersion() => 8;
 
         void OnPreprocessModel()
         {
@@ -28,7 +28,11 @@ namespace __PROJECT__.EditorTools.Models
             var side = ModelSidecars.Load<ModelSidecar>(sidecar);
             m.globalScale = 1f;
             m.useFileScale = true;
-            m.bakeAxisConversion = false;
+            // an assembly keeps its hierarchy: the axis conversion is baked into meshes and node positions, so the root
+            // carries no -90 degree X rotation and every part's local rotation stays 0 (gate M1)
+            var hierarchy = side != null && side.hierarchy;
+            m.bakeAxisConversion = hierarchy;
+            m.preserveHierarchy = hierarchy;
             m.importNormals = ModelImporterNormals.Import;
             m.importTangents = ModelImporterTangents.CalculateMikk;
             m.importBlendShapes = false;
@@ -87,10 +91,14 @@ namespace __PROJECT__.EditorTools.Models
             t.textureType = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
             t.textureShape = TextureImporterShape.Texture2D;
             if (!normal) t.sRGBTexture = !mask;
-            var alpha = mask || (file.EndsWith("_BaseMap") && side.alpha_clip);
+            var alpha = mask || (file.EndsWith("_BaseMap") && (side.alpha_clip || side.surface == "transparent"));
             t.alphaSource = alpha ? TextureImporterAlphaSource.FromInput : TextureImporterAlphaSource.None;
             t.alphaIsTransparency = alpha && !mask;
             t.mipmapEnabled = side.mipmaps;
+            // leaf cards: each mip keeps the share of texels over the cutoff, or canopies thin out with distance
+            var coverage = file.EndsWith("_BaseMap") && side.alpha_clip && side.mipmaps;
+            t.mipMapsPreserveCoverage = coverage;
+            if (coverage) t.alphaTestReferenceValue = side.cutoff;
             t.streamingMipmaps = side.mipmaps && !palette;
             t.filterMode = side.filter == "point" ? FilterMode.Point : side.filter == "bilinear" ? FilterMode.Bilinear : FilterMode.Trilinear;
             t.anisoLevel = Mathf.Max(1, side.aniso);
