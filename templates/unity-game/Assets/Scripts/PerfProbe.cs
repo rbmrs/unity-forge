@@ -1,7 +1,7 @@
 // A performance audit inside the built player. With -perf on the command line it turns vSync and the frame cap off (to
 // show the real headroom), waits -perfWarmup seconds (default 3), measures -perfSeconds (default 30), logs [perf] lines
-// and writes perf.json beside the player (Build/<OS>/), then quits.
-//   Scripts/unity.sh play --render --scenario n --seconds 50 --extra "-perf"
+// and writes perf.txt beside the player (Build/<OS>/), then quits.
+//   python3 Scripts/forge.py play --render --scenario n --seconds 50 --extra "-perf"
 // Reports: frame time (avg, p95, p99, max), CPU main thread time, GC allocated per frame, GC collections, draw calls,
 // SetPass calls, used memory and live Mesh count at the start and the end (a growing Mesh count is a leak).
 using System.Collections;

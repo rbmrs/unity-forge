@@ -1,21 +1,22 @@
 ---
 name: forge-mobile
-description: 'Rules for a unity-forge game that is an Android phone game (made with new-game.ps1 -Platform mobile; its root has a Platform.json): one renderer and its budgets, touch controls, the back button, safe area, building and testing at phone size, the APK. Use with forge-game in every session on such a game.'
+description: 'Rules for a unity-forge game that is an Android phone game (made with forge.py new-game --platform mobile; its root has a Platform.json): one renderer and its budgets, touch controls, the back button, safe area, building and testing at phone size, the APK. Use with forge-game in every session on such a game.'
 ---
 
 # Mobile game (Unity)
 
 Your game is an Android phone game, landscape or portrait, played by touch. Everything in **forge-game** holds; where
 it names a keyboard, mouse, Escape, a 1920x1080 window or a desktop player as the product, the rule here applies.
+Commands are the macOS form; on Windows write `python` for `python3`.
 
 ## Start
 
-- Create it with `new-game.ps1 ... -Platform mobile -Orientation landscape` (or `portrait`). Choose the orientation
-  with the person first: it never changes after.
+- Create it with `python3 "<forge>/tools/forge.py" new-game ... --platform mobile --orientation landscape` (or
+  `portrait`). Choose the orientation with the person first: it never changes after.
 - It writes `Platform.json`, lays the mobile files over the skeleton (`Assets/Editor/Tools/Urp/MobileSetup.cs`,
   `Assets/Editor/Tools/BuildAndroid.cs`, `Assets/Scripts/Phone.cs`) and runs the mobile setup in the first open: the
   URP pipeline asset set for a phone, one quality level (`Mobile`), the Android player settings (package
-  `com.<project in lower case>.game`, minSdk 26, targetSdk 34, arm64, IL2CPP, Vulkan, the orientation) and the Windows
+  `com.<project in lower case>.game`, minSdk 26, targetSdk 34, arm64, IL2CPP, Vulkan, the orientation) and the desktop
   player's window at the phone's size. Keep those settings and `Phone.cs` as they came.
 - Android only: no iOS target, no tablet-only layout.
 
@@ -23,13 +24,14 @@ it names a keyboard, mouse, Escape, a 1920x1080 window or a desktop player as th
 
 - **One renderer everywhere:** URP through the one pipeline asset (`Assets/Settings/Rendering/URP_Pipeline.asset`) at
   the one quality level, on the phone and the PC alike. Never add a quality level, a second pipeline asset or a
-  per-platform override: the PC player would then draw what the phone does not. No HDRP, no ray tracing, no look that
+  per-platform override: the desktop player would then draw what the phone does not. No HDRP, no ray tracing, no look that
   needs a desktop GPU (many shadowed real-time lights, heavy post stacks, high MSAA). Light with baked or simple
   real-time lighting; check every material in the built player (desktop shaders can come out black or flat).
-- **Judge the game at phone size.** On the PC it is its desktop player in a window of 1920x1080 (landscape) or
-  1080x1920 (portrait): `unity.sh build`, then `unity.sh play --render` (PowerShell: `unity.ps1 build`, `unity.ps1 play -Render`). `Phone.cs` forces that size and sets `AspectLock.Target` to the phone's shape, so
-  any other window shape is letterboxed (forge-game, "Screen shape"). Screenshots you
-  judge by come from such a play, never from the editor's Game view at another size.
+- **Judge the game at phone size.** On the computer (macOS or Windows) it is its desktop player in a window of
+  1920x1080 (landscape) or 1080x1920 (portrait): `python3 Scripts/forge.py build`, then
+  `python3 Scripts/forge.py play --render`. `Phone.cs` forces that size and sets `AspectLock.Target` to the phone's
+  shape, so any other window shape is letterboxed (forge-game, "Screen shape"). Screenshots you judge by come from
+  such a play, never from the editor's Game view at another size.
 - **Budgets for a mid-range phone,** in any view the player can reach: at most 500k triangles, 700 draw calls, 1 GB of
   textures. Design to them from the first scene: fewer, merged and instanced meshes, the SRP Batcher, deliberate
   texture sizes, few transparent layers, few real-time lights.
@@ -59,9 +61,11 @@ controls whose size, place and response a player feels, and views inside the bud
 
 ## Building the APK
 
-- `Scripts/unity.sh apk` (PowerShell: `powershell -ExecutionPolicy Bypass -File Scripts/unity.ps1 apk`) writes `Build/Android/<Project>.apk`, signed with
-  Unity's debug key (installs on a phone for testing; not a store upload).
+- `python3 Scripts/forge.py apk` writes `Build/Android/<Project>.apk`, signed with Unity's debug key (installs on a
+  phone for testing; not a store upload).
 - It needs the editor's **Android Build Support** module with OpenJDK and the Android SDK & NDK tools (Unity Hub >
-  Installs > the editor > Add modules). Without it the build stops and says so.
-- Install on a phone with `adb install -r Build/Android/<Project>.apk` (USB debugging on), or copy the file over.
+  Installs > the editor > Add modules). Without it the build stops and says so; `forge.py machine-setup` notes when
+  no editor has it.
+- Install on a phone with `adb install -r Build/Android/<Project>.apk` (USB debugging on; `adb` is in the module's
+  SDK `platform-tools` folder), or copy the file over.
 - Day to day, build and test the desktop player; build the APK for phone playtests and releases.

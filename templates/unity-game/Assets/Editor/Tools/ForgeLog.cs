@@ -1,5 +1,5 @@
-// One console line per editor-tool result, so Scripts/unity.ps1 can show what a headless run did.
-// Lines start with "[forge]"; unity.ps1 prints them from the run's log. Nothing is written to disk.
+// One console line per editor-tool result, so Scripts/forge.py can show what a headless run did.
+// Lines start with "[forge]"; forge.py prints them from the run's log. Nothing is written to disk.
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;

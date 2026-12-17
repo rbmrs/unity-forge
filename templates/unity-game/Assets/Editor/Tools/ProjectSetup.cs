@@ -1,4 +1,4 @@
-// The project's first open (Scripts/unity.ps1 setup, run once by new-game.ps1 or by the session when the editor was
+// The project's first open (Scripts/forge.py setup, run once by forge.py new-game or by the session when the editor was
 // missing at creation), in four batchmode runs because each needs what the one before it installed:
 //   1. ProjectSetup.AddPackages          (no -quit: waits for the Package Manager, then exits itself)
 //   2. Urp.UrpSetup.Apply                (needs the URP package compiled: creates the pipeline asset, makes it the default)
@@ -6,8 +6,8 @@
 //                                         editor's update loop, never inside the method that starts it)
 //   4. ProjectSetup.Configure            (player and editor settings: company, colour space, Input System only, windowing)
 // Each run logs one [forge] line. Packages are added by name, so the Package Manager picks the version it
-// recommends for this editor (6000.3.28f1: Cinemachine 3.1.7 from the registry, where the editor bundles 2.10.7 for
-// offline use); the resulting Packages/manifest.json and packages-lock.json are committed.
+// recommends for this editor (e.g. 6000.3.28f1: Cinemachine 3.1.7 from the registry, where the editor bundles 2.10.7
+// for offline use); the resulting Packages/manifest.json and packages-lock.json are committed.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -117,8 +117,8 @@ namespace __PROJECT__.EditorTools
         /// <summary>Player and editor settings every game shares. Safe to run again.</summary>
         public static void Configure()
         {
-            // companyName is the game's own name: it is written to the build's <Game>_Data\app.info and names the
-            // Application.persistentDataPath folder.
+            // companyName is the game's own name: it is written to the build's app.info (Windows: <Game>_Data; macOS:
+            // Contents/Resources/Data) and names the Application.persistentDataPath folder.
             PlayerSettings.companyName = "__TITLE__";
             PlayerSettings.productName = "__TITLE__";
             PlayerSettings.colorSpace = ColorSpace.Linear;
@@ -161,7 +161,7 @@ namespace __PROJECT__.EditorTools
                 ["serialization"] = "force-text",
                 ["meta_files"] = "visible",
             }, status: inputSet ? "ok" : "failed");
-            if (!inputSet) EditorApplication.Exit(1);   // a failed row with exit 0 would let new-game.ps1 commit it as done
+            if (!inputSet) EditorApplication.Exit(1);   // a failed row with exit 0 would let new-game commit it as done
         }
     }
 }

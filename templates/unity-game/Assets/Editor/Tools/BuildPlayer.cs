@@ -1,11 +1,13 @@
 // Builds a desktop player from the scenes in the build list (File > Build Profiles), headless:
-//   Scripts/unity.ps1 build [-Development] [-Backend mono|il2cpp]                      (Windows x64)
-//   Scripts/unity.sh build [--development] [--backend mono|il2cpp] [--target mac|windows|linux]
-// which runs  Unity -batchmode -nographics -quit -executeMethod __PROJECT__.EditorTools.BuildPlayer.Build<Target>
-//             -buildOut <dir> [-development] [-backend mono|il2cpp]
-// Release builds (no -development) default to IL2CPP where its toolchain is likely there (Windows; macOS with Xcode
-// installed) and to Mono otherwise; development builds default to Mono. Windows IL2CPP needs the Windows Build Support
-// (IL2CPP) module and Visual Studio's C++ workload; macOS IL2CPP needs Xcode; without them pass -backend mono. The project's own scripting
+//   python3 Scripts/forge.py build [--development] [--backend mono|il2cpp] [--target mac|windows|linux]
+// (Windows: python Scripts\forge.py build ...), which runs
+//   Unity -batchmode -nographics -quit -executeMethod __PROJECT__.EditorTools.BuildPlayer.Build<Target>
+//         -buildOut <dir> [-development] [-backend mono|il2cpp]
+// The target defaults to the machine's own: macOS -> StandaloneOSX (Build/macOS/__PROJECT__.app), Windows ->
+// StandaloneWindows64 (Build/Windows/__PROJECT__.exe), Linux -> StandaloneLinux64.
+// Release builds (no -development) default to IL2CPP when it can build here: the target is this machine's own, the
+// editor has the target's IL2CPP module, and (macOS) Xcode is installed; otherwise, and for development builds, Mono.
+// Windows IL2CPP also needs Visual Studio's C++ workload; without it pass -backend mono. The project's own scripting
 // backend setting is put back after the build, so a build never leaves ProjectSettings changed.
 using System;
 using System.Collections.Generic;
@@ -20,9 +22,29 @@ namespace __PROJECT__.EditorTools
 {
     public static class BuildPlayer
     {
-        public static void BuildWindows() => Build(BuildTarget.StandaloneWindows64, "Windows", "__PROJECT__.exe", true);
-        public static void BuildMac() => Build(BuildTarget.StandaloneOSX, "macOS", "__PROJECT__.app", Directory.Exists("/Applications/Xcode.app"));
-        public static void BuildLinux() => Build(BuildTarget.StandaloneLinux64, "Linux", "__PROJECT__.x86_64", false);
+        public static void BuildMac() => Build(BuildTarget.StandaloneOSX, "macOS", "__PROJECT__.app",
+            Il2cppHere(BuildTarget.StandaloneOSX, RuntimePlatform.OSXEditor) && Directory.Exists("/Applications/Xcode.app"));
+        public static void BuildWindows() => Build(BuildTarget.StandaloneWindows64, "Windows", "__PROJECT__.exe",
+            Il2cppHere(BuildTarget.StandaloneWindows64, RuntimePlatform.WindowsEditor));
+        public static void BuildLinux() => Build(BuildTarget.StandaloneLinux64, "Linux", "__PROJECT__.x86_64",
+            Il2cppHere(BuildTarget.StandaloneLinux64, RuntimePlatform.LinuxEditor));
+
+        /// <summary>Whether this editor can build `target` with IL2CPP: IL2CPP builds only for the machine's own desktop
+        /// OS, and only with the target's IL2CPP module (a Variations folder whose name says il2cpp).</summary>
+        static bool Il2cppHere(BuildTarget target, RuntimePlatform host)
+        {
+            if (Application.platform != host) return false;
+            try
+            {
+                var variations = Path.Combine(BuildPipeline.GetPlaybackEngineDirectory(target, BuildOptions.None), "Variations");
+                return Directory.Exists(variations) &&
+                       Directory.GetDirectories(variations).Any(d => Path.GetFileName(d).Contains("il2cpp"));
+            }
+            catch (Exception)
+            {
+                return false;   // the target's module is not installed
+            }
+        }
 
         static void Build(BuildTarget buildTarget, string folder, string fileName, bool il2cppByDefault)
         {
@@ -86,7 +108,7 @@ namespace __PROJECT__.EditorTools
                 ["seconds"] = (int)summary.totalTime.TotalSeconds,
                 ["bytes"] = (long)summary.totalSize,
             };
-            // the first error, so the run's output says why (Scripts/unity.ps1 shows the row's line)
+            // the first error, so the run's output says why (Scripts/forge.py shows the row's line)
             var error = report.steps.SelectMany(s => s.messages).Where(m => m.type == LogType.Error || m.type == LogType.Exception)
                 .Select(m => m.content).FirstOrDefault();
             if (!ok && !string.IsNullOrEmpty(error)) p["error"] = error.Split('\n')[0].Trim();

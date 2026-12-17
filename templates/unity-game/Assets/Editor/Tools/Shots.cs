@@ -1,5 +1,5 @@
 // Renders scenes to PNG from their main camera, so the look can be checked without opening the editor:
-//   Scripts/unity.ps1 shot [-Scene Assets/Scenes/X.unity] [-Width 1920] [-Height 1080]
+//   python3 Scripts/forge.py shot [--scene Assets/Scenes/X.unity] [--width 1920] [--height 1080]
 // which runs  Unity -batchmode -quit -executeMethod __PROJECT__.EditorTools.Shots.Capture (with graphics: no -nographics)
 // Every enabled build scene, else every scene under Assets/Scenes, else -shotScene. Output: Logs/shots/<scene>.png.
 // It shows the scene as saved (camera where the scene leaves it, before any script runs); for views during play, give
@@ -28,7 +28,7 @@ namespace __PROJECT__.EditorTools
                 scenes = AssetDatabase.FindAssets("t:Scene", new[] { "Assets/Scenes" }).Select(AssetDatabase.GUIDToAssetPath).ToArray();
             if (scenes.Length == 0)
             {
-                ForgeLog.Row("shot", "-", new Dictionary<string, object> { ["error"] = "no scene: pass -Scene or add scenes to the build list" }, status: "failed");
+                ForgeLog.Row("shot", "-", new Dictionary<string, object> { ["error"] = "no scene: pass --scene or add scenes to the build list" }, status: "failed");
                 EditorApplication.Exit(1);
                 return;
             }
@@ -65,6 +65,9 @@ namespace __PROJECT__.EditorTools
             try
             {
                 cam.targetTexture = rt;
+                // The first render after a scene opens in batchmode can draw every object with one material's
+                // colour (seen on macOS / Metal, Unity 6000.5): render once to warm up, then the frame that is kept.
+                cam.Render();
                 cam.Render();
                 RenderTexture.active = rt;
                 var tex = new Texture2D(width, height, TextureFormat.RGB24, false);

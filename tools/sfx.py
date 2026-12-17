@@ -80,10 +80,9 @@ def search(a):
 
 
 def ffmpeg():
-    pinned = Path(__file__).resolve().parents[2] / 'tools/ffmpeg-8.1.2/ffmpeg-8.1.2-full_build/bin/ffmpeg.exe'
-    exe = str(pinned) if pinned.exists() else shutil.which('ffmpeg')
+    exe = shutil.which('ffmpeg')
     if not exe:
-        sys.exit(f'ffmpeg not found: {pinned} (machine/get-ffmpeg.ps1)')
+        sys.exit('ffmpeg not found on the PATH (macOS: brew install ffmpeg; Windows: winget install -e --id Gyan.FFmpeg)')
     return exe
 
 

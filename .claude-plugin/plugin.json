@@ -1,10 +1,9 @@
 {
   "name": "unity-forge",
-  "version": "0.3.2",
-  "description": "Unity game kit (macOS, Linux, Windows; newest installed LTS editor by default): forge-game, forge-sound and forge-mobile skills, with the project template, art style guides and Freesound picker they use.",
+  "version": "0.4.0",
+  "description": "Unity 6 game kit for macOS first, then Windows (one Python CLI, tools/forge.py; any Unity 6, newest LTS recommended): forge-game, forge-sound and forge-mobile skills, with the project template, art style guides and Freesound picker they use.",
   "author": {
     "name": "Rafael Moraes"
   },
-  "repository": "https://github.com/rbmrs/unity-forge",
-  "license": "MIT"
+  "repository": "https://github.com/rbmrs/unity-forge"
 }

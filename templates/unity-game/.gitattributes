@@ -25,6 +25,8 @@
 *.spriteatlasv2 text eol=lf
 # C# with LF in every checkout, like Unity's own files.
 *.cs text eol=lf diff=csharp
+# Scripts/forge.py (Python) with LF too, so its #!/usr/bin/env python3 line works on macOS.
+*.py text eol=lf diff=python
 
 # Every binary type goes through Git LFS (GitHub refuses files over 100 MB, and binary history bloats clones).
 # Patterns are case-insensitive ([pP][nN][gG]) so FOO.PNG from a store pack is caught too.

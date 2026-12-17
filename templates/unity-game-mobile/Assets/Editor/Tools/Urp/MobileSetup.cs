@@ -1,12 +1,12 @@
 // The mobile setup of an Android phone game (Platform.json at the repo root: this game is held in __ORIENTATION__, for
-// good): the fifth run of the project's first open (Scripts/unity.ps1 setup), after ProjectSetup.Configure. It turns
+// good): the fifth run of the project's first open (Scripts/forge.py setup), after ProjectSetup.Configure. It turns
 // the project the first four runs made into a phone game:
 //   - the URP pipeline asset set for a mid-range phone (no MSAA, no depth or opaque texture, one shadow cascade, a
 //     short shadow distance, a few per-pixel additional lights without shadows);
-//   - one quality level, Mobile, on every platform, so the Windows player draws what the phone draws;
+//   - one quality level, Mobile, on every platform, so the desktop player draws what the phone draws;
 //   - the Android player settings (package name, SDK levels, arm64 alone, IL2CPP, Vulkan alone, the orientation);
-//   - the Windows player's window at the phone's size (__PHONE_WIDTH__x__PHONE_HEIGHT__): on the PC the game is built and
-//     played as that player.
+//   - the desktop player's window at the phone's size (__PHONE_WIDTH__x__PHONE_HEIGHT__): on the computer (macOS or
+//     Windows) the game is built and played as that player.
 // Safe to run again.
 using System;
 using System.Collections.Generic;
@@ -61,7 +61,7 @@ namespace __PROJECT__.EditorTools.Urp
             };
             if (unset.Count > 0) p["pipeline_settings_not_found"] = unset.ToArray();
             ForgeLog.Row("project.mobile", "ProjectSettings/ProjectSettings.asset", p, status: ok ? "ok" : "failed");
-            if (!ok) EditorApplication.Exit(1);   // a failed row with exit 0 would let new-game.ps1 commit it as done
+            if (!ok) EditorApplication.Exit(1);   // a failed row with exit 0 would let new-game commit it as done
         }
 
         /// <summary>The pipeline asset for a mid-range phone. What has no public setter is written through the asset's
@@ -147,7 +147,7 @@ namespace __PROJECT__.EditorTools.Urp
             PlayerSettings.allowedAutorotateToLandscapeLeft = !portrait;
             PlayerSettings.allowedAutorotateToLandscapeRight = !portrait;
 
-            // the Windows player, which is what is played on the PC: a window of the phone's size
+            // the desktop player (macOS or Windows), which is what is played on the computer: a window of the phone's size
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
             PlayerSettings.resizableWindow = false;
             PlayerSettings.defaultScreenWidth = Width;

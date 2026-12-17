@@ -11,12 +11,14 @@ Commit as the **forge-game** skill says.
 
 ```
 S="${CLAUDE_PLUGIN_ROOT}/tools/sfx.py"
-python "$S" search "<English query>"                 # key, title, seconds, dl=downloads, rating=average(votes), licence, description
-python "$S" search "<English query>" --license cc0   # CC0 only; the default also lists CC BY
-python "$S" search "<English query>" --sort short    # also: downloads, rating; --urls adds preview links
-python "$S" get <repo> --used-for "<cue>" [--mono] fs:<id> ...   # WAV in Assets/Audio/SFX/, manifest and credits written
-python "$S" measure Assets/Audio/SFX/<file>.wav      # seconds, channels, rate, peak_db, rms_db, attack_ms, tail_ms
+python3 "$S" search "<English query>"                # key, title, seconds, dl=downloads, rating=average(votes), licence, description
+python3 "$S" search "<English query>" --license cc0  # CC0 only; the default also lists CC BY
+python3 "$S" search "<English query>" --sort short   # also: downloads, rating; --urls adds preview links
+python3 "$S" get <repo> --used-for "<cue>" [--mono] fs:<id> ...  # WAV in Assets/Audio/SFX/, manifest and credits written
+python3 "$S" measure Assets/Audio/SFX/<file>.wav     # seconds, channels, rate, peak_db, rms_db, attack_ms, tail_ms
 ```
+
+On Windows write `python` for `python3`.
 
 ## 1. List the cues first
 
@@ -65,7 +67,7 @@ Run `measure` on every clip you keep and reject or trim what is wrong for its cu
   that plays it (or in its cue bank, section 5) so that cues of one kind sit level with each other.
 - `--mono` for anything placed in the world, so it spatializes (`AudioSource.spatialBlend = 1`); stereo for UI and
   ambience.
-- Trim with ffmpeg (`ffmpeg` on the PATH; setup.ps1 installs it) by writing a new WAV next to the original; measure it again and record the change (section 3).
+- Trim with ffmpeg (`ffmpeg` on the PATH; `forge.py machine-setup` installs it) by writing a new WAV next to the original; measure it again and record the change (section 3).
 
 ## 5. Into the engine
 
@@ -74,7 +76,7 @@ Run `measure` on every clip you keep and reject or trim what is wrong for its cu
   (the first clip also `Assets/Audio.meta` and `Assets/Audio/SFX.meta`): commit every WAV with its `.meta`, never one
   without the other.
 - Set their import settings with a committed editor step, e.g. `Assets/Editor/Steps/ImportSfx.cs`, run through
-  `Scripts/unity.sh step --method <Namespace>.ImportSfx.Run` (or `unity.ps1 step -Method ...`): per clip the `AudioImporter`'s
+  `python3 Scripts/forge.py step --method <Namespace>.ImportSfx.Run`: per clip the `AudioImporter`'s
   `forceToMono` (world sounds) and `loadInBackground` (long clips), and its `defaultSampleSettings`, a struct to copy,
   change and assign back: `loadType` DecompressOnLoad for short clips, CompressedInMemory for medium ones, Streaming
   for ambience and music; `preloadAudioData` on for short clips (Unity 6 imports with it off, so a clip's data loads

@@ -1,5 +1,5 @@
 // The game's scenarios, numbered 1..n as the design doc numbers them: scenario n's scene and name.
-// Started with -scenario <n> (Scripts/unity.ps1 play -Scenario <n>), the player skips menus and loads scenario n
+// Started with -scenario <n> (python3 Scripts/forge.py play --scenario <n>), the player skips menus and loads scenario n
 // straight into its start state, so any situation can be tested in a short play.
 // Fill in Scenes and Names as scenarios are made; the scenario's own code reads Current to apply its start state.
 using System;

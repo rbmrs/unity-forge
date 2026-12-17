@@ -1,40 +1,38 @@
 ---
 name: forge-game
-description: 'How to build a Unity game with unity-forge (macOS, Linux or Windows; the person''s default terminal and an agreed LTS editor): creating the project, the design doc, art style, editor steps, headless builds and plays, art, UI, camera, gameplay depth, playtest rounds with the person, and commit discipline. Use at the start of every Unity game session and whenever deciding about art, UI, story, feel, editor work or commits. Mobile games add forge-mobile; every sound goes through forge-sound.'
+description: 'How to build a Unity 6 game with unity-forge (macOS first, Windows too; one Python command line, tools/forge.py): creating the project, the design doc, art style, editor steps, headless builds and plays, art, UI, camera, gameplay depth, playtest rounds with the person, and commit discipline. Use at the start of every Unity game session and whenever deciding about art, UI, story, feel, editor work or commits. Mobile games add forge-mobile; every sound goes through forge-sound.'
 ---
 
 # Build a game (Unity)
 
 You build one small but premium-looking Unity game with the person. `<forge>` = `${CLAUDE_PLUGIN_ROOT}`, the
 installed unity-forge plugin (the folder holding `templates/` and `tools/`); quote it if it has spaces. Games live in
-`$UNITY_FORGE_GAMES`, else `~/UnityGames` (Windows: `%USERPROFILE%\UnityGames`).
+`$UNITY_FORGE_GAMES`, else `~/UnityGames`.
 Use **forge-sound** for every sound and **forge-mobile** for an Android phone game (its root has `Platform.json`).
+
+Every command here is the macOS form and runs from any terminal (zsh, bash). On Windows write `python` (or `py`) for
+`python3`; nothing else changes.
 
 ## Start
 
 1. **Agree the game first.** Propose the core loop and the further systems ("Gameplay depth") in plain words, with two
    or three real alternatives where the choice is open, and ask what the person wants to play. Agree desktop or
    mobile (and the orientation) before the project exists.
-2. **Agree the terminal and the editor** before the project exists.
-   - **Terminal:** use the person's default terminal (`$SHELL` on macOS/Linux, PowerShell on Windows). Name the one
-     you found and ask whether to continue on it. zsh or bash use the `.sh` scripts; PowerShell uses the `.ps1` ones.
-   - **Unity version:** list the installed editors (Unity Hub's editors folder) and the LTS releases
-     (`https://services.api.unity.com/unity/editor/release/v1/releases?stream=LTS&limit=5&order=RELEASE_DATE_DESC`).
-     Suggest the newest installed LTS. With no LTS installed, suggest installing the latest LTS. When a newer
-     non-LTS editor is installed, still suggest the latest LTS and offer the installed one as the other choice. The
-     person chooses; pass it as `--unity-version` / `-UnityVersion`.
+2. **Agree the Unity version** before the project exists. `python3 "<forge>/tools/forge.py" editors` lists the
+   installed editors and the newest LTS. Any Unity 6 (6000.x) works; the newest LTS is recommended. A new game takes
+   the newest installed LTS, else the newest installed Unity 6, unless you pass `--unity <version>` (any installed
+   Unity 6). When the editor it would take is not an LTS, or a newer one is installed, say so and offer the newest LTS as the other choice (installed through Unity Hub); the person chooses. Never refuse
+   a Unity 6 editor for not being LTS.
 3. **Create the project:**
-   - zsh / bash: `<forge>/templates/new-game.sh --slug <slug> --title "<Title>" --description "<one line>" --unity-version <v>`
-     (add `--platform mobile --orientation landscape|portrait` for a phone game)
-   - PowerShell: `powershell -ExecutionPolicy Bypass -File <forge>\templates\new-game.ps1 -Slug <slug> -Title "<Title>" -Description "<one line>" -UnityVersion <v>`
-     (add `-Platform mobile -Orientation landscape|portrait`)
+   `python3 "<forge>/tools/forge.py" new-game --slug <slug> --title "<Title>" --description "<one line>" [--unity <v>]`
+   (add `--platform mobile --orientation landscape|portrait` for a phone game; `--no-remote` for no GitHub repo).
 
-   It writes the skeleton (Unity version pin,
-   Force Text, visible `.meta` files, LFS for every binary type), commits, runs the first editor open (URP, Input
-   System, Cinemachine, TextMeshPro, player settings), commits again and creates a private GitHub repo, pushed. If it
-   stops because no LTS editor is installed, tell the person to install the agreed one through Unity Hub with the
-   build support module for their desktop OS (Mac Build Support, or Windows Build Support (IL2CPP)). If the first
-   open fails (licence, network), fix that and run `Scripts/unity.sh setup` (or `unity.ps1 setup`), then commit.
+   It writes the skeleton (Unity version pin, Force Text, visible `.meta` files, LFS for every binary type) and the
+   game's runner `Scripts/forge.py`, commits, runs the first editor open (URP, Input System, Cinemachine,
+   TextMeshPro, player settings), commits again and creates a private GitHub repo, pushed. If it stops because no
+   Unity 6 editor is installed, tell the person to install one through Unity Hub (newest LTS recommended) with the
+   build support for their desktop (macOS: built in; Windows: Windows Build Support (IL2CPP)). If the first open
+   fails (licence, network), fix that and run `python3 Scripts/forge.py setup`, then commit.
 4. **Write `Docs/Design.md`** before building. Open with a **feel intent** of 3-5 sentences: the genre, two or three
    reference games, and what a player should feel moment to moment (weighty, floaty, tense, calm). Then: systems,
    classes, ScriptableObjects, scenes, scenarios 1..n (start state, win/lose), art and audio direction, an acceptance
@@ -47,39 +45,39 @@ Use **forge-sound** for every sound and **forge-mobile** for an Android phone ga
 
 ## Running Unity
 
-Everything runs headless through the game's own runner, from the project folder: `Scripts/unity.sh` (zsh / bash,
-flags `--method`, `--render`, ...; the PowerShell spelling `-Method` works too) or `Scripts/unity.ps1` (PowerShell).
-The table uses the `.sh` form:
+Everything runs headless through the game's own runner, `python3 Scripts/forge.py <command>`, from the game folder
+(flags `--method`, `--render`, ...; the old PowerShell spelling `-Method` works too). Logs go to `Logs/forge/`.
 
-| Command | Does |
+| `python3 Scripts/forge.py ...` | Does |
 |---|---|
-| `unity.sh compile` | open, import, compile, quit; read `error CS` lines first |
-| `unity.sh step --method <Ns.Class.Method> [--render] [--no-quit]` | run one editor step |
-| `unity.sh test [--platform EditMode\|PlayMode] [--filter x]` | Unity Test Framework |
-| `unity.sh build [--development] [--backend mono\|il2cpp] [--target mac\|windows\|linux]` | player for this machine in `Build/macOS/` (`.app`), `Build/Linux/`; `.ps1`: Windows x64 in `Build/Windows/` |
-| `unity.sh play [--scenario n] [--render] [--seconds 60]` | run the built player; exit 124 = the timeout, not a crash |
-| `unity.sh shot [--scene Assets/Scenes/X.unity]` | render scenes from their main camera to `Logs/shots/*.png` |
-| `unity.sh apk` | Android APK (mobile games) |
+| `compile` | open, import, compile, quit; read `error CS` lines first |
+| `step --method <Ns.Class.Method> [--render] [--no-quit]` | run one editor step |
+| `test [--platform EditMode\|PlayMode] [--filter x]` | Unity Test Framework |
+| `build [--development] [--backend mono\|il2cpp]` | this machine's player: `Build/macOS/<Project>.app` (Windows: `Build/Windows/<Project>.exe`); `--target mac\|windows\|linux` for another (Mono only) |
+| `play [--scenario n] [--render] [--seconds 60] [--extra "..."]` | run the built player; exit 124 = the timeout, not a crash |
+| `shot [--scene Assets/Scenes/X.unity]` | render scenes from their main camera to `Logs/shots/*.png` |
+| `apk` | Android APK (mobile games) |
+| `setup` | the first open again (new-game runs it) |
 
-Prefix each with `Scripts/` (PowerShell: `powershell -ExecutionPolicy Bypass -File Scripts/unity.ps1 <mode> -Flag`). Look at the PNGs from `shot` (and from in-play
-captures, below) before calling a look done.
+Look at the PNGs from `shot` (and from in-play captures, below) before calling a look done.
 
 - **One Unity process per project.** Unity locks the project. A batchmode run fails while the GUI editor has it open:
   ask the person to close it, or wait.
 - **Licence:** the editor needs an activated licence (Unity Hub) even in batchmode, or every run exits with a licence
-  error. IL2CPP builds need the IL2CPP module and a native toolchain (Windows: Visual Studio 2022's C++ workload; macOS:
-  Xcode); `--backend mono` needs neither.
-- `-nographics` (every run without `-Render`) cannot render: no screenshots, no shader warm-up, no lightmap bake (a
-  bake there "succeeds" with garbage). Use `-Render` for those.
+  error. A release build uses IL2CPP only where it can: the IL2CPP module for this OS plus a native toolchain
+  (macOS: Mac Build Support (IL2CPP) and Xcode; Windows: Visual Studio 2022's C++ workload). Otherwise it builds with
+  Mono; `--backend` forces one.
+- `-nographics` (every run without `--render`) cannot render: no screenshots, no shader warm-up, no lightmap bake (a
+  bake there "succeeds" with garbage). Use `--render` for those.
 - `-runTests` never with `-quit`. A run with compile errors aborts before your method runs.
 - The first player build changes tracked URP and project settings files: expected, commit them.
-- Keep the games folder path short: Unity fails past 260 characters under `Library/PackageCache/`.
-- A player can take 15-20 s to load its first scene: give `-Seconds` room.
+- Windows: keep the games folder path short: Unity fails past 260 characters under `Library/PackageCache/`.
+- A player can take 15-20 s to load its first scene: give `--seconds` room.
 - **In-play captures:** give the game a flag (e.g. `-shots`) that saves frames as JPG with
   `ScreenCapture.CaptureScreenshotAsTexture` after `WaitForEndOfFrame`, then `EncodeToJPG`, under its working folder
   (`Build/<OS>/`, which the next build deletes: copy keepers to `Docs/screenshots/`). A macOS player's working folder
   is inside its `.app`: write to `Path.Combine(Application.dataPath, "..", "..")` there. Run it with
-  `unity.sh play --render --scenario n --extra "-shots"`.
+  `python3 Scripts/forge.py play --render --scenario n --extra "-shots"`.
 
 ## Engine and code
 
@@ -88,7 +86,7 @@ captures, below) before calling a look done.
 - **C# gameplay** in `Assets/Scripts/` with its own assembly definition (test assemblies cannot reference
   Assembly-CSharp). ScriptableObjects for tuning data, prefabs for anything placed more than once.
 - **Content through editor steps.** Scenes, prefabs, materials and imports are built by committed C# editor steps in
-  `Assets/Editor/Steps/`, run with `unity.sh step` / `unity.ps1 step`. Never hand-edit the YAML of scenes, prefabs, materials or
+  `Assets/Editor/Steps/`, run with `python3 Scripts/forge.py step`. Never hand-edit the YAML of scenes, prefabs, materials or
   `.asset` files: one wrong `fileID` or GUID silently breaks references. Use `EditorSceneManager`, `PrefabUtility`,
   `AssetDatabase`, `SerializedObject` for private fields. Relative paths only (`"Assets/..."`).
 - **Scenarios:** fill in `Assets/Scripts/Scenarios.cs`. `-scenario <n>` jumps straight into scenario n's start state
@@ -113,7 +111,7 @@ captures, below) before calling a look done.
 - `EditorSceneManager.OpenScene` / `NewScene` in Single mode unloads assets loaded before it: an asset assigned
   afterwards through `SerializedObject` saves as `{fileID: 0}` with no warning. Open the scene first, then load what
   you assign, and read each reference back before saving.
-- `AssetDatabase.ImportPackage` imports nothing inside the calling method. Run that step with `-NoQuit`, subscribe to
+- `AssetDatabase.ImportPackage` imports nothing inside the calling method. Run that step with `--no-quit`, subscribe to
   `importPackageCompleted` / `importPackageFailed`, and call `EditorApplication.Exit` from there (pattern:
   `ProjectSetup.ImportTextEssentials`).
 - `EditorSceneManager.SaveScene` makes no folder: into a missing one it saves nothing and returns false. Create the
@@ -123,17 +121,20 @@ captures, below) before calling a look done.
 
 ## Look and feel
 
-- **Art style:** every game has one style from `<forge>\docs\art-styles\` (100 guides: references, visual
+- **Art style:** every game has one style from `<forge>/docs/art-styles/` (100 guides: references, visual
   definition, Unity recipe, do / do not). Everything on screen follows it: models, materials, lighting,
   post-processing, effects, UI. A style the person names is the style. Otherwise pick at random among styles fitting
-  the genre: `python <forge>\tools\art-style.py pick --genre <slug>` (`list` shows genres; styles other games already
+  the genre: `python3 "<forge>/tools/art-style.py" pick --genre <slug>` (`list` shows genres; styles other games already
   use are picked last). Take what it picks unless the style cannot carry the game's story or setting. Adopt it with
-  `python <forge>\tools\art-style.py use <id> <game folder>`, which writes `Docs/ArtStyle.md`. Read the whole guide
+  `python3 "<forge>/tools/art-style.py" use <id> <game folder>`, which writes `Docs/ArtStyle.md`. Read the whole guide
   before building assets or scenes; bring every asset to the style with the guide's Unity recipe. An asset left as it
   came beside restyled ones breaks the style.
 - **Where art comes from:** whatever serves the game best. Store packs (Unity Asset Store), free libraries (Poly
   Haven, ambientCG, Kenney, Quaternius, OpenGameArt, Sketchfab downloads), or built by script: Blender in background
-  mode (`blender -b -P Scripts/<name>.py`, exporting FBX) or the `Mesh` / ProBuilder API from an editor step. Hold
+  mode, exporting FBX: run `python3 "<forge>/tools/forge.py" blender` to get the Blender binary's path (it says so
+  when Blender is missing), then call that path with `-b -P Scripts/<name>.py`. In zsh or bash:
+  `"$(python3 "<forge>/tools/forge.py" blender)" -b -P Scripts/<name>.py`; in Windows PowerShell:
+  `& (python "<forge>\tools\forge.py" blender) -b -P Scripts/<name>.py`) or the `Mesh` / ProBuilder API from an editor step. Hold
   built models to store quality: clear silhouette, clean shading, UVs, styled materials, collision. Prefer a rigged
   library character for anything skinned. **Licences:** only CC0, CC BY, or a store licence that covers a shipped
   commercial game. Never non-commercial, no-derivatives, personal-use, unstated, or ripped from another game. Record
@@ -161,8 +162,8 @@ captures, below) before calling a look done.
 - **Desktop quality bar:** main menu, settings (volume, resolution, mouse sensitivity), pause with back navigation on
   Escape, save/load where it fits, HUD, sound on every event, clear win/lose, a release build for the person's desktop OS
   (IL2CPP where the toolchain has it, else Mono). Mobile: see forge-mobile.
-- **Performance audit** before each playtest build: `unity.sh build --development`, then
-  `unity.sh play --render --seconds 50 --extra "-perf"`. The template's `PerfProbe` turns vSync off, measures 30 s and
+- **Performance audit** before each playtest build: `python3 Scripts/forge.py build --development`, then
+  `python3 Scripts/forge.py play --render --seconds 50 --extra "-perf"`. The template's `PerfProbe` turns vSync off, measures 30 s and
   writes `perf.txt` beside the player. Give the game an `-autoplay` flag so the audit plays itself through events.
   Targets: almost no frames allocating in steady play, GC runs in single digits, a Mesh count that levels off, CPU main
   thread well under 16 ms. Usual causes: a method group or lambda passed every frame (cache the delegate), a new list

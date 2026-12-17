@@ -1,5 +1,5 @@
 // This game is an Android phone game, held in __ORIENTATION__ and played by touch (Platform.json at the repo root says
-// so). On the PC it is built and played as its Windows player in a window of the phone's size,
+// so). On the computer it is built and played as its desktop player (macOS or Windows) in a window of the phone's size,
 // __PHONE_WIDTH__x__PHONE_HEIGHT__, drawn with the project's one quality level (Mobile): in a window of that size, or,
 // on a display too small to hold one (a phone held upright is 1920 pixels high), full screen scaled to fit.
 using UnityEngine;

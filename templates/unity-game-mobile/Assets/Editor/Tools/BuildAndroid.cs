@@ -1,10 +1,10 @@
 // Builds the game's Android APK (arm64, IL2CPP, release) from the scenes in the build list, headless:
 //   Unity -batchmode -nographics -quit -buildTarget Android -executeMethod __PROJECT__.EditorTools.BuildAndroid.Build
 //         -buildOut <dir> [-androidSdk <dir> -androidNdk <dir>]
-// Scripts/unity.ps1 apk runs it. It needs the editor's Android Build Support module with its OpenJDK and Android SDK &
-// NDK tools, or an SDK and NDK installed apart from Unity, which -androidSdk and -androidNdk name. Day to day the game
-// is built and played on the PC as its Windows player (Scripts/unity.ps1 build), at the phone's size. The APK is signed with Unity's debug key: it installs on a phone for
-// testing and is not a store upload.
+// `python3 Scripts/forge.py apk` runs it. It needs the editor's Android Build Support module with its OpenJDK and
+// Android SDK & NDK tools, or an SDK and NDK installed apart from Unity, which -androidSdk and -androidNdk name. Day to
+// day the game is built and played on the computer as its desktop player (Scripts/forge.py build), at the phone's size.
+// The APK is signed with Unity's debug key: it installs on a phone for testing and is not a store upload.
 using System;
 using System.Collections.Generic;
 using System.IO;

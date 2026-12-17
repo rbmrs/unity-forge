@@ -1,0 +1,897 @@
+#!/usr/bin/env python3
+"""unity-forge's command line: set up a machine, create a game, run Unity headless in a game. macOS first, then Windows.
+
+Windows: write `python` (or `py`) where this says `python3`.
+
+The kit (<forge> = the unity-forge folder):
+  python3 <forge>/tools/forge.py machine-setup [--games <dir>] [--skip-install] [--yes]
+  python3 <forge>/tools/forge.py editors
+  python3 <forge>/tools/forge.py blender [--version]     prints the Blender binary's path (for `blender -b`)
+  python3 <forge>/tools/forge.py new-game --slug <slug> [--title "<Title>"] [--description "<one line>"]
+          [--unity <version>] [--platform desktop|mobile] [--orientation landscape|portrait]
+          [--path <dir>] [--project <Name>] [--owner <github user>] [--no-setup] [--no-remote]
+
+A game (new-game copies this file to <game>/Scripts/forge.py), run from any folder:
+  python3 Scripts/forge.py setup                      first open: packages, URP, settings (new-game runs it)
+  python3 Scripts/forge.py compile                    open, import, compile, quit
+  python3 Scripts/forge.py step --method <Ns.Class.Method> [--render] [--no-quit]
+  python3 Scripts/forge.py test [--platform EditMode|PlayMode] [--filter <name>]
+  python3 Scripts/forge.py build [--development] [--backend mono|il2cpp] [--target mac|windows|linux]
+  python3 Scripts/forge.py apk                        mobile games: the Android APK
+  python3 Scripts/forge.py play [--scenario <n>] [--render] [--seconds 60] [--extra "..."]
+  python3 Scripts/forge.py shot [--scene <Assets/...unity>] [--width 1920] [--height 1080]
+Every flag also takes the old PowerShell spelling (-Method, -Render, -NoQuit, -Scene, -Platform ...).
+
+machine-setup checks the toolchain (git, git-lfs, gh, Unity Hub, ffmpeg; installs what is missing with brew or winget
+after asking), git, the unity-forge Claude Code plugin, the games folder ($UNITY_FORGE_GAMES, else ~/UnityGames),
+Unity editors and Blender, then lists what only you can do. Safe to run again.
+new-game writes <games>/<slug> from templates/unity-game (+ templates/unity-game-mobile for a phone game), commits,
+runs the first open, commits again and creates a private GitHub repo, pushed (--no-remote: none).
+Unity editors: any Unity 6 (6000.x); the newest LTS is recommended. A new game takes the newest installed LTS, else
+the newest installed Unity 6 (or --unity, any Unity 6); after that ProjectSettings/ProjectVersion.txt decides. Editors are found in Unity Hub's editors folder
+(macOS /Applications/Unity/Hub/Editor, Windows C:\\Program Files\\Unity\\Hub\\Editor, Linux ~/Unity/Hub/Editor), its
+secondary install path, and $UNITY_HUB_EDITORS; $UNITY_EDITOR names one editor binary outright.
+`build` makes this machine's player: Build/macOS/<Project>.app, Build/Windows/<Project>.exe, Build/Linux.
+`shot` renders each build scene (or --scene) from its main camera to Logs/shots/<scene>.png.
+Unity locks a project: close any editor that has it open first. Logs go to <game>/Logs/forge/.
+Python 3.9+, standard library only.
+"""
+import argparse, json, os, platform, re, shlex, shutil, subprocess, sys, time, urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+HOST = {'Darwin': 'mac', 'Windows': 'windows'}.get(platform.system(), 'linux')
+PY = 'python' if HOST == 'windows' else 'python3'
+HERE = Path(__file__).resolve()
+VERSION = re.compile(r'^(\d+)\.(\d+)\.(\d+)([abfp])(\d+)$')
+LTS_API = 'https://services.api.unity.com/unity/editor/release/v1/releases?stream=LTS&limit=25&order=RELEASE_DATE_DESC'
+KNOWN_LTS = {'6000.0', '6000.3', '6000.7'}   # used when the release API cannot be reached
+PLUGIN = 'unity-forge@rbmrs'
+ERRORS = re.compile(r'error CS\d+|\w+Exception: |Aborting batchmode|Scripts have compiler errors|executeMethod .* could not '
+                    r'be found|another Unity instance|No valid Unity Editor license|\[forge\]')
+# A real licence failure. Every healthy run also logs "[Licensing::Module] Error: Access token is unavailable; failed to
+# update": that line is never shown and never counts.
+LICENCE_FAILED = re.compile(r'No valid Unity Editor license|No ULF license|[Ll]icen[cs]e (?:is )?(?:not valid|invalid|expired)|'
+                            r'[Ee]ntitlement.* (?:not found|denied)|Licensing::\w+\] Error: (?!Access token is unavailable)')
+
+
+def die(msg, code=1):
+    print(f'forge: {msg}', file=sys.stderr)
+    sys.exit(code)
+
+
+def has(cmd):
+    return shutil.which(cmd) is not None
+
+
+def resolved(cmd):
+    """The command with its program found on the PATH: Windows cannot start npm's claude.cmd (or any .cmd/.bat) from
+    a bare name."""
+    cmd = [str(c) for c in cmd]
+    return [shutil.which(cmd[0]) or cmd[0]] + cmd[1:]
+
+
+def quiet(*cmd, cwd=None):
+    """Exit code and output (stdout + stderr) of a command; 127 when it is not there."""
+    try:
+        r = subprocess.run(resolved(cmd), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except OSError:
+        return 127, ''
+    return r.returncode, r.stdout.decode('utf-8', 'replace')
+
+
+# --- Unity editors ------------------------------------------------------------------------------------------------
+
+def vkey(v):
+    """A Unity version as a sortable key: 6000.3.28f1 -> (6000, 3, 28, 2, 1) (a < b < f < p); None if not one."""
+    m = VERSION.match(v)
+    return (int(m[1]), int(m[2]), int(m[3]), 'abfp'.index(m[4]), int(m[5])) if m else None
+
+
+def line_of(v):
+    return '.'.join(v.split('.')[:2])
+
+
+def hub_folders():
+    """The folders Unity Hub installs editors into: $UNITY_HUB_EDITORS, the default one, the secondary install path."""
+    home = Path.home()
+    folders = [Path(p) for p in os.environ.get('UNITY_HUB_EDITORS', '').split(os.pathsep) if p]
+    if HOST == 'mac':
+        folders.append(Path('/Applications/Unity/Hub/Editor'))
+        config = home / 'Library/Application Support/UnityHub'
+    elif HOST == 'windows':
+        folders.append(Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Unity' / 'Hub' / 'Editor')
+        config = Path(os.environ.get('APPDATA', str(home / 'AppData' / 'Roaming'))) / 'UnityHub'
+    else:
+        folders.append(home / 'Unity/Hub/Editor')
+        config = home / '.config/UnityHub'
+    try:  # a JSON string: the folder chosen in Hub > Preferences > Installs, or ""
+        secondary = json.loads((config / 'secondaryInstallPath.json').read_text(encoding='utf-8'))
+        if isinstance(secondary, str) and secondary.strip():
+            folders.append(Path(secondary.strip()))
+    except (OSError, ValueError):
+        pass
+    return folders
+
+
+def editor_binary(folder, version):
+    if HOST == 'mac':
+        return folder / version / 'Unity.app' / 'Contents' / 'MacOS' / 'Unity'
+    return folder / version / 'Editor' / ('Unity.exe' if HOST == 'windows' else 'Unity')
+
+
+def playback_engines(binary):
+    """An editor's build support modules folder (AndroidPlayer, MacStandaloneSupport, ...)."""
+    binary = Path(binary)
+    return binary.parents[3] / 'PlaybackEngines' if HOST == 'mac' else binary.parent / 'Data' / 'PlaybackEngines'
+
+
+def installed_editors():
+    """{version: editor binary} for every editor found in Unity Hub's folders (the first folder wins a tie)."""
+    found = {}
+    for folder in hub_folders():
+        try:
+            names = sorted(p.name for p in folder.iterdir())
+        except OSError:
+            continue
+        for v in names:
+            b = editor_binary(folder, v)
+            if vkey(v) and v not in found and b.is_file():
+                found[v] = b
+    return found
+
+
+def lts_info():
+    """(LTS lines such as {'6000.3'}, the newest LTS release or None) from Unity's release API; known lines offline."""
+    try:
+        with urllib.request.urlopen(LTS_API, timeout=10) as r:
+            versions = [x['version'] for x in json.load(r).get('results', []) if vkey(x.get('version', ''))]
+    except Exception:
+        return set(KNOWN_LTS), None
+    # at most 25 releases come back: keep the known lines too
+    return KNOWN_LTS | {line_of(v) for v in versions}, (max(versions, key=vkey) if versions else None)
+
+
+def describe(v, lines):
+    return f'{v} (LTS)' if line_of(v) in lines and 'f' in v else f'{v} (not LTS)'
+
+
+def unity6(editors):
+    return {v: b for v, b in editors.items() if v.startswith('6000.')}
+
+
+def cmd_editors(a):
+    lines, newest = lts_info()
+    eds = installed_editors()
+    print('Unity editors found:')
+    for v in sorted(eds, key=vkey, reverse=True):
+        print(f'  {describe(v, lines):24} {eds[v]}' + ('' if v.startswith('6000.') else '   (not Unity 6: unity-forge needs 6000.x)'))
+    if not eds:
+        print(f'  none (looked in: {", ".join(str(f) for f in hub_folders())})')
+    print(f'newest LTS (recommended): {newest or "unknown (offline)"}')
+    pick, why = default_editor(eds, lines)
+    print(f'a new game takes: {pick + " (" + why + ")" if pick else "nothing yet: install Unity 6 through Unity Hub"}')
+
+
+def default_editor(eds, lines):
+    """(the editor a new game takes, why): the newest installed LTS final release, else the newest installed Unity 6
+    (a final release before a preview); (None, reason) with no Unity 6."""
+    six = unity6(eds)
+    if not six:
+        return None, 'no Unity 6 installed'
+    lts = [v for v in six if 'f' in v and line_of(v) in lines]
+    if lts:
+        return max(lts, key=vkey), 'the newest installed LTS'
+    finals = [v for v in six if 'f' in v]
+    if finals:
+        return max(finals, key=vkey), 'no LTS installed: the newest installed Unity 6'
+    return max(six, key=vkey), 'no LTS or final release installed: the newest installed Unity 6 preview'
+
+
+# --- the game's runner ----------------------------------------------------------------------------------------------
+
+class Game:
+    """A Unity project made by new-game: its folder, name (the editor tools assembly prefix) and editor."""
+
+    def __init__(self, root):
+        self.root = root
+        pv = (root / 'ProjectSettings' / 'ProjectVersion.txt').read_text(encoding='utf-8', errors='replace')
+        m = re.search(r'm_EditorVersion:\s*(\S+)', pv)
+        self.version = m[1] if m else ''
+        tools = sorted((root / 'Assets' / 'Editor' / 'Tools').glob('*.EditorTools.asmdef'))
+        if not tools:
+            die(f'no Assets/Editor/Tools/<Project>.EditorTools.asmdef in {root}: not a unity-forge game', 2)
+        self.project = tools[0].name[:-len('.EditorTools.asmdef')]
+        try:
+            self.platform = json.loads((root / 'Platform.json').read_text(encoding='utf-8')).get('platform', 'desktop')
+        except (OSError, ValueError):
+            self.platform = 'desktop'
+        self.logs = root / 'Logs' / 'forge'
+        self.unity = None
+
+    def find_unity(self):
+        """$UNITY_EDITOR, else the project's version, else the newest installed later patch of its line (never an older
+        editor, never another line)."""
+        if os.environ.get('UNITY_EDITOR'):
+            if not Path(os.environ['UNITY_EDITOR']).is_file():
+                die(f"UNITY_EDITOR={os.environ['UNITY_EDITOR']} is not a file: point it at an editor binary, or unset it", 2)
+            return os.environ['UNITY_EDITOR']
+        eds = installed_editors()
+        if self.version in eds:
+            return str(eds[self.version])
+        want = vkey(self.version)
+        later = [v for v in eds if want and line_of(v) == line_of(self.version) and vkey(v) >= want]
+        if later:
+            v = max(later, key=vkey)
+            print(f'note: Unity {self.version} is not installed; using {v} (same line, later patch)')
+            return str(eds[v])
+        return None
+
+    def ready(self):
+        self.unity = self.find_unity()
+        if not self.unity or not Path(self.unity).is_file():
+            die(f'Unity {self.version} (ProjectSettings/ProjectVersion.txt) not found: install it through Unity Hub, '
+                f'or set UNITY_EDITOR to its editor binary. Installed: {", ".join(sorted(installed_editors(), key=vkey)) or "none"}', 2)
+        self.logs.mkdir(parents=True, exist_ok=True)
+        self.t0 = time.time()
+
+    def run(self, log, more=(), graphics=False, quit=True):
+        """One batchmode editor run; its exit code. An editor that never starts must not show an old log."""
+        if log.exists():
+            log.unlink()
+        cmd = [self.unity, '-batchmode', '-projectPath', str(self.root), '-logFile', str(log)]
+        if not graphics:
+            cmd.append('-nographics')
+        if quit:
+            cmd.append('-quit')
+        cmd += list(more)
+        return subprocess.run(resolved(cmd), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+
+    def method(self, name):
+        return f'{self.project}.EditorTools.{name}'
+
+    def done(self, code):
+        print(f'exit code {code} ({int(time.time() - self.t0)} s)')
+        sys.exit(code)
+
+
+def show_errors(log, code=0):
+    """The lines of a run's log worth reading: compile errors, exceptions, [forge] rows; licensing errors if it failed."""
+    if not log.is_file():
+        print(f'no log: {log}')
+        return
+    lines = log.read_text(encoding='utf-8', errors='replace').splitlines()
+    shown = [x.strip() for x in lines if ERRORS.search(x) or (code != 0 and LICENCE_FAILED.search(x))][-40:]
+    for line in shown:
+        print(line)
+    if code != 0 and any(LICENCE_FAILED.search(x) for x in lines):
+        print('LICENCE: the editor has no valid licence. Unity Hub > sign in > Settings > Licenses > Add, then run this again.')
+    elif code != 0 and not shown:
+        print(f'no known error line in the log: read {log} (a licence problem shows there as "No valid Unity Editor license")')
+
+
+def find_game(given):
+    """--game, else the game this file sits in (Scripts/forge.py), else the current folder or one above it."""
+    if given:
+        root = Path(given).resolve()
+    elif (HERE.parents[1] / 'ProjectSettings' / 'ProjectVersion.txt').is_file():
+        root = HERE.parents[1]
+    else:
+        here = Path.cwd().resolve()
+        root = next((p for p in [here, *here.parents] if (p / 'ProjectSettings' / 'ProjectVersion.txt').is_file()), None)
+        if root is None:
+            die('not in a Unity game: run from the game folder, or pass --game <game folder>', 2)
+    if not (root / 'ProjectSettings' / 'ProjectVersion.txt').is_file():
+        die(f'{root} is not a Unity project (no ProjectSettings/ProjectVersion.txt)', 2)
+    return Game(root)
+
+
+def cmd_setup(a):
+    """The first open, in batchmode runs that each need what the one before installed (ProjectSetup.cs)."""
+    g = find_game(a.game)
+    g.ready()
+    steps = [('packages', 'ProjectSetup.AddPackages', False),   # no -quit: exits itself when the Package Manager is done
+             ('urp', 'Urp.UrpSetup.Apply', True),
+             ('text', 'ProjectSetup.ImportTextEssentials', False),   # no -quit: an import finishes on the update loop
+             ('configure', 'ProjectSetup.Configure', True)]
+    if g.platform == 'mobile':
+        steps.append(('mobile', 'Urp.MobileSetup.Apply', True))
+    for name, method, quit in steps:
+        log = g.logs / f'setup_{name}.log'
+        code = g.run(log, ['-executeMethod', g.method(method)], quit=quit)
+        show_errors(log, code)
+        print(f'setup {name}: exit code {code}')
+        if code != 0:
+            g.done(code)
+    g.done(0)
+
+
+def cmd_compile(a):
+    g = find_game(a.game)
+    g.ready()
+    log = g.logs / 'compile.log'
+    code = g.run(log)
+    show_errors(log, code)
+    g.done(code)
+
+
+def cmd_step(a):
+    if not re.match(r'^[A-Za-z_][A-Za-z0-9_.]*\.[A-Za-z_][A-Za-z0-9_]*$', a.method or ''):
+        die('pass --method <Namespace.Class.Method> (a static method of an editor step)', 2)
+    g = find_game(a.game)
+    g.ready()
+    log = g.logs / ('step_' + '.'.join(a.method.split('.')[-2:]) + '.log')
+    code = g.run(log, ['-executeMethod', a.method], graphics=a.render, quit=not a.no_quit)
+    show_errors(log, code)
+    g.done(code)
+
+
+def cmd_test(a):
+    g = find_game(a.game)
+    g.ready()
+    xml = g.logs / f'tests_{a.platform}.xml'
+    log = g.logs / f'tests_{a.platform}.log'
+    more = ['-runTests', '-testPlatform', a.platform, '-testResults', str(xml)]
+    if a.filter:
+        more += ['-testFilter', a.filter]
+    if xml.exists():
+        xml.unlink()
+    code = g.run(log, more, quit=False)   # -runTests quits by itself: never with -quit
+    if xml.is_file():
+        r = ET.parse(str(xml)).getroot()
+        print(f"tests: {r.get('total')} total, {r.get('passed')} passed, {r.get('failed')} failed, {r.get('skipped')} skipped")
+        for c in [c for c in r.iter('test-case') if c.get('result') == 'Failed'][:15]:
+            m = c.find('failure/message')
+            print(f"  FAILED {c.get('fullname')}: {(m.text or '').strip() if m is not None else ''}")
+    else:
+        show_errors(log, code)
+    g.done(code)
+
+
+TARGETS = {'mac': ('BuildMac', 'macOS'), 'windows': ('BuildWindows', 'Windows'), 'linux': ('BuildLinux', 'Linux')}
+
+
+def cmd_build(a):
+    g = find_game(a.game)
+    g.ready()
+    method, folder = TARGETS[a.target or HOST]
+    log = g.logs / 'build.log'
+    more = ['-executeMethod', g.method('BuildPlayer.' + method), '-buildOut', str(g.root / 'Build' / folder)]
+    if a.development:
+        more.append('-development')
+    if a.backend:
+        more += ['-backend', a.backend]
+    code = g.run(log, more)
+    show_errors(log, code)
+    g.done(code)
+
+
+def cmd_apk(a):
+    g = find_game(a.game)
+    if not (g.root / 'Assets' / 'Editor' / 'Tools' / 'BuildAndroid.cs').is_file():
+        die('not a mobile game (no Assets/Editor/Tools/BuildAndroid.cs)', 2)
+    g.ready()
+    log = g.logs / 'apk.log'
+    code = g.run(log, ['-buildTarget', 'Android', '-executeMethod', g.method('BuildAndroid.Build'),
+                       '-buildOut', str(g.root / 'Build' / 'Android')])
+    show_errors(log, code)
+    g.done(code)
+
+
+def player(g):
+    """(the built player for this machine, its working folder) or (None, the folder it should be in)."""
+    if HOST == 'mac':
+        folder = g.root / 'Build' / 'macOS'
+        exes = sorted(folder.glob('*.app/Contents/MacOS/*'))
+        return (exes[0] if exes else None), folder
+    folder = g.root / 'Build' / ('Windows' if HOST == 'windows' else 'Linux')
+    exe = folder / (g.project + ('.exe' if HOST == 'windows' else '.x86_64'))
+    return (exe if exe.is_file() else None), folder
+
+
+def cmd_play(a):
+    g = find_game(a.game)
+    exe, folder = player(g)
+    if exe is None:
+        die(f'no player build in {folder} (run: {PY} Scripts/forge.py build)', 2)
+    g.logs.mkdir(parents=True, exist_ok=True)
+    g.t0 = time.time()
+    log = g.logs / 'play.log'
+    if log.exists():
+        log.unlink()
+    args = [str(exe), '-logFile', str(log)]
+    args += ['-screen-fullscreen', '0', '-screen-width', '1280', '-screen-height', '720'] if a.render else ['-batchmode', '-nographics']
+    if a.scenario > 0:
+        args += ['-scenario', str(a.scenario)]
+    args += shlex.split(a.extra, posix=True)
+    p = subprocess.Popen(resolved(args), cwd=str(folder), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        code = p.wait(timeout=a.seconds)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        code = 124
+    if log.is_file():
+        lines = [x.strip() for x in log.read_text(encoding='utf-8', errors='replace').splitlines() if 'Exception' in x or 'Error' in x]
+        for x in lines[-20:]:
+            print(x)
+    if code == 124:
+        print(f'stopped after {a.seconds} s (the timeout, not a crash)')
+    g.done(code)
+
+
+def cmd_shot(a):
+    g = find_game(a.game)
+    g.ready()
+    log = g.logs / 'shot.log'
+    more = ['-executeMethod', g.method('Shots.Capture'), '-shotWidth', str(a.width), '-shotHeight', str(a.height)]
+    if a.scene:
+        more += ['-shotScene', a.scene]
+    code = g.run(log, more, graphics=True)
+    show_errors(log, code)
+    print(f'shots: {g.root / "Logs" / "shots"}')
+    g.done(code)
+
+
+# --- new-game -------------------------------------------------------------------------------------------------------
+
+def games_folder():
+    return Path(os.environ.get('UNITY_FORGE_GAMES') or Path.home() / 'UnityGames')
+
+
+def copy_template(src, dst, words):
+    def expand(s):
+        for k, v in words.items():
+            s = s.replace(k, v)
+        return s
+    for f in sorted(src.rglob('*')):
+        if not f.is_file() or f.name == '.DS_Store' or '__pycache__' in f.parts:
+            continue
+        out = dst / expand(f.relative_to(src).as_posix())
+        out.parent.mkdir(parents=True, exist_ok=True)
+        data = f.read_bytes()
+        try:
+            data = expand(data.decode('utf-8')).replace('\r\n', '\n').encode('utf-8')
+        except UnicodeDecodeError:
+            pass  # a binary file: as it is
+        out.write_bytes(data)
+
+
+def git(path, *args):
+    return quiet('git', '-C', str(path), *args)
+
+
+def commit_all(path, message):
+    git(path, 'add', '-A')
+    code, out = git(path, 'commit', '-q', '-m', message)
+    if code != 0:
+        die(f'commit failed (git user.name / user.email set?): {out.strip()}\nset them, delete {path} and run again')
+    return git(path, 'rev-parse', '--short', 'HEAD')[1].strip()
+
+
+def cmd_new_game(a):
+    slug = a.slug
+    if not re.match(r'^[a-z0-9][a-z0-9-]*[a-z0-9]$', slug) or '--' in slug:
+        die(f"slug '{slug}' must be kebab-case (a-z, 0-9, single hyphens)")
+    if a.platform == 'mobile' and not a.orientation:
+        die('a mobile game is held one way: pass --orientation landscape or --orientation portrait')
+    if a.platform != 'mobile' and a.orientation:
+        die('--orientation goes with --platform mobile')
+    words = slug.split('-')
+    project = a.project or ''.join(w[:1].upper() + w[1:] for w in words)
+    title = a.title or ' '.join(w[:1].upper() + w[1:] for w in words)
+    if not re.match(r'^[A-Z][A-Za-z0-9]{1,30}$', project):
+        die(f"project name '{project}' must be PascalCase letters/digits (pass --project)")
+    if re.search(r'["\\\r\n]', title):   # the title lands in C# string literals (ProjectSetup.cs)
+        die(f"no quotes, backslashes or line breaks in the title: '{title}'")
+    path = Path(a.path).expanduser() if a.path else games_folder() / slug
+    if path.exists() and any(path.iterdir()):
+        die(f'{path} exists and is not empty')
+    if not has('git'):
+        die('git not found (run machine-setup first)')
+    if quiet('git', 'lfs', 'version')[0] != 0:
+        die('git-lfs not found (run machine-setup first; macOS: brew install git-lfs)')
+
+    # the editor: --unity, else the newest installed LTS, else the newest installed Unity 6
+    eds = installed_editors()
+    lines, newest = lts_info()
+    version = a.unity
+    if version:
+        if not version.startswith('6000.'):
+            die(f'unity-forge needs Unity 6 (6000.x), not {version}')
+        if version not in eds:
+            die(f'Unity {version} is not installed (installed: {", ".join(sorted(eds, key=vkey)) or "none"})')
+        why = 'asked for with --unity'
+    else:
+        version, why = default_editor(eds, lines)
+        if not version:
+            die(f'no Unity 6 editor installed (installed: {", ".join(sorted(eds, key=vkey)) or "none"}). Install Unity 6 '
+                f'through Unity Hub (newest LTS recommended: {newest or "see unity.com/releases/editor/archive"}), or pass --unity')
+    print(f'Unity {describe(version, lines)}: {why}; newest LTS: {newest or "unknown (offline)"}')
+    if line_of(version) not in lines:
+        print('  note: not an LTS release. It works; an LTS editor gets longer fixes for a game you will keep working on.')
+
+    words_map = {'__PROJECT__': project, '__SLUG__': slug, '__TITLE__': title, '__DESCRIPTION__': a.description,
+                 '__UNITY_VERSION__': version}
+    if a.platform == 'mobile':
+        w, h = (1080, 1920) if a.orientation == 'portrait' else (1920, 1080)
+        words_map.update({'__ORIENTATION__': a.orientation, '__PORTRAIT__': 'true' if a.orientation == 'portrait' else 'false',
+                          '__PHONE_WIDTH__': str(w), '__PHONE_HEIGHT__': str(h), '__ANDROID_NAME__': project.lower()})
+    templates = HERE.parents[1] / 'templates'
+    if not (templates / 'unity-game').is_dir():
+        die(f'no templates at {templates}: run new-game from the unity-forge kit (<forge>/tools/forge.py)')
+    path.mkdir(parents=True, exist_ok=True)
+    path = path.resolve()
+    copy_template(templates / 'unity-game', path, words_map)
+    if a.platform == 'mobile':
+        copy_template(templates / 'unity-game-mobile', path, words_map)
+        with open(path / 'Platform.json', 'w', encoding='utf-8', newline='\n') as f:
+            f.write(json.dumps({'platform': 'mobile', 'orientation': a.orientation}, separators=(',', ':')) + '\n')
+    runner = path / 'Scripts' / 'forge.py'
+    runner.parent.mkdir(parents=True, exist_ok=True)
+    runner.write_bytes(HERE.read_bytes().replace(b'\r\n', b'\n'))
+    if HOST != 'windows':
+        runner.chmod(0o755)
+
+    git(path, 'init', '-q', '-b', 'main')
+    git(path, 'lfs', 'install', '--local')
+    sha = commit_all(path, f'Create the {title} project (Unity {version} skeleton)')
+
+    setup = f'skipped (--no-setup): run {PY} Scripts/forge.py setup, then commit'
+    if not a.no_setup:
+        print(f'first editor open with Unity {version} (packages, URP, settings; a few minutes)')
+        env = dict(os.environ, UNITY_EDITOR=str(eds[version]))
+        code = subprocess.run(resolved([sys.executable, runner, 'setup']), env=env).returncode
+        if code == 0:
+            setup = f"done, commit {commit_all(path, 'Set up packages, URP and the shared player settings')}"
+        else:
+            setup = (f'FAILED (exit {code}): read Logs/forge/setup_*.log, fix it (licence? network?), '
+                     f'run {PY} Scripts/forge.py setup again, then commit')
+
+    remote = 'none (--no-remote)'
+    if not a.no_remote:
+        if not has('gh'):
+            remote = 'none: gh not installed (run machine-setup)'
+        elif quiet('gh', 'auth', 'status')[0] != 0:
+            remote = f'none: not signed in (gh auth login), then: gh repo create <owner>/{slug} --private --source . --push'
+        else:
+            owner = a.owner or quiet('gh', 'api', 'user', '--jq', '.login')[1].strip()
+            full = f'{owner}/{slug}'
+            if quiet('gh', 'repo', 'view', full, '--json', 'name')[0] == 0:
+                remote = f'none: {full} already exists (not linked; check it, then git remote add origin)'
+            elif subprocess.run(resolved(['gh', 'repo', 'create', full, '--private', '--description', title, '--source', str(path),
+                                 '--remote', 'origin', '--push'])).returncode == 0:
+                remote = f'https://github.com/{full} (private, pushed)'
+            else:
+                remote = f'FAILED to create {full}'
+
+    print(f'created {title} ({project}, Unity {version}) at {path}')
+    if a.platform == 'mobile':
+        print(f'  platform: Android phone, {a.orientation}')
+    print(f'  first commit: {sha}')
+    print(f'  first open: {setup}')
+    print(f'  remote: {remote}')
+
+
+# --- Blender --------------------------------------------------------------------------------------------------------
+
+def find_blender():
+    """The Blender binary for `blender -b` (built models): $BLENDER, else `blender` on PATH, else the standard install
+    (macOS /Applications/Blender.app, Windows the newest C:\\Program Files\\Blender Foundation\\Blender <n>); None if none."""
+    env = os.environ.get('BLENDER')
+    if env and Path(env).is_file():
+        return Path(env)
+    on_path = shutil.which('blender')
+    if on_path:
+        return Path(on_path)
+    if HOST == 'mac':
+        for app in (Path('/Applications'), Path.home() / 'Applications'):
+            b = app / 'Blender.app' / 'Contents' / 'MacOS' / 'Blender'
+            if b.is_file():
+                return b
+    elif HOST == 'windows':
+        base = Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Blender Foundation'
+        found = [b for b in base.glob('Blender */blender.exe') if b.is_file()]
+        if found:
+            def number(b):
+                return tuple(int(x) for x in re.findall(r'\d+', b.parent.name))
+            return max(found, key=number)
+    return None
+
+
+def blender_version(binary):
+    code, out = quiet(str(binary), '--version')
+    m = re.search(r'Blender (\d+\.\d+(?:\.\d+)?)', out)
+    return m[1] if code == 0 and m else None
+
+
+def cmd_blender(a):
+    """Prints the Blender binary's path (only the path on stdout, for other tools), or fails."""
+    b = find_blender()
+    if b is None:
+        die('Blender not found: install it from blender.org (macOS: /Applications/Blender.app), or set BLENDER to its binary')
+    print(b)
+    if a.version:
+        print(f'Blender {blender_version(b) or "(version unknown)"}', file=sys.stderr)
+
+
+# --- machine-setup --------------------------------------------------------------------------------------------------
+
+def unity_hub():
+    if HOST == 'mac':
+        return Path('/Applications/Unity Hub.app').is_dir()
+    if HOST == 'windows':
+        for p in (Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Unity Hub' / 'Unity Hub.exe',
+                  Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs' / 'Unity Hub' / 'Unity Hub.exe'):
+            if p.is_file():
+                return True
+        return 'UnityTechnologies.UnityHub' in quiet('powershell', '-NoProfile', '-Command', 'Get-AppxPackage UnityTechnologies.UnityHub')[1]
+    return has('unityhub')
+
+
+def refresh_path():
+    """Windows: PATH again from the registry (Machine + User), so tools winget just installed are found in this run."""
+    if HOST != 'windows':
+        return
+    import winreg
+    parts = []
+    for root, key in ((winreg.HKEY_LOCAL_MACHINE, r'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'),
+                      (winreg.HKEY_CURRENT_USER, 'Environment')):
+        try:
+            with winreg.OpenKey(root, key) as k:
+                parts.append(os.path.expandvars(winreg.QueryValueEx(k, 'Path')[0]))
+        except OSError:
+            pass
+    if parts:
+        os.environ['PATH'] = ';'.join(parts)
+
+
+# name, test, brew command, winget id
+TOOLCHAIN = [
+    ('Git', lambda: has('git'), ['brew', 'install', 'git'], 'Git.Git'),
+    ('Git LFS', lambda: has('git') and quiet('git', 'lfs', 'version')[0] == 0, ['brew', 'install', 'git-lfs'], 'GitHub.GitLFS'),
+    ('GitHub CLI', lambda: has('gh'), ['brew', 'install', 'gh'], 'GitHub.cli'),
+    ('Unity Hub', unity_hub, ['brew', 'install', '--cask', 'unity-hub'], 'Unity.UnityHub'),
+    ('ffmpeg', lambda: has('ffmpeg'), ['brew', 'install', 'ffmpeg'], 'Gyan.FFmpeg'),
+]
+
+
+def install_command(tool):
+    name, _, brew, winget = tool
+    if HOST == 'mac':
+        return brew
+    if HOST == 'windows':
+        return ['winget', 'install', '-e', '--id', winget, '--accept-package-agreements', '--accept-source-agreements', '--silent']
+    return None
+
+
+def cmd_machine_setup(a):
+    todo = []
+
+    def ask(q):
+        if a.yes:
+            return True
+        try:
+            return not input(f'{q} [Y/n] ').strip().lower().startswith('n')
+        except EOFError:
+            return False
+
+    print('1. toolchain')
+    print(f'  ok       Python {platform.python_version()}')
+    missing = [t for t in TOOLCHAIN if not t[1]()]
+    for t in TOOLCHAIN:
+        if t not in missing:
+            print(f'  ok       {t[0]}')
+    if missing:
+        print(f'  missing: {", ".join(t[0] for t in missing)}')
+        installer = {'mac': 'brew', 'windows': 'winget'}.get(HOST)
+        cmds = {t[0]: install_command(t) for t in missing}
+        shown = {n: ' '.join(c[:5] if c and c[0] == 'winget' else c) if c else f'your package manager: {n}' for n, c in cmds.items()}
+        if a.skip_install or not installer or not has(installer):
+            if HOST == 'mac' and not has('brew') and not a.skip_install:
+                todo.append('install Homebrew (https://brew.sh), then run machine-setup again')
+            for t in missing:
+                todo.append(f'install {t[0]}: {shown[t[0]]}')
+        elif ask(f'  Install them with {installer}?'):
+            for t in missing:
+                print(f'  {shown[t[0]]}')
+                subprocess.run(resolved(cmds[t[0]]))
+            refresh_path()
+            for t in missing:
+                if not t[1]():
+                    todo.append(f'install {t[0]} ({shown[t[0]]}); a new terminal may be needed')
+        else:
+            for t in missing:
+                todo.append(f'install {t[0]}: {shown[t[0]]}')
+
+    print('2. git')
+    if has('git'):
+        quiet('git', 'lfs', 'install')
+        for k in ('user.name', 'user.email'):
+            if quiet('git', 'config', '--global', k)[1].strip():
+                print(f'  ok       {k}')
+            else:
+                todo.append(f'set git {k}: git config --global {k} "..."')
+
+    print('3. skills')
+    # The skills ship as the unity-forge plugin of the repo's own rbmrs marketplace.
+    by_hand = f'install the skills in Claude Code: /plugin marketplace add rbmrs/unity-forge, then /plugin install {PLUGIN}'
+    if not has('claude'):
+        todo.append(f'install Claude Code, then in it: /plugin marketplace add rbmrs/unity-forge, then /plugin install {PLUGIN}')
+    elif PLUGIN in quiet('claude', 'plugin', 'list')[1]:
+        print(f'  ok       plugin {PLUGIN}')
+    elif a.skip_install or not ask(f'  Add the rbmrs/unity-forge marketplace and install the {PLUGIN} plugin?'):
+        todo.append(by_hand)
+    else:
+        quiet('claude', 'plugin', 'marketplace', 'add', 'rbmrs/unity-forge')
+        if quiet('claude', 'plugin', 'install', PLUGIN)[0] == 0:
+            print(f'  ok       plugin {PLUGIN} (installed)')
+        else:
+            todo.append(by_hand)
+
+    print('4. games folder')
+    default = Path.home() / 'UnityGames'
+    games = Path(a.games).expanduser().resolve() if a.games else games_folder()
+    games.mkdir(parents=True, exist_ok=True)
+    if games != default and os.environ.get('UNITY_FORGE_GAMES') != str(games):
+        if HOST == 'windows':
+            quiet('setx', 'UNITY_FORGE_GAMES', str(games))
+            print(f'  saved    UNITY_FORGE_GAMES={games}')
+        else:
+            rc = '~/.zshrc' if os.environ.get('SHELL', '').endswith('zsh') else '~/.bash_profile'
+            todo.append(f"keep the games folder for new terminals: echo 'export UNITY_FORGE_GAMES=\"{games}\"' >> {rc}")
+    if HOST == 'windows' and len(str(games)) > 40:
+        todo.append(f'the games folder path is long ({len(str(games))} chars): Unity fails past 260 under '
+                    'Library\\PackageCache; prefer a short one (--games C:\\Games)')
+    forge = HERE.parents[1]
+    cli = f'{PY} "{forge / "tools" / "forge.py"}"'
+    with open(games / 'CLAUDE.md', 'w', encoding='utf-8', newline='\n') as f:
+        f.write(f"""# Unity games (unity-forge)
+
+Each folder here is one Unity 6 game made with unity-forge ({forge}).
+
+- Read the **forge-game** skill before any game work; **forge-sound** for any sound; **forge-mobile** for a game with
+  a Platform.json.
+- Unity editors: `{cli} editors` (any Unity 6; the newest LTS is recommended).
+- New game: `{cli} new-game --slug <slug> --title "<Title>" --description "<one line>"`
+- In a game: `{PY} Scripts/forge.py compile|build|shot|play|step|test|setup|apk`.
+- Blender for built models: `{cli} blender` prints its path.
+- Art styles: `{PY} "{forge / 'tools' / 'art-style.py'}" pick --genre <genre>`; sounds: `{PY} "{forge / 'tools' / 'sfx.py'}" search "<query>"`.
+- Work inside one game's folder at a time; each game is its own git repo.
+""")
+    print(f'  ok       {games} (CLAUDE.md written)')
+
+    print('5. checks')
+    lines, newest = lts_info()
+    eds = installed_editors()
+    six = unity6(eds)
+    module = {'mac': 'Mac Build Support (Mono is built in)', 'windows': 'Windows Build Support (IL2CPP)',
+              'linux': 'Linux Build Support'}[HOST]
+    if six:
+        for v in sorted(six, key=vkey, reverse=True):
+            print(f'  ok       Unity {describe(v, lines)}')
+        pick, why = default_editor(eds, lines)
+        print(f'  newest LTS: {newest or "unknown (offline)"}; new games take {pick} ({why}; or pass --unity)')
+        if newest and newest not in six:
+            print(f'  note     the newest LTS ({newest}) is not installed: recommended, never required')
+        if not any((playback_engines(b) / 'AndroidPlayer').is_dir() for b in six.values()):
+            print('  note     no Android Build Support module (only needed for mobile APKs)')
+    else:
+        todo.append(f'Unity Hub: sign in, add a licence (Settings > Licenses), install Unity 6 (newest LTS recommended: '
+                    f'{newest or "see Unity Hub"}) with {module}')
+    if has('gh'):
+        if quiet('gh', 'auth', 'status')[0] == 0:
+            print('  ok       gh signed in')
+        else:
+            todo.append('sign in to GitHub (new games get a private repo): gh auth login --web')
+    blender = find_blender()
+    if blender:
+        print(f'  ok       Blender {blender_version(blender) or "(version unknown)"} ({blender})')
+    else:
+        todo.append('install Blender (built models: blender -b) from https://www.blender.org/download/, '
+                    'or set BLENDER to its binary')
+    if HOST == 'mac' and not Path('/Applications/Xcode.app').is_dir():
+        print('  note     no Xcode: macOS release builds use Mono (IL2CPP needs Xcode and the Mac Build Support (IL2CPP) module)')
+    if HOST == 'windows':
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SYSTEM\CurrentControlSet\Control\FileSystem') as k:
+                long_paths = winreg.QueryValueEx(k, 'LongPathsEnabled')[0] == 1
+        except OSError:
+            long_paths = False
+        if long_paths:
+            print('  ok       long paths')
+        else:
+            todo.append('enable Windows long paths (admin PowerShell): Set-ItemProperty '
+                        'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem LongPathsEnabled 1')
+
+    print()
+    if todo:
+        print('TODO:')
+        for t in todo:
+            print(f'  - {t}')
+    else:
+        print(f'All set. Start a session in the games folder: cd "{games}" && claude')
+
+
+# --- command line ---------------------------------------------------------------------------------------------------
+
+def flag(name):
+    """--kebab-name plus the old PowerShell spelling -PascalName (-NoQuit, -Scene ...)."""
+    pascal = ''.join(w[:1].upper() + w[1:] for w in name.split('-'))
+    return [f'--{name}', f'-{pascal}']
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split('\n')[0], allow_abbrev=False,
+                                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split('\n', 2)[2])
+    sub = p.add_subparsers(dest='cmd', required=True)
+
+    def command(name, fn, game=True, help=None):
+        c = sub.add_parser(name, help=help, allow_abbrev=False)
+        c.set_defaults(fn=fn)
+        if game:
+            c.add_argument(*flag('game'), help='the game folder (default: the game this file is in, else the current folder)')
+        return c
+
+    c = command('machine-setup', cmd_machine_setup, game=False, help='set up this machine (toolchain, plugin, games folder)')
+    c.add_argument(*flag('games'), help='the games folder (default $UNITY_FORGE_GAMES, else ~/UnityGames)')
+    c.add_argument(*flag('skip-install'), action='store_true', help='list missing tools instead of installing them')
+    c.add_argument(*flag('yes'), action='store_true', help='answer yes to every question')
+    command('editors', cmd_editors, game=False, help='list the installed Unity editors and the newest LTS')
+    c = command('blender', cmd_blender, game=False, help="print the Blender binary's path")
+    c.add_argument(*flag('version'), action='store_true', help='also print its version (on stderr)')
+
+    c = command('new-game', cmd_new_game, game=False, help='create a game')
+    c.add_argument(*flag('slug'), required=True, help='kebab-case name: folder and GitHub repo')
+    c.add_argument(*flag('path'), help='default <games>/<slug>')
+    c.add_argument(*flag('project'), help='C# namespace, assembly prefix and player name; default from the slug (IslandSurvival)')
+    c.add_argument(*flag('title'), help='default from the slug (Island Survival)')
+    c.add_argument(*flag('description'), default='')
+    c.add_argument('--unity', '--unity-version', '-UnityVersion', dest='unity',
+                   help='an installed Unity 6 version; default the newest installed LTS, else the newest Unity 6')
+    c.add_argument(*flag('platform'), choices=['desktop', 'mobile'], default='desktop')
+    c.add_argument(*flag('orientation'), choices=['landscape', 'portrait'])
+    c.add_argument(*flag('owner'), help='GitHub owner of the repo; default the signed-in gh user')
+    c.add_argument(*flag('no-setup'), action='store_true', help='skip the first editor open')
+    c.add_argument('--no-remote', '--no-github', '-NoGitHub', dest='no_remote', action='store_true',
+                   help='no GitHub repo, nothing pushed')
+
+    command('setup', cmd_setup, help="the game's first open: packages, URP, settings")
+    command('compile', cmd_compile, help='open, import, compile, quit')
+    c = command('step', cmd_step, help='run one static editor method')
+    c.add_argument(*flag('method'), help='Namespace.Class.Method')
+    c.add_argument(*flag('render'), action='store_true', help='with graphics: bakes, screenshots, shader warm-up')
+    c.add_argument(*flag('no-quit'), action='store_true', help='the method exits the editor itself (package imports)')
+    c = command('test', cmd_test, help='Unity Test Framework')
+    c.add_argument(*flag('platform'), choices=['EditMode', 'PlayMode'], default='EditMode')
+    c.add_argument(*flag('filter'), default='')
+    c = command('build', cmd_build, help="this machine's player in Build/<OS>/")
+    c.add_argument(*flag('development'), action='store_true')
+    c.add_argument(*flag('backend'), choices=['mono', 'il2cpp'])
+    c.add_argument(*flag('target'), choices=sorted(TARGETS), help=f'default this machine ({HOST})')
+    command('apk', cmd_apk, help='mobile games: the Android APK')
+    c = command('play', cmd_play, help='run the built player')
+    c.add_argument(*flag('scenario'), type=int, default=0)
+    c.add_argument(*flag('render'), action='store_true', help='a 1280x720 window instead of batchmode')
+    c.add_argument(*flag('seconds'), type=int, default=60, help='stop it after this long (exit 124)')
+    c.add_argument(*flag('extra'), default='', help='more player arguments, e.g. "-shots"')
+    c = command('shot', cmd_shot, help='render scenes from their main camera to Logs/shots/')
+    c.add_argument(*flag('scene'), help='one scene, e.g. Assets/Scenes/Main.unity')
+    c.add_argument(*flag('width'), type=int, default=1920)
+    c.add_argument(*flag('height'), type=int, default=1080)
+
+    # --extra "-perf": argparse takes a value that starts with "-" for an option, so join it as --extra=-perf
+    argv = sys.argv[1:]
+    for i in range(len(argv) - 1, -1, -1):
+        if argv[i] in ('--extra', '-Extra') and i + 1 < len(argv):
+            argv[i:i + 2] = ['--extra=' + argv[i + 1]]
+    a = p.parse_args(argv)
+    # our lines stay in order with the editor's and git's output; a console that cannot show a character gets "?"
+    sys.stdout.reconfigure(line_buffering=True, errors='replace')
+    sys.stderr.reconfigure(errors='replace')
+    a.fn(a)
+
+
+if __name__ == '__main__':
+    main()
