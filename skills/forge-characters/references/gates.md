@@ -70,3 +70,22 @@ Not built here: C7 self-intersection, C12 clip names and length classes (they ne
   foot IK in Unity or a foot-lock pass in Blender, not a looser gate.
 - Budgets (C2 to C4) and C7 are proposals from published ranges and three test characters. C7 at 0.85 fails the
   Mixamo Remy knee (0.84).
+
+## Gating built clips
+
+`characters.py adapt` (and `add`, for what it builds) compares every clip `char_adapt.py` makes with the clip it came
+from, in one `char_gates.py` run (its clip rows and gates):
+
+- **Gates C8 to C12.** A gate both fail is **inherited** (the UAL Walk_Loop's C10a reaches every walk built from it);
+  a gate only the output fails makes it **worse**.
+- **Numbers, with a margin** (worse = beyond the source by more than max(absolute, share of the source)). Loops: foot
+  slide (0.25 cm or 5 %), seam (0.2 cm, 0.5°), pops (1.0x or 10 %), planted foot height (0.25 cm or 5 %). Every clip:
+  the lowest vertex while a foot is planted (0.25 cm deeper). One-shots, whose gates C8 to C11 do not apply: the pops of
+  the hips and head (`pop_body`, 1.0x or 10 %). A pop ratio under 4x (half of C11's 8x) is not compared: two calm
+  clips differ in noise.
+- **The op's own numbers.** Feet that miss their IK targets by more than 3 cm, or hips the floor pass lifted more than
+  10 cm (on a 1.80 m body): the motion could not be kept.
+
+Worse in any of these: `adapt` exits 1, and `add` leaves the clip out with a note. The character gates (C1 to C7) are
+the body's, not the clip's: they run but are not judged here. Built in-place loops get a foot lock (each planted ball
+held on the ground's line by leg IK), so they slide less than their source.

@@ -1,9 +1,15 @@
-// Renders a character's states to one image, so an agent (or a person) can see that it is animated and not in its
-// rest pose: Logs/characters/<Name>_strip.png. One column per state, three rows = three moments of that state;
-// past ten columns the states are split evenly over bands, one below the other.
+// Renders a character's states to images, so an agent (or a person) can see that it is animated and not in its rest
+// pose. One column per state, three rows = three moments of that state; past ten columns the states are split evenly
+// over bands, one below the other. One picture per group:
+//   Logs/characters/<Name>_strip.png          the base layer: each forward speed, crouch, turns, jump, one-shots,
+//                                             holds, deaths
+//   Logs/characters/<Name>_strip_move.png     the 2D tree: each direction at its measured velocity (with strafes)
+//   Logs/characters/<Name>_strip_<layer>.png  each action of a layer, played while the body walks forward (the legs
+//                                             must keep walking); a combo's later hits are reached through its window
 // The states are reached the way a game reaches them: the prefab's Animator is stepped with Animator.Update while the
-// parameters of the contract are set (Speed at each threshold, Jump, Grounded, each trigger, Dead). A column whose
-// state was not reached, or whose picture is the picture of the rest pose, fails the "strip" check.
+// parameters of the contract are set (Speed and MoveX, MoveZ at each child's place, Jump, Grounded, Crouch, each
+// trigger, Dead). A column whose state was not reached, or whose picture is the picture of the rest pose, fails the
+// "strip" check.
 // In edit mode a camera render does not skin a mesh again after its bones moved: each frame is baked with
 // SkinnedMeshRenderer.BakeMesh and drawn as a plain mesh. (Moved bones alone prove nothing: the first version of this
 // tool passed its bone check while every tile showed the T-pose.)
@@ -28,6 +34,7 @@ namespace __PROJECT__.EditorTools.Characters
         sealed class Pose
         {
             public string label, state;
+            public int layer;
             public Action<Animator> begin;
             public float[] at;        // loop: seconds after settling; one-shot: share of the clip, 0..1
             public bool loop;
@@ -98,14 +105,7 @@ namespace __PROJECT__.EditorTools.Characters
             cam.transform.position = target + Quaternion.Euler(0f, 38f, 0f) * Vector3.forward * distance + Vector3.up * side * 0.18f;   // in front (+Z), a little to the side
             cam.transform.LookAt(target);
 
-            var poses = Plan(spec, report, animator);
-            var bands = Mathf.Max(1, (poses.Count + MaxPerBand - 1) / MaxPerBand);
-            var perBand = Mathf.Max(1, (poses.Count + bands - 1) / bands);
-            var width = perBand * Tile;
-            var height = bands * Rows * Tile;
-            var pixels = new Color32[width * height];
-            var backdrop = (Color32)cam.backgroundColor;
-            for (var i = 0; i < pixels.Length; i++) pixels[i] = backdrop;
+            var groups = Plan(spec, report, animator);
             var rt = new RenderTexture(Tile, Tile, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { antiAliasing = 4 };
             var tile = new Texture2D(Tile, Tile, TextureFormat.RGB24, false);
             var active = RenderTexture.active;
@@ -114,43 +114,56 @@ namespace __PROJECT__.EditorTools.Characters
                 cam.targetTexture = rt;
                 cam.Render();   // the first render after a scene opens in batchmode can come out wrong: one to warm up
                 var restPicture = Shoot(cam, rt, tile);   // the model as its file poses it: what a broken Animator would show
-                for (var col = 0; col < poses.Count; col++)
+                foreach (var group in groups.Where(g => g.Value.Count > 0))
                 {
-                    var pose = poses[col];
-                    animator.Rebind();
-                    animator.Update(0f);
-                    pose.begin(animator);
-                    var row = new PoseReport { label = pose.label, state = pose.state, reached = Goto(animator, pose.state) };
-                    var angles = new List<float[]>();
-                    row.picture = 1f;
-                    if (pose.loop) Advance(animator, 0.4f);
-                    for (var r = 0; r < Rows; r++)
+                    var poses = group.Value;
+                    var bands = Mathf.Max(1, (poses.Count + MaxPerBand - 1) / MaxPerBand);
+                    var perBand = Mathf.Max(1, (poses.Count + bands - 1) / bands);
+                    var width = perBand * Tile;
+                    var height = bands * Rows * Tile;
+                    var pixels = new Color32[width * height];
+                    var backdrop = (Color32)cam.backgroundColor;
+                    for (var i = 0; i < pixels.Length; i++) pixels[i] = backdrop;
+                    for (var col = 0; col < poses.Count; col++)
                     {
-                        if (pose.loop) Advance(animator, r == 0 ? 0f : pose.length / Rows);
-                        else AdvanceTo(animator, pose.state, pose.at[r]);
-                        row.reached &= animator.GetCurrentAnimatorStateInfo(0).IsName(pose.state);
-                        angles.Add(bones.Select((b, i) => Quaternion.Angle(rest[i], b.localRotation)).ToArray());
-                        Bake();
-                        var px = Shoot(cam, rt, tile);
-                        row.picture = Mathf.Min(row.picture, Difference(px, restPicture));
-                        var y0 = height - ((col / perBand) * Rows + r + 1) * Tile;   // pixel rows count from the bottom
-                        for (var y = 0; y < Tile; y++) Array.Copy(px, y * Tile, pixels, (y0 + y) * width + (col % perBand) * Tile, Tile);
+                        var pose = poses[col];
+                        animator.Rebind();
+                        animator.Update(0f);
+                        pose.begin(animator);
+                        var row = new PoseReport { label = pose.label, state = pose.state, reached = Goto(animator, pose.state, pose.layer) };
+                        var angles = new List<float[]>();
+                        row.picture = 1f;
+                        if (pose.loop) Advance(animator, 0.4f);
+                        for (var r = 0; r < Rows; r++)
+                        {
+                            if (pose.loop) Advance(animator, r == 0 ? 0f : pose.length / Rows);
+                            else AdvanceTo(animator, pose.state, pose.at[r], pose.layer);
+                            row.reached &= animator.GetCurrentAnimatorStateInfo(pose.layer).IsName(pose.state);
+                            angles.Add(bones.Select((b, i) => Quaternion.Angle(rest[i], b.localRotation)).ToArray());
+                            Bake();
+                            var px = Shoot(cam, rt, tile);
+                            row.picture = Mathf.Min(row.picture, Difference(px, restPicture));
+                            var y0 = height - ((col / perBand) * Rows + r + 1) * Tile;   // pixel rows count from the bottom
+                            for (var y = 0; y < Tile; y++) Array.Copy(px, y * Tile, pixels, (y0 + y) * width + (col % perBand) * Tile, Tile);
+                        }
+                        row.fromRest = angles.Max(x => x.Average());
+                        row.moves = bones.Length == 0 ? 0f : Enumerable.Range(0, bones.Length).Max(i => angles.Max(x => x[i]) - angles.Min(x => x[i]));
+                        report.poses.Add(row);
+                        var top = (col / perBand) * Rows * Tile;
+                        Text(pixels, width, height, (col % perBand) * Tile + 6, top + 6, pose.label, new Color32(255, 255, 255, 255));
+                        if (!row.reached) Text(pixels, width, height, (col % perBand) * Tile + 6, top + 20, "not reached", new Color32(255, 90, 80, 255));
                     }
-                    row.fromRest = angles.Max(a => a.Average());
-                    row.moves = bones.Length == 0 ? 0f : Enumerable.Range(0, bones.Length).Max(i => angles.Max(a => a[i]) - angles.Min(a => a[i]));
-                    report.poses.Add(row);
-                    var top = (col / perBand) * Rows * Tile;
-                    Text(pixels, width, height, (col % perBand) * Tile + 6, top + 6, pose.label, new Color32(255, 255, 255, 255));
-                    if (!row.reached) Text(pixels, width, height, (col % perBand) * Tile + 6, top + 20, "not reached", new Color32(255, 90, 80, 255));
+                    var image = new Texture2D(width, height, TextureFormat.RGBA32, false);
+                    image.SetPixels32(pixels);
+                    image.Apply();
+                    var dir = Path.Combine(ForgeLog.ProjectRoot, "Logs", "characters");
+                    Directory.CreateDirectory(dir);
+                    var file = $"{spec.name}_strip{group.Key}.png";
+                    File.WriteAllBytes(Path.Combine(dir, file), image.EncodeToPNG());
+                    UnityEngine.Object.DestroyImmediate(image);
+                    report.strips.Add($"Logs/characters/{file}");
                 }
-                var image = new Texture2D(width, height, TextureFormat.RGBA32, false);
-                image.SetPixels32(pixels);
-                image.Apply();
-                var dir = Path.Combine(ForgeLog.ProjectRoot, "Logs", "characters");
-                Directory.CreateDirectory(dir);
-                File.WriteAllBytes(Path.Combine(dir, spec.name + "_strip.png"), image.EncodeToPNG());
-                UnityEngine.Object.DestroyImmediate(image);
-                report.strip = $"Logs/characters/{spec.name}_strip.png";
+                report.strip = report.strips.FirstOrDefault() ?? "";
             }
             finally
             {
@@ -190,25 +203,62 @@ namespace __PROJECT__.EditorTools.Characters
             return (float)n / a.Length;
         }
 
-        /// <summary>The columns: each locomotion clip at its threshold, then the jump, the one-shots, the holds, the death.</summary>
-        static List<Pose> Plan(CharacterSpec spec, CharacterReport report, Animator animator)
+        /// <summary>The columns of each picture, by its file suffix: the base layer, the 2D tree's directions, each layer.</summary>
+        static List<KeyValuePair<string, List<Pose>>> Plan(CharacterSpec spec, CharacterReport report, Animator animator)
         {
             var has = new HashSet<string>(animator.parameters.Select(p => p.name));
-            var poses = new List<Pose>();
-            foreach (var row in report.slots.Where(s => s.wire == "locomotion" && s.threshold >= 0f).OrderBy(s => s.threshold))
+            var twoD = has.Contains("MoveX");
+            void Velocity(Animator a, Vector2 v)
             {
-                var speed = row.threshold;
-                poses.Add(new Pose
+                a.SetFloat("Speed", v.magnitude);
+                if (twoD) { a.SetFloat("MoveX", v.x); a.SetFloat("MoveZ", v.y); }
+            }
+            var walk = report.slots.FirstOrDefault(r => r.id == "walk" && r.speed > 0f);
+            var walking = walk == null ? Vector2.zero : twoD ? walk.velocity : new Vector2(0f, walk.speed);
+            var base_ = new List<Pose>();
+            var move = new List<Pose>();
+            var layers = spec.layers.Select(_ => new List<Pose>()).ToList();
+            List<Pose> Layered(int animatorLayer)
+            {
+                for (var i = 0; i < spec.layers.Length; i++)
+                    if (spec.layers[i].slots.Any(id => spec.LayerIndex(id) == animatorLayer)) return layers[i];
+                return base_;
+            }
+            foreach (var row in report.slots.Where(s => (s.wire == "locomotion" || s.wire == "strafe") && s.speed >= 0f).OrderBy(s => s.speed))
+            {
+                var v = row.speed <= 0f ? Vector2.zero : twoD ? row.velocity : new Vector2(0f, row.speed);
+                var pose = new Pose
                 {
-                    label = $"{row.id} {speed:0.00}", state = CharacterAnimatorBuilder.Locomotion, loop = true, length = row.length,
-                    begin = a => a.SetFloat("Speed", speed),
+                    label = $"{row.id} {row.speed:0.00}", state = CharacterAnimatorBuilder.Locomotion, loop = true, length = row.length,
+                    begin = a => Velocity(a, v),
+                };
+                (row.wire == "strafe" ? move : base_).Add(pose);
+            }
+            if (move.Count > 0)
+            {
+                // the forward clips again, so the directions read as one set
+                move.InsertRange(0, base_.Where(p => !p.label.StartsWith("idle", StringComparison.Ordinal)).Select(p => new Pose
+                {
+                    label = p.label, state = p.state, loop = true, length = p.length, begin = p.begin,
+                }).ToList());
+                move.Sort((x, y) => string.CompareOrdinal(Gait(x.label), Gait(y.label)));
+            }
+            foreach (var row in report.slots.Where(s => s.wire == "crouch" && s.speed >= 0f).OrderBy(s => s.speed))
+            {
+                var speed = row.speed;
+                base_.Add(new Pose
+                {
+                    label = $"{row.id} {speed:0.00}", state = CharacterAnimatorBuilder.Crouch, loop = true, length = row.length,
+                    begin = a => { a.SetBool("Crouch", true); Velocity(a, new Vector2(0f, speed)); },
                 });
             }
-            foreach (var row in report.slots.Where(s => s.wire != "locomotion" && s.length > 0f))
+            var deathIndex = 0;
+            var standingPoses = new List<KeyValuePair<int, Pose>>();   // after the walking ones, in the same picture
+            foreach (var row in report.slots.Where(s => s.wire != "locomotion" && s.wire != "strafe" && s.wire != "crouch" && s.length > 0f))
             {
                 var slot = spec.Slot(row.id);
-                var pose = new Pose { label = row.id, state = row.state, length = row.length, loop = slot.loop, at = new[] { 0.2f, 0.45f, 0.7f } };
-                var parameter = string.IsNullOrEmpty(slot.parameter) || slot.parameter == "-" ? row.state : slot.parameter;
+                var pose = new Pose { label = row.id, state = row.state, layer = row.layer, length = row.length, loop = slot.loop, at = new[] { 0.2f, 0.45f, 0.7f } };
+                var parameter = CharacterSpec.ParameterOf(slot);
                 switch (slot.wire)
                 {
                     case "jump_start":
@@ -226,17 +276,69 @@ namespace __PROJECT__.EditorTools.Characters
                         };
                         pose.at = new[] { row.offset + 0.02f, Mathf.Lerp(row.offset, row.exit, 0.4f), Mathf.Lerp(row.offset, row.exit, 0.85f) };
                         break;
+                    case "turn":
+                        pose.begin = a => a.SetTrigger(parameter);
+                        pose.at = new[] { 0.25f, 0.55f, 0.85f };
+                        break;
                     case "trigger": pose.begin = a => a.SetTrigger(parameter); break;
                     case "hold": pose.begin = a => a.SetBool(parameter, true); break;
+                    case "action":
+                    {
+                        // played while walking forward: the legs must keep walking under the action. A combo's later
+                        // hits: the earlier ones first, each next one fired inside the window the measurement found
+                        var chain = spec.slots.Where(x => x.wire == "action" && CharacterSpec.ParameterOf(x) == parameter && spec.LayerIndex(x.id) == row.layer).ToList();
+                        var before = chain.TakeWhile(x => x != slot).Select(x => report.Slot(x.id)).ToList();
+                        var layer = row.layer;
+                        var still = layer + 1 < animator.layerCount && animator.GetLayerName(layer + 1) == animator.GetLayerName(layer) + Layer.StillSuffix ? layer + 1 : -1;
+                        Action<Animator> start = a =>
+                        {
+                            Advance(a, 0.3f);
+                            a.SetTrigger(parameter);
+                            foreach (var prev in before)
+                            {
+                                Goto(a, prev.state, layer);
+                                var open = prev.measuredEvents.FirstOrDefault(e => e.name == "ComboOpen");
+                                AdvanceTo(a, prev.state, open != null ? open.time + 0.01f : 0.5f, layer);
+                                a.SetTrigger(parameter);
+                            }
+                        };
+                        pose.begin = a => { Velocity(a, walking); if (still > 0) a.SetLayerWeight(still, 0f); start(a); };
+                        pose.label = $"{row.id} walking";
+                        if (still > 0 && row.layer <= layers.Count * 2)
+                        {
+                            // standing: the synced full-body layer plays it, the legs step and the pelvis turns
+                            var standing = new Pose { label = $"{row.id} standing", state = row.state, layer = row.layer, length = row.length, loop = false, at = pose.at };
+                            standing.begin = a => { Velocity(a, Vector2.zero); a.SetLayerWeight(still, 1f); start(a); };
+                            standingPoses.Add(new KeyValuePair<int, Pose>(row.layer, standing));
+                        }
+                        break;
+                    }
                     case "death":
-                        pose.begin = a => a.SetBool(parameter, true);
+                    {
+                        var index = deathIndex++;
+                        pose.begin = a => { if (has.Contains("DeathIndex")) a.SetInteger("DeathIndex", index); a.SetBool(parameter, true); };
                         pose.at = new[] { 0.25f, 0.6f, 1f };
                         break;
+                    }
                     default: continue;
                 }
-                poses.Add(pose);
+                if (row.layer > 0) Layered(row.layer).Add(pose);
+                else base_.Add(pose);
             }
-            return poses;
+            foreach (var kv in standingPoses) Layered(kv.Key).Add(kv.Value);
+            var groups = new List<KeyValuePair<string, List<Pose>>> { new KeyValuePair<string, List<Pose>>("", base_) };
+            if (move.Count > 0) groups.Add(new KeyValuePair<string, List<Pose>>("_move", move));
+            for (var i = 0; i < layers.Count; i++)
+                groups.Add(new KeyValuePair<string, List<Pose>>("_" + spec.layers[i].name.ToLowerInvariant(), layers[i]));
+            return groups;
+        }
+
+        /// <summary>"walk_left 0.98" -> "walk": the 2D picture keeps each gait's directions together.</summary>
+        static string Gait(string label)
+        {
+            var name = label.Split(' ')[0];
+            var cut = name.IndexOf('_');
+            return (cut > 0 ? name.Substring(0, cut) : name) + (cut > 0 ? "1" : "0") + name;
         }
 
         static void Advance(Animator a, float seconds)
@@ -244,23 +346,23 @@ namespace __PROJECT__.EditorTools.Characters
             for (var t = 0f; t < seconds; t += Step) a.Update(Step);
         }
 
-        /// <summary>Steps until the Animator is in the state and no longer blending into it.</summary>
-        static bool Goto(Animator a, string state)
+        /// <summary>Steps until the Animator's layer is in the state and no longer blending into it.</summary>
+        static bool Goto(Animator a, string state, int layer = 0)
         {
             for (var t = 0f; t < 3f; t += Step)
             {
                 a.Update(Step);
-                if (a.GetCurrentAnimatorStateInfo(0).IsName(state) && !a.IsInTransition(0)) return true;
+                if (a.GetCurrentAnimatorStateInfo(layer).IsName(state) && !a.IsInTransition(layer)) return true;
             }
-            return a.GetCurrentAnimatorStateInfo(0).IsName(state);
+            return a.GetCurrentAnimatorStateInfo(layer).IsName(state);
         }
 
         /// <summary>Steps a one-shot to a share of its clip, stopping if the state ends first.</summary>
-        static void AdvanceTo(Animator a, string state, float normalized)
+        static void AdvanceTo(Animator a, string state, float normalized, int layer = 0)
         {
             for (var guard = 0; guard < 2400; guard++)
             {
-                var info = a.GetCurrentAnimatorStateInfo(0);
+                var info = a.GetCurrentAnimatorStateInfo(layer);
                 if (!info.IsName(state) || info.normalizedTime >= normalized) return;
                 a.Update(Step);
             }

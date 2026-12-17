@@ -1,26 +1,40 @@
 // Builds a character's Animator Controller and prefab from its spec and its measured clips.
 //
-// The parameter contract (the same for every genre; the runtime side is Assets/Scripts/Characters/CharacterAnimator.cs):
-//   Speed          float    the body's speed over the ground, m/s at prefab scale 1   set by the game's motor
+// The parameter contract (the same for every genre; the runtime side is Assets/Scripts/Characters/CharacterAnimator.cs).
+// A controller holds only the parameters its set needs:
+//   Speed          float    the body's speed over the ground, m/s at prefab scale 1   set by the game's motor (Move)
+//   MoveX, MoveZ   float    the body's velocity in its own axes (x right, z forward)  Move(velocity)   (with strafes)
 //   MotionSpeed    float    playback rate of the locomotion clips, 1 by default       set by CharacterAnimator.Move
-//   Grounded       bool     true on the ground (default true)                         motor   (sets with a jump clip)
-//   VerticalSpeed  float    m/s, up is positive                                       motor   (sets with a jump clip)
-//   Jump           trigger  plays jump_start                                          motor   (sets with jump_start)
-//   <Parameter>    trigger  one per "trigger" slot: Attack, Hit, Roll, Interact ...   game
+//   Grounded       bool     true on the ground (default true)                         motor   (with a jump clip)
+//   VerticalSpeed  float    m/s, up is positive                                       motor   (with a jump clip)
+//   Jump           trigger  plays jump_start                                          motor   (with jump_start)
+//   Crouch         bool     the Crouch tree instead of Locomotion                     motor   (with crouch clips)
+//   TurnLeft/Right trigger  turn in place from a standing Locomotion                  TurnInPlace(degrees)
+//   <Parameter>    trigger  one per "trigger" slot: Attack, Hit, HitBack, Roll ...     game
+//   <Parameter>    trigger  one per "action" parameter on a layer: Attack (a combo), Shoot, Reload
 //   <Parameter>    bool     one per "hold" slot: Victory, Sit ...                     game
-//   Dead           bool     true plays the death and holds its last pose              game    (sets with a death clip)
+//   Dead           bool     true plays a death and holds its last pose                game    (with a death clip)
+//   DeathIndex     int      which death, when there are several                       CharacterAnimator (at random)
 //
 // The base layer:
-//   Locomotion     a 1D blend tree on Speed: idle at 0, every other clip at its MEASURED ground speed
+//   Locomotion     a blend tree: 1D on Speed (idle at 0, every other clip at its MEASURED ground speed), or, with
+//                  strafes, Freeform Directional 2D on MoveX, MoveZ (idle at the centre, every clip at its MEASURED
+//                  velocity; a right side made from the left one is mirrored). Every child gets the cycle offset that
+//                  lands its left foot with the walk's
+//   Crouch         a 1D tree on Speed, while Crouch is true
+//   TurnLeft/Right from a standing Locomotion; the clip's root rotation goes to the motor
 //   JumpStart -> JumpAir -> JumpLand -> Locomotion   (Jump; Grounded false; Grounded true; exit time, or at once
 //                  when Speed is above 0.1). The start skips its wind-up and takes the profile's jumpStart seconds;
 //                  the landing starts just before its squash: both found from the hips (CharacterMeasure.Jump)
 //   one state per trigger slot, from Any State, back to Locomotion by exit time
 //   one state per hold slot, from Any State while its bool is true
-//   Death          from Any State while Dead is true, no way out but Dead = false
+//   Death (Death2 ...) from Any State while Dead is true, no way out but Dead = false
+// Each spec layer (the upper body): an AvatarMask built here (a sub-asset of the controller), an Empty default state
+// that lets the base layer show, and one state per action slot from Empty on its trigger; the actions on one
+// parameter chain into a combo (Attack -> Attack2 -> Attack3, each on Attack, taken at once: the bridge only fires it
+// inside the measured combo window). Dead sends the layer back to Empty.
 // Every transition has a fixed duration in seconds (the spec's profile). A state is named after its slot: jump_start
-// is "JumpStart". Layers with masks (upper body, additive) are not built in v1: the spec's "layers" is kept for them,
-// and Build() makes one layer at a time so more can follow.
+// is "JumpStart".
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -34,6 +48,8 @@ namespace __PROJECT__.EditorTools.Characters
     public static class CharacterAnimatorBuilder
     {
         public const string Locomotion = "Locomotion";
+        public const string Crouch = "Crouch";
+        public const string Empty = "Empty";
 
         public static AnimatorController Build(CharacterSpec spec, CharacterImport.Result imported, CharacterReport report)
         {
@@ -52,26 +68,82 @@ namespace __PROJECT__.EditorTools.Characters
             var sm = ctl.layers[0].stateMachine;
             AnimationClip Clip(Slot s) => s != null && imported.clips.TryGetValue(s.id, out var c) ? c : null;
 
-            // --- locomotion: each clip at its measured ground speed ------------------------------------------------
+            // --- locomotion: each clip at its measured ground speed (1D) or velocity (2D) --------------------------
             Float(ctl, "Speed", 0f);
             Float(ctl, "MotionSpeed", 1f);
+            var moving = spec.slots.Where(s => (s.wire == "locomotion" || s.wire == "strafe") && Clip(s) != null)
+                .Select(s => new { slot = s, clip = Clip(s), row = report.Slot(s.id) })
+                .Where(t => t.row != null && t.row.speed >= 0f).OrderBy(t => t.row.speed).ToList();
+            var twoD = moving.Any(t => t.slot.wire == "strafe");
             var loco = ctl.CreateBlendTreeInController(Locomotion, out var tree, 0);
-            tree.blendType = BlendTreeType.Simple1D;
-            tree.blendParameter = "Speed";
             tree.useAutomaticThresholds = false;
-            var tiers = spec.Wired("locomotion").Select(s => new { slot = s, clip = Clip(s), row = report.Slot(s.id) })
-                .Where(t => t.clip != null && t.row != null && t.row.speed >= 0f).OrderBy(t => t.row.speed).ToList();
-            foreach (var t in tiers) tree.AddChild(t.clip, t.row.speed);
-            var children = tree.children;   // a copy: set it back
-            for (var i = 0; i < children.Length; i++) { children[i].threshold = tiers[i].row.speed; children[i].timeScale = 1f; }
-            tree.children = children;
+            var reference = ReferenceGait(report);
+            if (twoD)
+            {
+                Float(ctl, "MoveX", 0f);
+                Float(ctl, "MoveZ", 0f);
+                tree.blendType = BlendTreeType.FreeformDirectional2D;
+                tree.blendParameter = "MoveX";
+                tree.blendParameterY = "MoveZ";
+                tree.children = moving.Select(t => new ChildMotion
+                {
+                    motion = t.clip, timeScale = 1f, directBlendParameter = "Speed",
+                    position = t.row.speed <= 0f ? Vector2.zero : t.row.velocity,
+                    cycleOffset = t.row.cycleOffset = CycleOffset(reference, t.row),
+                }).ToArray();
+            }
+            else
+            {
+                tree.blendType = BlendTreeType.Simple1D;
+                tree.blendParameter = "Speed";
+                tree.children = moving.Select(t => new ChildMotion
+                {
+                    motion = t.clip, timeScale = 1f, threshold = t.row.speed, directBlendParameter = "Speed",
+                    cycleOffset = t.row.cycleOffset = CycleOffset(reference, t.row),
+                }).ToArray();
+            }
             loco.speedParameterActive = true;
             loco.speedParameter = "MotionSpeed";
             loco.iKOnFeet = spec.Humanoid;   // Humanoid: the feet go back to where the clip put them after retargeting
             sm.defaultState = loco;
 
-            var dead = spec.Wired("death").FirstOrDefault(s => Clip(s) != null);
-            if (dead != null) Bool(ctl, Param(dead, "Dead"), false);
+            var deaths = spec.Wired("death").Where(s => Clip(s) != null).ToList();
+            var dead = deaths.Count > 0 ? CharacterSpec.ParameterOf(deaths[0]) : null;
+            if (dead != null) Bool(ctl, dead, false);
+            void NotDead(AnimatorStateTransition t) { if (dead != null) t.AddCondition(AnimatorConditionMode.IfNot, 0f, dead); }
+
+            // --- crouch: a second tree on Speed -------------------------------------------------------------------
+            var crouching = spec.Wired("crouch").Where(s => Clip(s) != null)
+                .Select(s => new { slot = s, clip = Clip(s), row = report.Slot(s.id) }).Where(t => t.row != null && t.row.speed >= 0f)
+                .OrderBy(t => t.row.speed).ToList();
+            AnimatorState crouch = null;
+            if (crouching.Count > 0)
+            {
+                Bool(ctl, "Crouch", false);
+                crouch = ctl.CreateBlendTreeInController(Crouch, out var ctree, 0);
+                ctree.blendType = BlendTreeType.Simple1D;
+                ctree.blendParameter = "Speed";
+                ctree.useAutomaticThresholds = false;
+                ctree.children = crouching.Select(t => new ChildMotion { motion = t.clip, timeScale = 1f, threshold = t.row.speed, directBlendParameter = "Speed" }).ToArray();
+                crouch.iKOnFeet = spec.Humanoid;
+                var down = When(loco.AddTransition(crouch), p.actionIn);
+                down.AddCondition(AnimatorConditionMode.If, 0f, "Crouch");
+                NotDead(down);
+                When(crouch.AddTransition(loco), p.actionIn).AddCondition(AnimatorConditionMode.IfNot, 0f, "Crouch");
+            }
+
+            // --- turn in place: from a standing Locomotion; the root rotation is the motor's ------------------------
+            foreach (var s in spec.Wired("turn").Where(s => Clip(s) != null))
+            {
+                var name = CharacterSpec.ParameterOf(s);
+                Trigger(ctl, name);
+                var state = State(sm, s, Clip(s), spec);
+                var t = When(loco.AddTransition(state), p.actionIn);
+                t.AddCondition(AnimatorConditionMode.If, 0f, name);
+                t.AddCondition(AnimatorConditionMode.Less, 0.1f, "Speed");
+                NotDead(t);
+                Exit(state.AddTransition(loco), 0.9f, p.actionOut);
+            }
 
             // --- jump: start (trigger) -> air (not grounded) -> land (grounded) -> locomotion -------------------------
             var startSlot = spec.Wired("jump_start").FirstOrDefault(s => Clip(s) != null);
@@ -131,34 +203,96 @@ namespace __PROJECT__.EditorTools.Characters
             // --- one-shots and holds, from Any State; never while dead ------------------------------------------------
             foreach (var s in spec.Wired("trigger").Where(s => Clip(s) != null))
             {
-                var name = Param(s, CharacterSpec.StateName(s.id));
+                var name = CharacterSpec.ParameterOf(s);
                 Trigger(ctl, name);
                 var state = State(sm, s, Clip(s), spec);
-                var isHit = s.id.StartsWith("hit", StringComparison.Ordinal);
+                var isHit = IsReaction(s.id);
                 var t = When(sm.AddAnyStateTransition(state), isHit ? p.hitIn : p.actionIn);
                 t.AddCondition(AnimatorConditionMode.If, 0f, name);
-                if (dead != null) t.AddCondition(AnimatorConditionMode.IfNot, 0f, Param(dead, "Dead"));
+                NotDead(t);
                 t.canTransitionToSelf = isHit;   // a second hit starts the reaction again; a second attack waits
+                // back to where the body was: crouched stays crouched
+                if (crouch != null) Exit(state.AddTransition(crouch), p.actionExit, p.actionOut).AddCondition(AnimatorConditionMode.If, 0f, "Crouch");
                 Exit(state.AddTransition(loco), p.actionExit, p.actionOut);
             }
             foreach (var s in spec.Wired("hold").Where(s => Clip(s) != null))
             {
-                var name = Param(s, CharacterSpec.StateName(s.id));
+                var name = CharacterSpec.ParameterOf(s);
                 Bool(ctl, name, false);
                 var state = State(sm, s, Clip(s), spec);
                 var t = When(sm.AddAnyStateTransition(state), p.actionIn);
                 t.AddCondition(AnimatorConditionMode.If, 0f, name);
-                if (dead != null) t.AddCondition(AnimatorConditionMode.IfNot, 0f, Param(dead, "Dead"));
+                NotDead(t);
                 t.canTransitionToSelf = false;
                 When(state.AddTransition(loco), p.actionOut).AddCondition(AnimatorConditionMode.IfNot, 0f, name);
             }
-            if (dead != null)
+            if (deaths.Count > 1) ctl.AddParameter(new AnimatorControllerParameter { name = "DeathIndex", type = AnimatorControllerParameterType.Int, defaultInt = 0 });
+            for (var i = 0; i < deaths.Count; i++)
             {
-                var state = State(sm, dead, Clip(dead), spec);
+                var state = State(sm, deaths[i], Clip(deaths[i]), spec);
                 var t = When(sm.AddAnyStateTransition(state), p.deathIn);
-                t.AddCondition(AnimatorConditionMode.If, 0f, Param(dead, "Dead"));
+                t.AddCondition(AnimatorConditionMode.If, 0f, dead);
+                if (deaths.Count > 1) t.AddCondition(AnimatorConditionMode.Equals, i, "DeathIndex");
                 t.canTransitionToSelf = false;
-                When(state.AddTransition(loco), 0.25f).AddCondition(AnimatorConditionMode.IfNot, 0f, Param(dead, "Dead"));   // revive
+                When(state.AddTransition(loco), 0.25f).AddCondition(AnimatorConditionMode.IfNot, 0f, dead);   // revive
+            }
+
+            // --- layers: a mask, an Empty state, the actions (a combo on one parameter) -------------------------------
+            for (var li = 0; li < spec.layers.Length; li++)
+            {
+                var spec_layer = spec.layers[li];
+                var mask = Mask(spec, spec_layer);
+                AssetDatabase.AddObjectToAsset(mask, ctl);
+                ctl.AddLayer(spec_layer.name);
+                var all = ctl.layers;   // a copy: set it back
+                var at = all.Length - 1;
+                all[at].avatarMask = mask;
+                all[at].defaultWeight = spec_layer.weight;
+                all[at].blendingMode = spec_layer.blending == "additive" ? AnimatorLayerBlendingMode.Additive : AnimatorLayerBlendingMode.Override;
+                all[at].iKPass = false;
+                ctl.layers = all;
+                var lsm = ctl.layers[at].stateMachine;
+                var empty = lsm.AddState(Empty);
+                lsm.defaultState = empty;
+                var actions = spec_layer.slots.Select(spec.Slot).Where(s => s != null && Clip(s) != null).ToList();
+                foreach (var group in actions.GroupBy(CharacterSpec.ParameterOf))
+                {
+                    Trigger(ctl, group.Key);
+                    AnimatorState previous = null;
+                    foreach (var s in group)
+                    {
+                        var state = State(lsm, s, Clip(s), spec);
+                        state.iKOnFeet = false;
+                        // the first from Empty; each next one from the one before, at once (the bridge fires the trigger
+                        // only inside the combo window the measurement found)
+                        var t = When((previous ?? empty).AddTransition(state), p.actionIn);
+                        t.AddCondition(AnimatorConditionMode.If, 0f, group.Key);
+                        NotDead(t);
+                        Exit(state.AddTransition(empty), p.actionExit, p.actionOut);
+                        previous = state;
+                    }
+                }
+                if (dead != null)
+                {
+                    var t = When(lsm.AddAnyStateTransition(empty), p.deathIn);
+                    t.AddCondition(AnimatorConditionMode.If, 0f, dead);
+                    t.canTransitionToSelf = false;
+                }
+                if (spec_layer.fullBodyWhenStill)
+                {
+                    // the same states on the whole body, synced to the masked layer: the bridge gives it weight 1 while
+                    // the body stands (a standing attack keeps its step and pelvis turn) and 0 while it moves
+                    var source = ctl.layers.Length - 1;
+                    var still = new AnimatorControllerLayer
+                    {
+                        name = spec_layer.name + Layer.StillSuffix, defaultWeight = 0f, syncedLayerIndex = source,
+                        blendingMode = AnimatorLayerBlendingMode.Override, iKPass = false,
+                        stateMachine = new AnimatorStateMachine { name = spec_layer.name + Layer.StillSuffix, hideFlags = HideFlags.HideInHierarchy },
+                    };
+                    AssetDatabase.AddObjectToAsset(still.stateMachine, ctl);
+                    foreach (var st in lsm.states.Where(x => x.state.motion != null)) still.SetOverrideMotion(st.state, st.state.motion);
+                    ctl.AddLayer(still);
+                }
             }
 
             EditorUtility.SetDirty(ctl);
@@ -167,7 +301,49 @@ namespace __PROJECT__.EditorTools.Characters
             return ctl;
         }
 
-        static string Param(Slot s, string fallback) => string.IsNullOrEmpty(s.parameter) || s.parameter == "-" ? fallback : s.parameter;
+        /// <summary>Hits and staggers: a new one starts the reaction again, and the bridge sends the action layers back
+        /// to Empty (CharacterAnimator.IsReaction holds the same rule).</summary>
+        public static bool IsReaction(string slotId) => slotId.StartsWith("hit", StringComparison.Ordinal) || slotId == "stagger";
+
+        /// <summary>The walk (else the slowest moving clip with footsteps): every other child of a tree is offset so that
+        /// its left foot lands when this one's does.</summary>
+        static SlotReport ReferenceGait(CharacterReport report)
+        {
+            var moving = report.slots.Where(r => (r.wire == "locomotion" || r.wire == "strafe") && r.footsteps.Length > 0 && r.speed > 0f).ToList();
+            return moving.FirstOrDefault(r => r.id == "walk") ?? moving.OrderBy(r => r.speed).FirstOrDefault();
+        }
+
+        /// <summary>The cycle offset that lands a child's left foot (foot 0) when the reference's does: the child plays
+        /// at the tree's normalized time plus this.</summary>
+        static float CycleOffset(SlotReport reference, SlotReport row)
+        {
+            float Left(SlotReport r)
+            {
+                for (var i = 0; i < r.footsteps.Length; i++) if (r.footstepFeet[i] == 0) return r.footsteps[i];
+                return -1f;
+            }
+            if (reference == null || row == reference) return 0f;
+            float a = Left(row), b = Left(reference);
+            if (a < 0f || b < 0f) return 0f;
+            var c = Mathf.Repeat(a - b, 1f);
+            return c > 0.995f ? 0f : c;
+        }
+
+        /// <summary>The AvatarMask of a layer: only the body parts it names play from it.</summary>
+        static AvatarMask Mask(CharacterSpec spec, Layer layer)
+        {
+            var mask = new AvatarMask { name = $"{spec.name}_{layer.name}" };
+            var parts = Enum.GetNames(typeof(AvatarMaskBodyPart)).Where(n => n != nameof(AvatarMaskBodyPart.LastBodyPart)).ToList();
+            var unknown = layer.mask.Where(m => !parts.Contains(m)).ToList();
+            if (unknown.Count > 0) throw new Exception($"layer {layer.name}: no body part named {string.Join(", ", unknown)} (AvatarMaskBodyPart: {string.Join(", ", parts)})");
+            if (!spec.Humanoid) throw new Exception($"layer {layer.name}: a mask of body parts needs a Humanoid rig; a Generic rig plays its actions on the base layer (move the slots out of \"layers\")");
+            foreach (var n in parts)
+            {
+                var part = (AvatarMaskBodyPart)Enum.Parse(typeof(AvatarMaskBodyPart), n);
+                mask.SetHumanoidBodyPartActive(part, layer.mask.Contains(n));
+            }
+            return mask;
+        }
 
         static AnimatorState State(AnimatorStateMachine sm, Slot s, AnimationClip clip, CharacterSpec spec)
         {
@@ -234,10 +410,25 @@ namespace __PROJECT__.EditorTools.Characters
 
                 var bridge = go.GetComponent<CharacterAnimator>();
                 if (bridge == null) bridge = go.AddComponent<CharacterAnimator>();
-                var tiers = report.slots.Where(s => s.wire == "locomotion" && s.speed >= 0f).OrderBy(s => s.speed).ToList();
+                // every moving clip's measured speed (SpeedOf), the fastest forward one (MotionSpeed above it), how many
+                // deaths (DeathIndex), the layers whose actions a reaction or a death interrupts
+                var tiers = report.slots.Where(s => (s.wire == "locomotion" || s.wire == "strafe" || s.wire == "crouch") && s.speed >= 0f)
+                    .OrderBy(s => s.speed).ToList();
+                var forward = report.slots.Where(s => s.wire == "locomotion" && s.speed >= 0f).Select(s => s.speed).DefaultIfEmpty(0f).Max();
                 var so = new SerializedObject(bridge);
                 Fill(so.FindProperty("locomotionSlots"), tiers.Count, (e, i) => e.stringValue = tiers[i].id);
                 Fill(so.FindProperty("locomotionSpeeds"), tiers.Count, (e, i) => e.floatValue = tiers[i].speed);
+                so.FindProperty("topSpeed").floatValue = forward;
+                so.FindProperty("deaths").intValue = spec.Wired("death").Count(s => imported.clips.ContainsKey(s.id));
+                Fill(so.FindProperty("actionLayers"), spec.layers.Length, (e, i) => e.stringValue = spec.layers[i].name);
+                var stills = spec.layers.Where(l => l.fullBodyWhenStill).Select(l => l.name + Layer.StillSuffix).ToList();
+                Fill(so.FindProperty("stillLayers"), stills.Count, (e, i) => e.stringValue = stills[i]);
+                var turn = report.slots.Where(r => r.wire == "turn" && Mathf.Abs(r.turnDegrees) > 1f).Select(r => Mathf.Abs(r.turnDegrees)).DefaultIfEmpty(90f).Min();
+                so.FindProperty("turnDegrees").floatValue = turn;
+                // diagonals and no side strafe: a side move turns the body onto a diagonal (CharacterAnimator.Move)
+                var ids = new HashSet<string>(report.slots.Where(r => r.wire == "strafe" && r.speed > 0f).Select(r => r.id));
+                so.FindProperty("sideByTurning").boolValue = ids.Any(x => x.Contains("fwd_")) && !ids.Any(x => x.EndsWith("_left") && !x.Contains("fwd_") && !x.Contains("back_"));
+                so.ApplyModifiedPropertiesWithoutUndo();
                 so.ApplyModifiedPropertiesWithoutUndo();
 
                 var prefab = PrefabUtility.SaveAsPrefabAsset(go, spec.PrefabPath, out var saved);
@@ -246,6 +437,24 @@ namespace __PROJECT__.EditorTools.Characters
                 return prefab;
             }
             finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        /// <summary>A velocity as a word: forward, forward-left, left ...</summary>
+        public static string Direction(Vector2 v)
+        {
+            if (v.sqrMagnitude < 1e-6f) return "nowhere";
+            string[] names = { "forward", "forward-right", "right", "back-right", "back", "back-left", "left", "forward-left" };
+            var a = Mathf.Atan2(v.x, v.y) * Mathf.Rad2Deg;
+            return names[Mathf.RoundToInt(Mathf.Repeat(a, 360f) / 45f) % 8];
+        }
+
+        /// <summary>Whether a strafe slot's measured velocity goes the way its name says, within 30 degrees.</summary>
+        static bool Agrees(string id, Vector2 v)
+        {
+            var x = id.Contains("left") ? -1f : id.Contains("right") ? 1f : 0f;
+            var y = id.Contains("back") ? -1f : id.Contains("fwd") ? 1f : 0f;
+            var want = new Vector2(x, y);
+            return want.sqrMagnitude > 0f && Vector2.Angle(want, v) <= 30f;
         }
 
         static void Fill(SerializedProperty array, int count, Action<SerializedProperty, int> set)
@@ -263,40 +472,87 @@ namespace __PROJECT__.EditorTools.Characters
             var sm = ctl.layers[0].stateMachine;
             var loco = sm.states.Select(s => s.state).FirstOrDefault(s => s.name == Locomotion);
             var tree = loco != null ? loco.motion as BlendTree : null;
+            var twoD = tree != null && tree.blendType == BlendTreeType.FreeformDirectional2D;
             var worst = 0f;
             var lines = new List<string>();
-            var locomotion = report.slots.Where(s => s.wire == "locomotion").ToList();
+            var locomotion = report.slots.Where(s => s.wire == "locomotion" || s.wire == "strafe").ToList();
             foreach (var row in locomotion)
             {
                 var clip = imported.clips.TryGetValue(row.id, out var c) ? c : null;
-                var child = tree != null && clip != null ? tree.children.Where(ch => ch.motion == clip).Select(ch => (float?)ch.threshold).FirstOrDefault() : null;
+                var child = tree != null && clip != null ? tree.children.Where(ch => ch.motion == clip).Select(ch => (ChildMotion?)ch).FirstOrDefault() : null;
                 if (child == null || row.speed < 0f) { worst = float.MaxValue; lines.Add($"{row.id}: {(row.speed < 0f ? "no speed" : "not in the tree")}"); continue; }
-                row.threshold = child.Value;
-                worst = Mathf.Max(worst, Mathf.Abs(child.Value - row.speed));
-                lines.Add($"{row.id} {child.Value:0.###}={row.speed:0.###}");
+                if (twoD)
+                {
+                    row.position = child.Value.position;
+                    var want = row.speed <= 0f ? Vector2.zero : row.velocity;
+                    row.threshold = row.position.magnitude;
+                    worst = Mathf.Max(worst, (row.position - want).magnitude);
+                    lines.Add($"{row.id} ({row.position.x:0.00}, {row.position.y:0.00})" + (row.mirror ? " mirrored" : "") + (row.cycleOffset > 0f ? $" offset {row.cycleOffset:0.00}" : ""));
+                }
+                else
+                {
+                    row.threshold = child.Value.threshold;
+                    worst = Mathf.Max(worst, Mathf.Abs(child.Value.threshold - row.speed));
+                    lines.Add($"{row.id} {child.Value.threshold:0.###}={row.speed:0.###}" + (row.cycleOffset > 0f ? $" offset {row.cycleOffset:0.00}" : ""));
+                }
             }
-            var unmeasured = locomotion.Where(r => r.speedSource == "none").Select(r => r.id).ToList();
+            var moving = report.slots.Where(s => s.wire == "locomotion" || s.wire == "strafe" || s.wire == "crouch").ToList();
+            var unmeasured = moving.Where(r => r.speedSource == "none").Select(r => r.id).ToList();
             report.Check("ground speed", unmeasured.Count == 0, unmeasured.Count == 0
-                ? string.Join(", ", locomotion.Select(r => $"{r.id} {r.speed:0.00} m/s ({r.speedSource})"))
+                ? string.Join(", ", moving.Select(r => $"{r.id} {r.speed:0.00} m/s ({r.speedSource}" + (r.wire == "strafe" ? $", toward {Direction(r.velocity)}" : "") + ")"))
                 : $"not measurable for {string.Join(", ", unmeasured)} (no foot found on the ground): give the speed in the spec (\"speed\") or name the feet (generic.feet)");
-            report.Check("thresholds = measured speeds", tree != null && locomotion.Count > 0 && worst < 0.0005f,
+            report.Check(twoD ? "2D positions = measured velocities" : "thresholds = measured speeds", tree != null && locomotion.Count > 0 && worst < 0.0005f,
                 tree == null ? "no Locomotion blend tree" : string.Join(", ", lines));
-            var rising = locomotion.Where(r => r.speed >= 0f).Select(r => r.speed).ToList();
             var order = spec.Wired("locomotion").Select(s => report.Slot(s.id)).Where(r => r != null && r.speed >= 0f).Select(r => r.speed).ToList();
             if (!order.SequenceEqual(order.OrderBy(v => v)))
                 report.warnings.Add("the locomotion clips are not in rising speed order as listed (walk slower than run?): check the slots' clips");
-            if (rising.Distinct().Count() != rising.Count)
-                report.Check("thresholds differ", false, "two locomotion clips have the same speed: a 1D tree needs each at its own threshold");
+            var places = locomotion.Where(r => r.speed >= 0f).Select(r => twoD ? (r.speed <= 0f ? Vector2.zero : r.velocity) : new Vector2(r.speed, 0f)).ToList();
+            var twins = places.Where((v, i) => places.Skip(i + 1).Any(w => (v - w).magnitude < 0.01f)).Count();
+            if (twins > 0)
+                report.Check("thresholds differ", false, twoD ? "two children of the 2D tree sit at the same velocity: the tree needs each at its own place"
+                    : "two locomotion clips have the same speed: a 1D tree needs each at its own threshold");
+            if (twoD)
+            {
+                // a strafe must go the way its name says (built or not): left is -x, back is -y
+                var wrong = locomotion.Where(r => r.wire == "strafe" && r.speed > 0f && !Agrees(r.id, r.velocity)).Select(r => $"{r.id} goes {Direction(r.velocity)}").ToList();
+                report.Check("strafe directions", wrong.Count == 0, wrong.Count == 0
+                    ? string.Join(", ", locomotion.Where(r => r.wire == "strafe").Select(r => $"{r.id} {Direction(r.velocity)}"))
+                    : $"{string.Join(", ", wrong)}: a clip in the wrong slot, or a clip turned by its import (\"orientation\")");
+            }
 
-            // every transition a fixed duration
-            var all = sm.anyStateTransitions.Concat(sm.states.SelectMany(s => s.state.transitions)).ToList();
+            // every transition of every layer a fixed duration; every state has its clip (a layer's Empty state lets
+            // the layers below show and has none)
+            var machines = ctl.layers.Select(l => l.stateMachine).ToList();
+            var all = machines.SelectMany(m => m.anyStateTransitions.Concat(m.states.SelectMany(s => s.state.transitions))).ToList();
             var loose = all.Count(t => !t.hasFixedDuration);
             report.Check("fixed-duration transitions", loose == 0, $"{all.Count - loose} of {all.Count} transitions have a fixed duration in seconds");
-
-            // every state has its clip
-            var empty = sm.states.Where(s => s.state.motion == null).Select(s => s.state.name).ToList();
+            var states = machines.SelectMany((m, i) => m.states.Select(s => new { layer = i, s.state })).ToList();
+            var empty = states.Where(x => x.state.motion == null && !(x.layer > 0 && x.state.name == Empty)).Select(x => x.state.name).ToList();
             report.Check("states", empty.Count == 0, empty.Count == 0
-                ? string.Join(", ", sm.states.Select(s => s.state.name)) : $"no motion in {string.Join(", ", empty)}");
+                ? string.Join("; ", ctl.layers.Select((l, i) => $"{l.name}: " + string.Join(", ", l.stateMachine.states.Select(s => s.state.name))))
+                : $"no motion in {string.Join(", ", empty)}");
+            for (var i = 1; i < ctl.layers.Length; i++)
+            {
+                var l = ctl.layers[i];
+                if (l.syncedLayerIndex >= 0)
+                {
+                    var src = ctl.layers[l.syncedLayerIndex];
+                    var motions = src.stateMachine.states.Count(st => st.state.motion != null && l.GetOverrideMotion(st.state) == st.state.motion);
+                    var want = src.stateMachine.states.Count(st => st.state.motion != null);
+                    report.Check($"layer {l.name}", l.avatarMask == null && motions == want && want > 0, $"synced to {src.name}, the whole body, " +
+                        $"{motions} of {want} actions; weight from Speed by the bridge (1 standing, 0 moving)");
+                    continue;
+                }
+                var m = l.avatarMask;
+                var legs = new[] { AvatarMaskBodyPart.Root, AvatarMaskBodyPart.LeftLeg, AvatarMaskBodyPart.RightLeg, AvatarMaskBodyPart.LeftFootIK, AvatarMaskBodyPart.RightFootIK };
+                var on = m == null ? new List<string>() : Enum.GetValues(typeof(AvatarMaskBodyPart)).Cast<AvatarMaskBodyPart>()
+                    .Where(b => b != AvatarMaskBodyPart.LastBodyPart && m.GetHumanoidBodyPartActive(b)).Select(b => b.ToString()).ToList();
+                var holds = m != null && legs.All(b => !m.GetHumanoidBodyPartActive(b));
+                var specLayer = spec.layers.FirstOrDefault(x => x.name == l.name);
+                var wantLegs = specLayer != null && specLayer.mask.Any(n => legs.Select(b => b.ToString()).Contains(n));
+                report.Check($"layer {l.name}", m != null && l.defaultWeight > 0f && (holds || wantLegs), m == null ? "no AvatarMask"
+                    : $"weight {l.defaultWeight:0.##}, {l.blendingMode}, mask: {string.Join(", ", on)}" + (holds ? "; the legs and the root keep the base layer" : ""));
+            }
 
             // the clips play on this model
             if (spec.Humanoid)
@@ -318,12 +574,12 @@ namespace __PROJECT__.EditorTools.Characters
             }
 
             // in place, and loops that close
-            var travels = report.slots.Where(r => r.wire == "locomotion" && r.travel > Mathf.Max(0.05f, 0.05f * report.height)).ToList();
+            var travels = report.slots.Where(r => (r.wire == "locomotion" || r.wire == "strafe" || r.wire == "crouch") && r.travel > Mathf.Max(0.05f, 0.05f * report.height)).ToList();
             report.Check("in place", travels.Count == 0, travels.Count == 0 ? "no locomotion clip carries the hips away"
                 : $"{string.Join(", ", travels.Select(r => $"{r.id} travels {r.travel:0.00} m/s"))}: v1 needs in-place clips (Mixamo: tick In Place; or remove the travel in Blender)");
             // one-shots too: a roll, dash or attack that carries the hips away moves the body off its collider, and it
             // snaps back when the state ends (the prefab applies no root motion; the motor moves the body)
-            foreach (var r in report.slots.Where(r => r.wire == "trigger" && r.travel * r.length > Mathf.Max(0.1f, 0.1f * report.height / 1.8f)))
+            foreach (var r in report.slots.Where(r => (r.wire == "trigger" || r.wire == "action") && r.travel * r.length > Mathf.Max(0.1f, 0.1f * report.height / 1.8f)))
                 report.warnings.Add($"{r.id} ({r.clip}) carries root motion: its hips travel {r.travel * r.length:0.00} m in {r.length:0.00} s, and the body " +
                     "snaps back when it ends. Take the pack's in-place copy, or have the motor move the body that far over the clip (references/unity-wiring.md, \"Root motion\")");
             foreach (var r in report.slots.Where(r => r.seam > Mathf.Max(0.02f, 0.02f * report.height)))
@@ -353,6 +609,21 @@ namespace __PROJECT__.EditorTools.Characters
                     ? string.Join(", ", steps.Select(r => $"{r.id} at {string.Join(" ", r.footsteps.Select(t => t.ToString("0.00")))}"))
                     : string.Join("; ", off));
                 if (none.Count > 0) report.warnings.Add($"no footstep found in {string.Join(", ", none)} (no foot leaves the ground, or the rig has no feet)");
+            }
+
+            // the hit windows, contacts and combo windows the measurement found, on the clips as imported
+            var acting = spec.slots.Where(s => !s.mirror).Select(s => report.Slot(s.id)).Where(r => r != null && r.measuredEvents.Count > 0).ToList();
+            if (acting.Count > 0)
+            {
+                var lost = new List<string>();
+                foreach (var r in acting)
+                {
+                    var on = AnimationUtility.GetAnimationEvents(imported.clips[r.id]).Where(e => e.functionName == "OnAnimEvent").Select(e => e.stringParameter).ToList();
+                    lost.AddRange(r.measuredEvents.Where(e => !on.Contains(e.name)).Select(e => $"{r.id} {e.name}"));
+                }
+                report.Check("action events", lost.Count == 0, lost.Count == 0
+                    ? string.Join("; ", acting.Select(r => $"{r.id}: " + string.Join(" ", r.measuredEvents.Select(e => $"{e.name} {e.time:0.00}"))))
+                    : $"not on the imported clips: {string.Join(", ", lost)}");
             }
 
             // the prefab as saved

@@ -13,6 +13,9 @@
           [--feet a,b] [--hips x] [--root x]
           [--speed <slot>=<m/s> ...] [--used-for "<role>"] [--own] [--no-strip] [--force] [--update-tools]
   python characters.py build <game> [--character <Name>] [--no-strip] [--update-tools]
+  python characters.py override <game> --name <Override> --slot <id>=<clip> [...] [--character Player] [--prefab]
+          [--animations <key or Assets/...> ...]
+  python characters.py adapt <files ...> --recipe <recipes.json> --out <folder> [--character <file>] [--prefix <p>]
   python characters.py check <game>
   python characters.py measure <files or a folder ...> [--json <out>] [--rig auto|mixamo|ual|unity|mpfb]
           [--character <file>] [--height <m>] [--clips a,b] [--loop a,b] [--oneshot a,b]
@@ -57,8 +60,16 @@ PIPELINE = 'EditorTools.Characters.CharacterPipeline.Run'
 
 # --- animation sets -------------------------------------------------------------------------------------------------
 # slot id: (wire, loops, Animator parameter, usual seconds, note). wire says how the Animator builder connects it:
-# locomotion = a child of the Speed blend tree; trigger = a one-shot from Any State; hold = plays while a bool is true;
-# later = a slot to plan and source now, which the v1 builder does not connect (it needs a 2D tree, a layer or a mask).
+#   locomotion  a child of the Locomotion tree, forward, at its measured speed (idle at 0)
+#   strafe      a child of the Locomotion tree in another direction: the tree becomes 2D (MoveX, MoveZ), each child at
+#               its measured velocity; a missing right side is the left one mirrored
+#   crouch      a child of the Crouch tree (Speed), played while the Crouch bool is true
+#   turn        turn in place from a standing Locomotion, by trigger; the clip's root rotation goes to the motor
+#   action      a one-shot on the upper-body layer (masked: the legs keep walking); several actions on one parameter
+#               chain into a combo (Attack, Attack, Attack)
+#   trigger     a one-shot from Any State on the base layer (reactions, roll, interact ...)
+#   hold        plays while a bool is true;  death  holds its end while Dead is true (several: one at random)
+#   later       a slot to plan and source now, which the builder does not connect yet (it needs the game's own logic)
 SLOTS = {
     'idle': ('locomotion', True, 'Speed', '2-6', 'blend tree child at 0'),
     'walk': ('locomotion', True, 'Speed', '0.8-1.2', 'threshold = its measured m/s'),
@@ -67,19 +78,24 @@ SLOTS = {
     'jump_start': ('jump_start', False, 'Jump', '0.2-0.5', 'trigger; the motor lifts the body'),
     'jump_air': ('jump_air', True, 'Grounded', '0.5-1', 'loops while Grounded is false'),
     'jump_land': ('jump_land', False, 'Grounded', '0.2-0.6', 'plays when Grounded turns true'),
-    'attack': ('trigger', False, 'Attack', '0.4-1.2', 'one-shot; add a Hit event at the contact frame'),
-    'hit': ('trigger', False, 'Hit', '0.3-0.8', 'one-shot from Any State, restarts on a new hit'),
+    'attack': ('trigger', False, 'Attack', '0.4-1.2', 'one-shot; HitStart, Contact, HitEnd events measured'),
+    'hit': ('trigger', False, 'Hit', '0.3-0.8', 'one-shot from Any State, restarts on a new hit; the hit from the front'),
     'death': ('death', False, 'Dead', '1-3', 'holds its last pose while Dead is true'),
     'roll': ('trigger', False, 'Roll', '0.5-1', 'dodge; the motor moves the body'),
     'dash': ('trigger', False, 'Dash', '0.2-0.5', 'the motor moves the body'),
     'attack_2': ('trigger', False, 'Attack2', '0.4-1.2', 'second hit of a combo'),
     'attack_3': ('trigger', False, 'Attack3', '0.4-1.2', 'third hit of a combo'),
     'hit_2': ('trigger', False, 'Hit2', '0.3-0.8', 'a second reaction (head, heavy)'),
-    'interact': ('trigger', False, 'Interact', '0.5-1.5', 'event at the contact frame'),
-    'pickup': ('trigger', False, 'PickUp', '0.5-1.5', 'event at the contact frame'),
-    'reload': ('trigger', False, 'Reload', '1-3', 'full body in v1; an upper-body layer later'),
-    'shoot': ('trigger', False, 'Shoot', '0.1-0.5', 'full body in v1; an upper-body layer later'),
-    'draw': ('trigger', False, 'Draw', '0.3-0.8', 'weapon up'),
+    'hit_back': ('trigger', False, 'HitBack', '0.3-0.8', 'struck from behind; Hit(direction) picks it'),
+    'hit_left': ('trigger', False, 'HitLeft', '0.3-0.8', 'struck on the left side'),
+    'hit_right': ('trigger', False, 'HitRight', '0.3-0.8', 'struck on the right side; mirror of hit_left when missing'),
+    'stagger': ('trigger', False, 'Stagger', '0.5-1.2', 'a heavy reaction'),
+    'death_2': ('death', False, 'Dead', '1-3', 'a second death; Dead = true picks one at random'),
+    'interact': ('trigger', False, 'Interact', '0.5-1.5', 'Contact event measured (the hand\'s reach)'),
+    'pickup': ('trigger', False, 'PickUp', '0.5-1.5', 'Contact event measured (the hand\'s reach)'),
+    'reload': ('trigger', False, 'Reload', '1-3', 'one-shot; on the upper-body layer where the genre puts it (top-down)'),
+    'shoot': ('trigger', False, 'Shoot', '0.1-0.5', 'one-shot; on the upper-body layer where the genre puts it (top-down)'),
+    'draw': ('trigger', False, 'Draw', '0.3-0.8', 'weapon up (equip)'),
     'holster': ('trigger', False, 'Holster', '0.3-0.8', 'weapon down'),
     'melee': ('trigger', False, 'Melee', '0.4-1', 'one-shot'),
     'inspect': ('trigger', False, 'Inspect', '2-5', 'one-shot'),
@@ -90,31 +106,35 @@ SLOTS = {
     'emote': ('trigger', False, 'Emote', '1-5', 'one-shot'),
     'emote_2': ('trigger', False, 'Emote2', '1-5', 'one-shot'),
     'sit': ('hold', True, 'Sit', '2-6', 'plays while Sit is true'),
+    'crouch_idle': ('crouch', True, 'Crouch', '2-6', 'Crouch tree child at 0'),
+    'crouch_walk': ('crouch', True, 'Crouch', '0.8-1.2', 'Crouch tree child at its measured m/s'),
+    'walk_back': ('strafe', True, 'MoveX, MoveZ', '0.8-1.2', '2D tree child at its measured velocity'),
+    'walk_left': ('strafe', True, 'MoveX, MoveZ', '0.8-1.2', '2D tree child at its measured velocity'),
+    'walk_right': ('strafe', True, 'MoveX, MoveZ', '0.8-1.2', 'mirror of walk_left when missing'),
+    'walk_fwd_left': ('strafe', True, 'MoveX, MoveZ', '0.8-1.2', '8-way: diagonal'),
+    'walk_fwd_right': ('strafe', True, 'MoveX, MoveZ', '0.8-1.2', '8-way: mirror of walk_fwd_left when missing'),
+    'walk_back_left': ('strafe', True, 'MoveX, MoveZ', '0.8-1.2', '8-way: diagonal'),
+    'walk_back_right': ('strafe', True, 'MoveX, MoveZ', '0.8-1.2', '8-way: mirror of walk_back_left when missing'),
+    'run_back': ('strafe', True, 'MoveX, MoveZ', '0.5-0.8', '2D tree child at its measured velocity'),
+    'run_left': ('strafe', True, 'MoveX, MoveZ', '0.5-0.8', '2D tree child at its measured velocity'),
+    'run_right': ('strafe', True, 'MoveX, MoveZ', '0.5-0.8', 'mirror of run_left when missing'),
+    'run_fwd_left': ('strafe', True, 'MoveX, MoveZ', '0.5-0.8', '8-way: diagonal'),
+    'run_fwd_right': ('strafe', True, 'MoveX, MoveZ', '0.5-0.8', '8-way: mirror of run_fwd_left when missing'),
+    'run_back_left': ('strafe', True, 'MoveX, MoveZ', '0.5-0.8', '8-way: diagonal'),
+    'run_back_right': ('strafe', True, 'MoveX, MoveZ', '0.5-0.8', '8-way: mirror of run_back_left when missing'),
+    'turn_left': ('turn', False, 'TurnLeft', '0.5-1', 'turn in place past 45 degrees of yaw error; root rotation'),
+    'turn_right': ('turn', False, 'TurnRight', '0.5-1', 'mirror of turn_left when missing'),
     'fall': ('later', True, 'VerticalSpeed', '0.5-1', 'a rise / fall split of the air state'),
     'wall_slide': ('later', True, '-', '0.5-1', 'needs the game\'s own state and motor'),
     'ledge_hang': ('later', True, '-', '1-3', 'needs the game\'s own state and motor'),
-    'crouch_idle': ('later', True, 'Crouch', '2-6', 'a second Speed tree'),
-    'crouch_walk': ('later', True, 'Crouch', '0.8-1.2', 'a second Speed tree'),
-    'walk_back': ('later', True, 'MoveX, MoveZ', '0.8-1.2', '2D tree'),
-    'walk_left': ('later', True, 'MoveX, MoveZ', '0.8-1.2', '2D tree'),
-    'walk_right': ('later', True, 'MoveX, MoveZ', '0.8-1.2', '2D tree; mirror of walk_left when missing'),
-    'run_back': ('later', True, 'MoveX, MoveZ', '0.5-0.8', '2D tree'),
-    'run_left': ('later', True, 'MoveX, MoveZ', '0.5-0.8', '2D tree'),
-    'run_right': ('later', True, 'MoveX, MoveZ', '0.5-0.8', '2D tree; mirror of run_left when missing'),
-    'walk_diagonals': ('later', True, 'MoveX, MoveZ', '0.8-1.2', '4 clips: forward and back, left and right'),
-    'run_diagonals': ('later', True, 'MoveX, MoveZ', '0.5-0.8', '4 clips: forward and back, left and right'),
-    'turn_left': ('later', False, '-', '0.5-1', 'turn in place past 45 degrees of yaw error'),
-    'turn_right': ('later', False, '-', '0.5-1', 'mirror of turn_left when missing'),
-    'starts_stops': ('later', False, '-', '0.3-0.8', 'per-foot starts, stops and pivots'),
-    'aim_idle': ('later', True, '-', '2-6', 'upper-body layer with a mask'),
+    'starts_stops': ('later', False, '-', '0.3-0.8', 'per-foot starts, stops and pivots (char_adapt.py builds none yet)'),
+    'aim_idle': ('later', True, '-', '2-6', 'upper-body aim pose; needs the aim offsets'),
     'aim_offsets': ('later', False, '-', 'poses', 'additive up / level / down'),
     'ads_in': ('later', False, '-', '0.2-0.4', 'aim down sights: a second idle and fire'),
     'ads_idle': ('later', True, '-', '2-6', 'aim down sights'),
     'ads_fire': ('later', False, '-', '0.1-0.3', 'aim down sights'),
     'ads_out': ('later', False, '-', '0.2-0.4', 'aim down sights'),
     'lean_additive': ('later', False, '-', 'poses', 'additive layer'),
-    'hit_directions': ('later', False, '-', '0.3-0.8', 'front, back, left, right'),
-    'death_2': ('later', False, '-', '1-3', 'a second death, chosen at random'),
     'knockdown_getup': ('later', False, '-', '1-3', 'sub-state machine'),
     'block': ('later', True, '-', '1-3', 'hold'),
     'ladder_climb_vault': ('later', False, '-', '-', 'root motion and MatchTarget'),
@@ -122,23 +142,32 @@ SLOTS = {
 BASE = ['idle', 'walk', 'run', 'jump_start', 'jump_air', 'jump_land', 'attack', 'hit', 'death']
 JUMP = ['jump_start', 'jump_air', 'jump_land']
 GROUND = [s for s in BASE if s not in JUMP]   # a game whose minimum has no jump (top-down, casual)
-# genre: what each tier adds to the one before it, the Animator's timings (seconds, all fixed duration), a note.
+STRAFE_4 = ['walk_back', 'walk_left', 'walk_right', 'run_back', 'run_left', 'run_right']
+STRAFE_8 = ['walk_fwd_left', 'walk_fwd_right', 'walk_back_left', 'walk_back_right', 'run_fwd_left', 'run_fwd_right',
+            'run_back_left', 'run_back_right']
+HITS_4 = ['hit_back', 'hit_left', 'hit_right']   # with hit, the hit from the front
+# The upper-body layer: Unity AvatarMask body parts it plays on (the legs, the root and the feet IK keep the base layer).
+UPPER_MASK = ['Body', 'Head', 'LeftArm', 'RightArm', 'LeftFingers', 'RightFingers', 'LeftHandIK', 'RightHandIK']
+# genre: what each tier adds to the one before it; 'upper': the slots that play on the upper-body layer from tier s on
+# (a combo is the attack slots on one parameter, Attack); 'optional': slots of tier m that never stop `add` (a default
+# pack lacks them); the Animator's timings (seconds, all fixed duration); a note.
 GENRES = {
     'third-person': {
         'm': BASE,
-        's': ['sprint', 'roll', 'attack_2', 'attack_3', 'hit_2', 'interact', 'crouch_idle', 'crouch_walk', 'walk_back',
-              'walk_left', 'walk_right', 'run_back', 'run_left', 'run_right', 'turn_left', 'turn_right', 'hit_directions',
-              'death_2'],
-        'f': ['walk_diagonals', 'run_diagonals', 'starts_stops', 'lean_additive', 'block', 'knockdown_getup',
-              'ladder_climb_vault', 'emote'],
+        's': ['sprint', 'roll', 'attack_2', 'attack_3', 'hit_2'] + HITS_4 + ['stagger', 'death_2', 'interact', 'pickup',
+              'crouch_idle', 'crouch_walk'] + STRAFE_4 + STRAFE_8 + ['turn_left', 'turn_right'],
+        'f': ['starts_stops', 'lean_additive', 'block', 'knockdown_getup', 'ladder_climb_vault', 'emote'],
+        'upper': ['attack', 'attack_2', 'attack_3'],
         'rig': 'humanoid',
         'profile': {'actionIn': 0.1, 'actionOut': 0.2, 'actionExit': 0.85, 'jumpIn': 0.08, 'jumpStart': 0.25, 'airIn': 0.12, 'landIn': 0.08,
                     'landOut': 0.15, 'landExit': 0.7, 'hitIn': 0.08, 'deathIn': 0.12},
-        'note': 'The character faces where it moves; the camera orbits. Strafes join when the game has a lock-on.'},
+        'note': 'The character faces where it moves and the camera orbits; with a lock-on it strafes: Move(velocity) '
+                'feeds the 2D tree (8 ways; without side clips a side move turns the body onto a diagonal). A 3-hit '
+                'combo plays on the upper-body layer while the legs move, on the whole body while it stands.'},
     'platformer': {
         'm': BASE,
         's': ['sprint', 'fall', 'double_jump', 'dash', 'wall_slide', 'ledge_hang', 'crouch_idle', 'crouch_walk', 'victory'],
-        'f': ['starts_stops', 'hit_directions', 'death_2', 'ladder_climb_vault', 'emote'],
+        'f': ['starts_stops', 'hit_back', 'death_2', 'ladder_climb_vault', 'emote'],
         'rig': 'humanoid',
         'profile': {'actionIn': 0.05, 'actionOut': 0.1, 'actionExit': 0.9, 'jumpIn': 0.03, 'jumpStart': 0.12, 'airIn': 0.06, 'landIn': 0.04,
                     'landOut': 0.08, 'landExit': 0.5, 'hitIn': 0.04, 'deathIn': 0.08},
@@ -146,15 +175,16 @@ GENRES = {
                 'wall slide and ledge grab are what a platformer adds first (tier s: few packs have them).'},
     'top-down': {
         'm': GROUND + ['roll'],
-        's': JUMP + ['sprint', 'walk_back', 'walk_left', 'walk_right', 'run_back', 'run_left', 'run_right', 'aim_idle', 'shoot',
-              'reload', 'attack_2', 'hit_2', 'interact'],
-        'f': ['walk_diagonals', 'run_diagonals', 'aim_offsets', 'hit_directions', 'death_2', 'knockdown_getup', 'emote'],
+        's': JUMP + ['sprint'] + STRAFE_4 + STRAFE_8 + ['shoot', 'reload', 'draw', 'attack_2', 'hit_2', 'interact',
+              'pickup', 'death_2'],
+        'f': ['aim_idle', 'aim_offsets'] + HITS_4 + ['knockdown_getup', 'emote'],
+        'upper': ['shoot', 'reload', 'draw', 'attack', 'attack_2'],
         'rig': 'humanoid',
         'profile': {'actionIn': 0.08, 'actionOut': 0.15, 'actionExit': 0.85, 'jumpIn': 0.06, 'jumpStart': 0.2, 'airIn': 0.1, 'landIn': 0.06,
                     'landOut': 0.12, 'landExit': 0.6, 'hitIn': 0.06, 'deathIn': 0.1},
-        'note': 'Feet are small on screen (the slide gate may take --slide-cm 4). At tier m the body faces where it '
-                'moves; strafes relative to the aim come at tier s. The dodge roll is part of the minimum; a jump is '
-                'not (tier s).'},
+        'note': 'Twin-stick: the body faces the aim and the legs follow the move direction (Move(velocity), 8 ways); '
+                'shoot, reload and draw play on the upper-body layer. Feet are small on screen (the slide gate may take '
+                '--slide-cm 4). The dodge roll is part of the minimum; a jump is not (tier s).'},
     'fps': {
         'm': ['idle', 'walk', 'run', 'jump_start', 'jump_air', 'jump_land', 'attack', 'reload', 'draw', 'holster'],
         's': ['ads_in', 'ads_idle', 'ads_fire', 'ads_out', 'reload_empty', 'melee', 'inspect'],
@@ -163,17 +193,18 @@ GENRES = {
         'profile': {'actionIn': 0.05, 'actionOut': 0.1, 'actionExit': 0.9, 'jumpIn': 0.05, 'jumpStart': 0.15, 'airIn': 0.1, 'landIn': 0.05,
                     'landOut': 0.1, 'landExit': 0.6, 'hitIn': 0.05, 'deathIn': 0.1},
         'note': 'First-person arms: a Generic rig, no feet, so give each locomotion slot its speed (--speed walk=2.5). '
-                'attack is the fire clip. Bob, sway and recoil are code. Enemies and a third-person body use the '
-                'third-person set.'},
+                'attack is the fire clip. Bob, sway and recoil are code. The arms are the whole rig: no layer, no mask. '
+                'Enemies and a third-person body use the third-person set.'},
     'casual': {
         'm': GROUND + ['victory', 'defeat'],
         's': JUMP + ['emote', 'emote_2', 'interact', 'sit', 'sprint'],
-        'f': ['starts_stops', 'death_2', 'hit_directions'],
+        'f': ['starts_stops', 'death_2', 'hit_back'],
+        'optional': ['defeat'],
         'rig': 'humanoid',
         'profile': {'actionIn': 0.12, 'actionOut': 0.2, 'actionExit': 0.85, 'jumpIn': 0.08, 'jumpStart': 0.25, 'airIn': 0.12, 'landIn': 0.08,
                     'landOut': 0.15, 'landExit': 0.7, 'hitIn': 0.08, 'deathIn': 0.12},
-        'note': 'Mobile casual: at most 30 to 40 bones and 2 bone influences per vertex. Victory and defeat end a round; '
-                'a jump comes at tier s.'},
+        'note': 'Mobile casual: at most 30 to 40 bones and 2 bone influences per vertex. Victory and defeat end a round '
+                '(the default pack has no defeat: name one, or the round ends on victory only); a jump comes at tier s.'},
 }
 TIERS = ['m', 's', 'f']
 TIER_NAMES = {'m': 'minimum playable', 's': 'standard', 'f': 'full'}
@@ -200,7 +231,35 @@ PACKS = {
                   'hit': ['Hit_Chest'], 'hit_2': ['Hit_Head'], 'death': ['Death01'], 'roll': ['Roll'],
                   'interact': ['Interact'], 'pickup': ['PickUp_Table'], 'crouch_idle': ['Crouch_Idle_Loop'],
                   'crouch_walk': ['Crouch_Fwd_Loop'], 'victory': ['Dance_Loop'], 'sit': ['Sitting_Idle_Loop'],
-                  'aim_idle': ['Pistol_Idle_Loop'], 'shoot': ['Pistol_Shoot'], 'reload': ['Pistol_Reload']}},
+                  'aim_idle': ['Pistol_Idle_Loop'], 'shoot': ['Pistol_Shoot'], 'reload': ['Pistol_Reload'],
+                  'stagger': ['Hit_Head'],
+                  # a combo on one parameter (attack, attack_2, attack_3 on Attack): one weapon, jab, cross, jab.
+                  # The sword is a weapon of its own: `characters.py override ... --slot attack=Sword_Attack`
+                  # built by tools/blender/char_adapt.py from the clips above (the 'build' recipes below)
+                  'walk_back': ['Walk_Back_Loop'], 'walk_left': ['Walk_Left_Loop'], 'walk_fwd_left': ['Walk_Fwd_Left_Loop'],
+                  'walk_back_left': ['Walk_Back_Left_Loop'], 'run_back': ['Jog_Back_Loop'], 'run_left': ['Jog_Left_Loop'],
+                  'run_fwd_left': ['Jog_Fwd_Left_Loop'], 'run_back_left': ['Jog_Back_Left_Loop'],
+                  'turn_left': ['Turn_Left_90'], 'hit_back': ['Hit_Back'], 'hit_left': ['Hit_Left']},
+        # The clips the pack lacks, built in Blender from the ones it has (char_adapt.py, ops in its docstring), cached
+        # per machine; a right side is the left one mirrored in Unity. Each output is compared with its source
+        # (adapt_and_gate): no worse beyond the stated margins, or it is not used. 'side': the 90-degree hip-twist
+        # strafes, built only with `add --build-side-strafes` (they read as a crab step, not a side step). No second
+        # death is built: a fall turned another way could not keep its feet (31 cm off) nor the floor (hips lifted
+        # 46 cm); death_2 is the first death mirrored.
+        'combo': {'attack': 'Punch_Jab', 'attack_2': 'Punch_Cross', 'attack_3': 'Punch_Jab'},
+        'build': [
+            {'name': 'Walk_Back_Loop', 'op': 'reverse', 'clip': 'Walk_Loop', 'align': 'Walk_Loop'},
+            {'name': 'Walk_Left_Loop', 'op': 'strafe', 'clip': 'Walk_Loop', 'yaw': 90, 'align': 'Walk_Loop', 'side': True},
+            {'name': 'Walk_Fwd_Left_Loop', 'op': 'strafe', 'clip': 'Walk_Loop', 'yaw': 45, 'align': 'Walk_Loop'},
+            {'name': 'Walk_Back_Left_Loop', 'op': 'strafe', 'clip': 'Walk_Back_Loop', 'yaw': -45, 'align': 'Walk_Loop'},
+            {'name': 'Jog_Back_Loop', 'op': 'reverse', 'clip': 'Jog_Fwd_Loop', 'align': 'Jog_Fwd_Loop'},
+            {'name': 'Jog_Left_Loop', 'op': 'strafe', 'clip': 'Jog_Fwd_Loop', 'yaw': 90, 'align': 'Jog_Fwd_Loop', 'side': True},
+            {'name': 'Jog_Fwd_Left_Loop', 'op': 'strafe', 'clip': 'Jog_Fwd_Loop', 'yaw': 45, 'align': 'Jog_Fwd_Loop'},
+            {'name': 'Jog_Back_Left_Loop', 'op': 'strafe', 'clip': 'Jog_Back_Loop', 'yaw': -45, 'align': 'Jog_Fwd_Loop'},
+            {'name': 'Turn_Left_90', 'op': 'turn', 'clip': 'Idle_Loop', 'yaw': 90, 'seconds': 0.8},
+            {'name': 'Hit_Back', 'op': 'redirect', 'clip': 'Hit_Chest', 'yaw': 180},
+            {'name': 'Hit_Left', 'op': 'redirect', 'clip': 'Hit_Chest', 'yaw': 90},
+        ]},
     'ubc': {
         'name': 'Universal Base Characters (Standard)', 'author': 'Quaternius', 'source': 'Quaternius',
         'page': 'https://quaternius.com/packs/universalbasecharacters.html',
@@ -733,25 +792,50 @@ def slot_list(genre, tier):
     return out
 
 
+def wiring(genre, tier, slot):
+    """(wire, parameter, layer) of a slot in a genre at a tier: from tier s on, the genre's 'upper' slots are actions
+    on the upper-body layer, and the attacks there share the parameter Attack (a combo)."""
+    wire, _loop, param, _s, _n = SLOTS[slot]
+    if TIERS.index(tier) >= 1 and slot in GENRES[genre].get('upper', []):
+        return 'action', ('Attack' if slot.startswith('attack') else param), 'upper'
+    return wire, param, ''
+
+
+def mirror_of(slot):
+    """The slot whose clip, mirrored, fills this one: walk_right <- walk_left; a second death is the first one
+    mirrored (it falls to the other side). None for a slot with no such source."""
+    if slot.endswith('_right'):
+        return slot[:-len('_right')] + '_left'
+    return {'death_2': 'death'}.get(slot)
+
+
 def cmd_sets(a):
     g = GENRES[a.genre]
     rows = slot_list(a.genre, a.tier)
+    optional = set(g.get('optional', []))
     if a.json:
         print(json.dumps({'genre': a.genre, 'tier': a.tier, 'rig': g['rig'], 'profile': g['profile'], 'note': g['note'],
-                          'slots': [{'id': s, 'tier': t, 'wire': SLOTS[s][0], 'loop': SLOTS[s][1], 'parameter': SLOTS[s][2],
-                                     'seconds': SLOTS[s][3], 'note': SLOTS[s][4]} for s, t in rows]}, indent=2))
+                          'slots': [{'id': s, 'tier': t, 'wire': wiring(a.genre, a.tier, s)[0], 'loop': SLOTS[s][1],
+                                     'parameter': wiring(a.genre, a.tier, s)[1], 'layer': wiring(a.genre, a.tier, s)[2] or 'base',
+                                     'seconds': SLOTS[s][3], 'note': SLOTS[s][4],
+                                     'blocks_add': t == 'm' and s not in optional} for s, t in rows]}, indent=2))
         return
     wired = [s for s, _ in rows if SLOTS[s][0] != 'later']
-    print(f'{a.genre}, tier {a.tier} ({TIER_NAMES[a.tier]}): {len(rows)} slots, {len(wired)} wired by the v1 builder; '
+    print(f'{a.genre}, tier {a.tier} ({TIER_NAMES[a.tier]}): {len(rows)} slots, {len(wired)} wired by the builder; '
           f'usual rig: {g["rig"]}')
-    print('slot\ttier\tloop\twire\tparameter\tseconds\tnote')
+    print('slot\ttier\tloop\twire\tlayer\tparameter\tseconds\tnote')
     for s, t in rows:
-        wire, loop, param, seconds, note = SLOTS[s]
-        print(f'{s}\t{t}\t{"loop" if loop else "once"}\t{wire}\t{param}\t{seconds}\t{note}')
+        wire, param, layer = wiring(a.genre, a.tier, s)
+        _w, loop, _p, seconds, note = SLOTS[s]
+        tag = ' (optional: never stops add)' if t == 'm' and s in optional else ''
+        print(f'{s}\t{t}\t{"loop" if loop else "once"}\t{wire}\t{layer or "base"}\t{param}\t{seconds}\t{note}{tag}')
     print(f'note: {g["note"]}')
     print('timings (s, fixed duration): ' + ', '.join(f'{k} {v}' for k, v in g['profile'].items()))
-    print('All clips are in place: the game\'s motor moves the body. "later" slots are for the design doc and the pack '
-          'choice; the v1 builder leaves them out.')
+    print('All clips are in place: the game\'s motor moves the body (a turn gives its root rotation to the motor). A '
+          'tier m slot with no clip stops `add`; any other slot a pack lacks is built in Blender when the pack has a '
+          'recipe (the default pack does: strafes, turns, directional hits, a second death), mirrored from its left '
+          'side, or left out with a note. "later" slots are for the design doc and the pack choice: the builder '
+          'leaves them out.')
 
 
 # --- the spec -------------------------------------------------------------------------------------------------------
@@ -811,6 +895,25 @@ def install_tools(game, update=False):
     """The template's character tools into a game made before the kit had them (or again with --update-tools)."""
     project = project_name(game)
     done = []
+    # The character tools are the kit's, never edited in a game: when any file differs from the kit's (or is missing
+    # from a game that has the others), every file is brought up to the kit's. Half an update does not compile.
+    stale = []
+    if not update:
+        for rel in TOOLS:
+            src = KIT / 'templates' / 'unity-game' / rel
+            if not (game / rel).is_dir():
+                continue
+            for f in sorted(src.rglob('*')):
+                if not f.is_file() or f.name == '.DS_Store':
+                    continue
+                out = game / rel / f.relative_to(src).as_posix().replace('__PROJECT__', project)
+                text = f.read_text(encoding='utf-8').replace('__PROJECT__', project).replace('\r\n', '\n')
+                if not out.exists() or out.read_text(encoding='utf-8', errors='replace').replace('\r\n', '\n') != text:
+                    stale.append(out.relative_to(game).as_posix())
+        if stale:
+            print(f'  the game\'s character tools differ from the kit\'s: updating them all ({len(stale)} changed: '
+                  + ', '.join(Path(x).name for x in stale) + ')')
+            update = True
     for rel in TOOLS:
         src = KIT / 'templates' / 'unity-game' / rel
         if not src.is_dir():
@@ -819,9 +922,10 @@ def install_tools(game, update=False):
             if not f.is_file() or f.name == '.DS_Store':
                 continue
             out = game / rel / f.relative_to(src).as_posix().replace('__PROJECT__', project)
-            if out.exists() and not update:
+            text = f.read_text(encoding='utf-8').replace('__PROJECT__', project).replace('\r\n', '\n')
+            if out.exists() and (not update or out.read_text(encoding='utf-8', errors='replace').replace('\r\n', '\n') == text):
                 continue
-            write_text(out, f.read_text(encoding='utf-8').replace('__PROJECT__', project).replace('\r\n', '\n'))
+            write_text(out, text)
             done.append(out.relative_to(game).as_posix())
     return done
 
@@ -1004,22 +1108,88 @@ def cmd_add(a):
     wanted = [(s, tier) for s, tier in slot_list(a.genre, a.tier) if s not in without]
     wired = [s for s, _ in wanted if SLOTS[s][0] != 'later']
     later = [s for s, _ in wanted if SLOTS[s][0] == 'later']
+    optional = set(GENRES[a.genre].get('optional', []))
     names = [(src, clip_names(game / src)) for src in sources]
+    combo = [x for x in ('attack', 'attack_2', 'attack_3') if x in wired and wiring(a.genre, a.tier, x)[0] == 'action']
+    if len(combo) > 1:
+        # a combo plays one weapon's hits: a pack's combo table wins over its single attack
+        for key in [split_key(r)[0] for r in a.animations if r in PACKS or split_key(r)[0] in PACKS]:
+            for slot, clip in PACKS[key].get('combo', {}).items():
+                if slot in combo:
+                    table[slot] = [clip] + [c for c in table.get(slot, []) if c != clip]
     found = resolve_slots(wired, names, table, chosen)
-    missing_m = [s for s, tier in wanted if tier == 'm' and s in found and not found[s]]
+    missing_m = [s for s, tier in wanted if tier == 'm' and s in found and not found[s] and s not in optional]
     if missing_m:
         have = ', '.join(n for _, ns in names for n in ns) or 'no clips at all'
         die(f'no clip for the tier m slot(s) {", ".join(missing_m)} in {", ".join(sources)}.\n  clips there: {have}\n'
             f'  name one (--slot {missing_m[0]}=<clip>), add a pack that has it (--animations), or leave the slot out '
             f'on purpose (--without {missing_m[0]}).')
+    steps.add('choose the clips', time.time() - t)
+    t = time.time()
+    # what the packs lack: built in Blender from their own clips when a pack has a recipe for it (cached per machine)
+    built_notes = []
+    if rig == 'humanoid' and not a.no_build:
+        for key in [split_key(r)[0] for r in a.animations if not r.replace('\\', '/').startswith('Assets/')]:
+            pack = PACKS.get(key, {})
+            recipes = {r['name'] for r in pack.get('build', [])}
+            makes = {slot: c for slot, clips in pack.get('slots', {}).items() for c in clips if c in recipes}
+
+            def needed(s):
+                return not found.get(s) and (s in makes or (mirror_of(s) in makes and not found.get(mirror_of(s))))
+            need = [s for s in wired if needed(s)]
+            sides = {r['name'] for r in pack.get('build', []) if r.get('side')}
+            need = [s for s in need if a.build_side_strafes or makes.get(s, makes.get(mirror_of(s) or '', '')) not in sides]
+            if not need:
+                continue
+            side = [r['name'] for r in pack.get('build', []) if r.get('side')]
+            if a.build_side_strafes and side:
+                print(f'WARNING: --build-side-strafes: {", ".join(side)} turn the legs 90 degrees under a body that faces '
+                      f'forward (a hip twist): they read as a crab step, not a side step. A pack with real side steps is '
+                      f'better (references/sources.md).')
+            got = built_clips(key, steps, a.build_side_strafes)
+            if got is None:
+                built_notes.append(f'{key}: Blender was not found and nothing is cached, so {", ".join(need)} could not be built '
+                                   f'(python3 {KIT / "tools" / "forge.py"} blender says how to install it)')
+                continue
+            files = sorted({makes[s if s in makes else mirror_of(s)] for s in need})
+            usable = [c for c in got['clips'] if c['name'] in files and c['ok']]
+            for c in got['clips']:
+                if c['name'] in files and not c['ok']:
+                    built_notes.append(f'{c["name"]} is not used: {"; ".join(c["worse"])} (its source {c["root"]}; '
+                                       f'report: {got["folder"]})')
+            if usable:
+                rels = steps.run(f'get the clips built from {key}', fetch_built, game, key, got, [c['name'] for c in usable], used_for, spec_path)
+                for rel in rels:
+                    sources.append(rel)
+                    names.append((rel, clip_names(game / rel)))
+                for slot, c in makes.items():
+                    table.setdefault(slot, []).append(c)
+        found = resolve_slots(wired, names, table, chosen)
+        t = time.time()
     slots = []
+    upper = []
     for s in wired:
-        if not found[s]:
+        wire, param, layer = wiring(a.genre, a.tier, s)
+        clip, source, mirror = None, None, False
+        if found[s]:
+            clip, source = found[s]
+        elif mirror_of(s) and found.get(mirror_of(s)) and rig == 'humanoid':
+            (clip, source), mirror = found[mirror_of(s)], True    # the right side: the left one mirrored
+        if not clip:
             continue
-        wire, loop, param, _, _ = SLOTS[s]
-        row = {'id': s, 'wire': wire, 'clip': found[s][0], 'source': found[s][1], 'parameter': param, 'loop': loop,
-               'speed': speeds.get(s, -1), 'orientation': 'body', 'footsteps': wire == 'locomotion' and s != 'idle', 'events': []}
+        if layer == 'upper' and rig != 'humanoid':
+            # a mask needs a Humanoid avatar: a Generic rig plays the action full body, on its own trigger (three
+            # Any State transitions on one Attack would fire together)
+            wire, layer, param = 'trigger', '', SLOTS[s][2]
+        row = {'id': s, 'wire': wire, 'clip': clip, 'source': source, 'parameter': param, 'loop': SLOTS[s][1],
+               'speed': speeds.get(s, -1), 'orientation': 'original' if wire in ('strafe', 'turn') else 'body',
+               'mirror': mirror, 'footsteps': wire in ('locomotion', 'strafe', 'crouch') and s not in ('idle', 'crouch_idle'),
+               'events': []}
         slots.append(row)
+        if layer == 'upper':
+            upper.append(s)
+    absent = [s for s in wired if s not in [r['id'] for r in slots]]
+    layers = [{'name': 'UpperBody', 'blending': 'override', 'weight': 1.0, 'mask': UPPER_MASK, 'slots': upper}] if upper else []
     colours = []
     for pair in a.color:
         if '=' not in pair or not re.match(r'^#[0-9A-Fa-f]{6}$', pair.split('=', 1)[1]):
@@ -1038,13 +1208,23 @@ def cmd_add(a):
         'schema': 'forge-character/v1', 'name': a.name, 'genre': a.genre, 'tier': a.tier, 'rig': rig, 'model': model,
         'scale': 1.0, 'height': a.height, 'clipSources': sources,
         'generic': {'root': a.root, 'hips': a.hips, 'feet': [f for f in a.feet.split(',') if f]},
-        'profile': GENRES[a.genre]['profile'], 'slots': slots, 'restyle': restyle, 'layers': [],
+        'profile': GENRES[a.genre]['profile'], 'slots': slots, 'restyle': restyle, 'layers': layers,
     }
     write_text(spec_path, json.dumps(spec, indent=2) + '\n')
     steps.add('write the spec', time.time() - t)
+    mirrored = [r['id'] for r in slots if r['mirror']]
     print(f'spec: {spec_path.relative_to(game).as_posix()} ({rig}, {len(slots)} slots'
-          + (f'; not found: {", ".join(s for s in wired if not found[s])}' if any(not found[s] for s in wired) else '')
+          + (f', {len(mirrored)} mirrored ({", ".join(mirrored)})' if mirrored else '')
+          + (f'; upper-body layer: {", ".join(upper)}' if upper else '')
           + (f'; left for later: {", ".join(later)}' if later else '') + ')')
+    for n in built_notes:
+        print(f'note: {n}')
+    if absent:
+        many = len(absent) > 1
+        print(f'note: no clip for {", ".join(absent)}: the packs lack {"them" if many else "it"} and no recipe builds '
+              f'{"them" if many else "it"}. Optional: the game plays without {"them" if many else "it"} (the bridge '
+              f'ignores the calls). Name a clip (--slot {absent[0]}=<clip>), add a pack (--animations), or build one in '
+              f'Blender (characters.py adapt).')
     if own:
         print(f'note: {", ".join(own)}: the game\'s own (--own), no manifest entry')
     if not restyle['materials']:
@@ -1086,6 +1266,60 @@ def cmd_build(a):
     if installed:
         print(f'  installed {len(installed)} tool files from the kit')
     code, reports, seconds = run_unity(game, [a.character] if a.character else names, not a.no_strip, steps)   # one step for all
+    show_reports(game, steps, code, reports, seconds)
+
+
+def cmd_override(a):
+    """An AnimatorOverrideController of a character: other clips in some of its slots (a weapon, another character on
+    the same rig). Writes Overrides/<Name>.override.json beside the spec, then builds the character with it."""
+    steps = Steps()
+    game = find_game(a.game)
+    spec_path = game / 'Assets' / 'Characters' / a.character / f'{a.character}.character.json'
+    if not spec_path.is_file():
+        die(f'no {spec_path.relative_to(game)}: run `characters.py add` first (or --character <Name>)')
+    if not re.match(r'^[A-Z][A-Za-z0-9]{0,30}$', a.name):
+        die(f"--name '{a.name}' must be PascalCase letters and digits (it names the controller and the prefab)")
+    spec = json.loads(spec_path.read_text(encoding='utf-8'))
+    ids = {r['id']: r for r in spec.get('slots', [])}
+    t = time.time()
+    sources = list(spec.get('clipSources', []))
+    used_for = a.used_for or f'the {a.name} override of {a.character}'
+    for ref in a.animations:
+        if ref.replace('\\', '/').startswith('Assets/'):
+            rel = ref.replace('\\', '/')
+            if not (game / rel).is_file():
+                die(f'{rel}: no such file in the game')
+            if manifest_entry_for(game, rel) is None and not a.own:
+                die(f'{rel} has no entry in assets.manifest.json: adopt it first (characters.py adopt), or --own for the game\'s own file')
+            sources.insert(0, rel)
+        else:
+            _rels, model = steps.run(f'get {ref}', fetch_pack, game, ref, used_for)
+            sources.insert(0, model)
+    names = [(src, clip_names(game / src)) for src in sources]
+    rows = []
+    for pair in a.slot:
+        if '=' not in pair:
+            die(f"--slot wants <slot>=<clip>, not '{pair}'")
+        sid, clip = pair.split('=', 1)
+        if sid not in ids:
+            die(f'{a.character} has no slot {sid} (its slots: {", ".join(ids)})')
+        hit = next(((n, src) for src, ns in names for n in ns if n.lower() == clip.lower()), None)
+        if not hit:
+            die(f'no clip {clip} in {", ".join(sources)} (clips: {", ".join(n for _, ns in names for n in ns)})')
+        rows.append({'id': sid, 'clip': hit[0], 'source': hit[1]})
+    if not rows:
+        die('give at least one --slot <slot>=<clip>')
+    out = spec_path.parent / 'Overrides' / f'{a.name}.override.json'
+    write_text(out, json.dumps({'schema': 'forge-character-override/v1', 'name': a.name, 'prefab': a.prefab, 'slots': rows},
+                               indent=2) + '\n')
+    steps.add('write the override', time.time() - t)
+    print(f'override: {out.relative_to(game).as_posix()} ({len(rows)} slots: '
+          + ', '.join(f'{r["id"]}={r["clip"]}' for r in rows) + (f'; prefab {a.character}{a.name}.prefab' if a.prefab else '') + ')')
+    if a.no_unity:
+        steps.table()
+        return
+    runner(game)
+    code, reports, seconds = run_unity(game, [a.character], not a.no_strip, steps)
     show_reports(game, steps, code, reports, seconds)
 
 
@@ -1161,13 +1395,16 @@ def cmd_check(a):
 
 # --- Blender --------------------------------------------------------------------------------------------------------
 
-def blender():
-    """The Blender binary, found the way `forge.py blender` finds it."""
+def blender_path():
+    """The Blender binary as `forge.py blender` finds it, or '' (forge.py has printed why)."""
     r = subprocess.run([sys.executable, str(HERE.parent / 'forge.py'), 'blender'], stdout=subprocess.PIPE)
     path = r.stdout.decode('utf-8', 'replace').strip()
-    if r.returncode != 0 or not path:
-        sys.exit(2)   # forge.py said why; 2 = could not run, never a failed gate
-    return path
+    return path if r.returncode == 0 and path else ''
+
+
+def blender():
+    """The Blender binary; exits 2 without one (forge.py said why; 2 = could not run, never a failed gate)."""
+    return blender_path() or sys.exit(2)
 
 
 def run_blender(script, a, own):
@@ -1194,6 +1431,258 @@ def run_blender(script, a, own):
     code = subprocess.run([blender(), '-b', '--factory-startup', '--python-exit-code', '2', '-P', str(path), '--'] + args + a.more).returncode
     print(f'{script}: exit code {code} ({time.time() - t:.1f} s)')
     sys.exit(code)
+
+
+CLIP_GATES = ('C8a', 'C8b', 'C8c', 'C9', 'C10a', 'C10b', 'C11', 'C12a', 'C12c')
+# A built clip against the clip it came from, number by number (char_measure.py's rows): worse is beyond the source by
+# more than max(absolute, share of the source). Loops: foot slide, seam, pops, planted foot height, ground. One-shots
+# (the gates C8 to C11 and C12c are for loops): pops of the hips and head, and the ground under a planted foot.
+# 'up' means a larger number is worse; 'down' a smaller one (the ground: more negative is deeper in the floor). A pop
+# ratio under POP_NOISE (half the gates' 8x) is not compared: a turn is not an idle, and both are calm.
+MARGINS = {
+    'foot_slide_cm': ('loop', 'up', 0.25, 0.05), 'loop_error_cm': ('loop', 'up', 0.2, 0.0),
+    'loop_error_deg': ('loop', 'up', 0.5, 0.0), 'pop_ratio': ('loop', 'up', 1.0, 0.10),
+    'contact_gap_cm': ('loop', 'up', 0.25, 0.05), 'grounded_lowest_cm': ('any', 'down', 0.25, 0.0),
+    'pop_body': ('one-shot', 'up', 1.0, 0.10),
+}
+POP_NOISE = 4.0
+ADAPT_SCRIPTS = ('char_adapt.py', 'char_measure.py', 'char_gates.py', 'rigmap.py')
+
+
+def blender_quiet(script, args, log):
+    """A kit Blender script with its output in a log file; (exit code, seconds)."""
+    t = time.time()
+    with open(log, 'w', encoding='utf-8') as out:
+        code = subprocess.run([blender(), '-b', '--factory-startup', '--python-exit-code', '2', '-P',
+                               str(HERE.parent / 'blender' / script), '--'] + args, stdout=out, stderr=subprocess.STDOUT).returncode
+    return code, time.time() - t
+
+
+def adapt_and_gate(files, recipes, out, character, prefix, fps):
+    """char_adapt.py on the recipes, then char_gates.py on what it made and on the clips it came from. Returns the
+    adapt report with, per clip: 'failed' (clip gates it fails), 'inherited' (those its source fails too), 'worse'
+    (those its source passes) and 'ok' (nothing worse). Dies with the log's tail when Blender fails."""
+    out.mkdir(parents=True, exist_ok=True)
+    write_text(out / 'recipes.json', json.dumps(recipes, indent=1) + '\n')
+    args = [str(f) for f in files] + (['--character', str(character)] if character else []) + [
+        '--recipe', str(out / 'recipes.json'), '--out', str(out), '--json', str(out / 'adapt.json')] + (['--prefix', prefix] if prefix else [])
+    code, sec_adapt = blender_quiet('char_adapt.py', args, out / 'adapt.log')
+    if code != 0:
+        lines = (out / 'adapt.log').read_text(encoding='utf-8', errors='replace').strip().splitlines()
+        said = [x for x in lines if x.startswith('error:')] or lines[-6:]
+        die('char_adapt.py: %s (exit code %d; log: %s)' % (' | '.join(said), code, out / 'adapt.log'), 2)
+    report = json.loads((out / 'adapt.json').read_text(encoding='utf-8'))
+    by_recipe = {r['name']: r for r in recipes}
+
+    def root(name):
+        while name in by_recipe:
+            name = by_recipe[name]['clip']
+        return name
+    built = [c['name'] for c in report['clips']]
+    roots = sorted({root(n) for n in built})
+    gate_files = [c['file'] for c in report['clips']]
+    body = character or files[0]
+    gargs = gate_files + (list(map(str, files)) if character else []) + ['--character', str(body), '--class', 'hero',
+                                                                          '--platform', 'pc', '--fps', str(fps),
+                                                                          '--clips', ','.join(built + roots),
+                                                                          '--json', str(out / 'gates.json')]
+    loops = [c['name'] for c in report['clips'] if c['kind'] == 'loop']
+    once = [c['name'] for c in report['clips'] if c['kind'] != 'loop']
+    gargs += (['--loop', ','.join(loops)] if loops else []) + (['--oneshot', ','.join(once)] if once else [])
+    code, sec_gate = blender_quiet('char_gates.py', gargs, out / 'gates.log')
+    if code == 2 or not (out / 'gates.json').is_file():
+        tail = (out / 'gates.log').read_text(encoding='utf-8', errors='replace').strip().splitlines()[-6:]
+        die('char_gates.py could not run (exit code %d): %s\n  log: %s' % (code, ' | '.join(tail), out / 'gates.log'), 2)
+    gates = json.loads((out / 'gates.json').read_text(encoding='utf-8'))
+    fails = {}
+    for g in gates.get('gates', []):
+        if g['id'] in CLIP_GATES:
+            for name in g.get('failed', []):
+                fails.setdefault(name, []).append(g['id'])
+    rows = {r['name']: r for r in gates.get('clips', [])}
+    for c in report['clips']:
+        c['root'] = root(c['name'])
+        c['failed'] = fails.get(c['name'], [])
+        c['inherited'] = [g for g in c['failed'] if g in fails.get(c['root'], [])]
+        c['worse'] = [g for g in c['failed'] if g not in c['inherited']]
+        mine, src = rows.get(c['name'], {}), rows.get(c['root'], {})
+        kind = 'loop' if c['kind'] == 'loop' else 'one-shot'
+        c['compared'] = {}
+        for key, (applies, way, absolute, share) in MARGINS.items():
+            a, b = mine.get(key), src.get(key)
+            if applies not in ('any', kind) or a is None or b is None:
+                continue
+            margin = max(absolute, share * abs(b))
+            bad = a > b + margin if way == 'up' else a < b - margin
+            if key.startswith('pop') and a < POP_NOISE:
+                bad = False
+            c['compared'][key] = [a, b, round(margin, 3)]
+            if bad:
+                c['worse'].append(f'{key} {a:g} against {b:g} (margin {margin:.2f})')
+        c['worse'] += c.get('reject', [])
+        c['ok'] = not c['worse']
+        c['file'] = Path(c['file']).name
+    report['gate_seconds'], report['adapt_seconds'] = round(sec_gate, 2), round(sec_adapt, 2)
+    return report
+
+
+def print_adapted(report):
+    print('clip\top\tsource\tframes\tclass\tm/s\tdirection\tslide cm\tpops\tgates')
+    for c in report['clips']:
+        m = c['measure']
+        if not c['ok']:
+            gate = 'NOT USED: ' + '; '.join(c['worse'])
+        elif c['failed']:
+            gate = 'ok (inherits ' + ', '.join(c['inherited']) + f' from {c["root"]})'
+        else:
+            gate = 'ok'
+        vs = c.get('compared', {})
+        if 'foot_slide_cm' in vs:
+            gate += f' [slide {vs["foot_slide_cm"][0]:g} cm, source {vs["foot_slide_cm"][1]:g}]'
+        extra = []
+        for k in ('yaw', 'planted_drift_cm', 'feet_ik_miss_cm', 'floor_lift_cm', 'foot_lock_cm', 'speed_mps', 'removed_speed_mps'):
+            if k in c:
+                extra.append(f'{k} {c[k]}')
+        if c.get('aligned_to'):
+            extra.append(f'aligned {c["aligned_to"]["shifted_frames"]} frames to {c["aligned_to"]["clip"]}')
+        print(f'{c["name"]}\t{c["op"]}\t{c["clip"]}\t{c["frames"]}\t{m["class"]}\t{m["root_speed_mps"]:.2f}\t'
+              f'{m["travel"] or "-"}\t{m["foot_slide_cm"]}\t{m["pop_ratio"]}\t{gate}' + (f'\t({"; ".join(extra)})' if extra else ''))
+        for w in c.get('warnings', []):
+            print(f'  warning: {c["name"]}: {w}')
+
+
+def built_clips(key, steps, side=False):
+    """The clips a pack's recipes build, from the cache or built now: {'folder', 'clips': [...]}, or None when nothing
+    is cached and Blender is missing. side: the 90-degree side strafes too. The cache key is the recipes built, the
+    kit's Blender scripts and the pack's model file: a kit that changes any of them builds again."""
+    pack, info = PACKS[key], cached(key)
+    if not info:
+        die(how_to_seed(key))
+    recipes = [r for r in pack['build'] if side or not r.get('side')]
+    names = {r['name'] for r in recipes}
+    for r in recipes:       # a recipe that starts from a side strafe needs it built too
+        if r['clip'] not in names and any(x['name'] == r['clip'] for x in pack['build']):
+            recipes = [x for x in pack['build'] if x['name'] == r['clip']] + recipes
+    model = info['folder'] / pack['files'][0]
+    h = hashlib.sha256(json.dumps(recipes, sort_keys=True).encode('utf-8'))
+    for name in ADAPT_SCRIPTS:
+        h.update((HERE.parent / 'blender' / name).read_bytes())
+    h.update(info['files'][pack['files'][0]].encode('utf-8'))
+    digest = h.hexdigest()[:16]
+    base = cache_root() / f'{key}-built'
+    folder = base / digest
+    if (folder / 'built.json').is_file():
+        got = json.loads((folder / 'built.json').read_text(encoding='utf-8'))
+        if all((folder / c['file']).is_file() and sha256(folder / c['file']) == c['sha256'] for c in got['clips']):
+            got['folder'] = str(folder)
+            print(f'  built clips of {key}: from the cache ({len(got["clips"])} clips, {folder})')
+            return got
+    if not blender_path():
+        return None
+    t = time.time()
+    work = base / (digest + '.work')
+    if work.exists():
+        shutil.rmtree(work)
+    report = adapt_and_gate([model], recipes, work, None, Path(pack['files'][0]).stem.split('_')[0], 30)
+    for c in report['clips']:
+        c['sha256'] = sha256(work / c['file'])
+    report['built'] = time.strftime('%Y-%m-%d')
+    write_text(work / 'built.json', json.dumps(report, indent=1) + '\n')
+    for old in base.iterdir():
+        if old.is_dir() and old != work and old.name.endswith('.work'):
+            shutil.rmtree(old)
+    if len([d for d in base.iterdir() if d.is_dir()]) > 4:      # keep a few builds (with and without side strafes)
+        for old in sorted((d for d in base.iterdir() if d.is_dir() and d != work), key=lambda d: d.stat().st_mtime)[:-3]:
+            shutil.rmtree(old)
+    work.rename(folder)
+    report['folder'] = str(folder)
+    steps.add(f'blender: build {len(report["clips"])} clips of {key} (adapt {report["adapt_seconds"]:.1f} s, compare '
+              f'{report["gate_seconds"]:.1f} s)', time.time() - t)
+    print_adapted(report)
+    return report
+
+
+def fetch_built(game, key, got, wanted, used_for, rewriting=None):
+    """Built clips of a pack into the game, beside the pack, with their manifest entry: CC0 like their source."""
+    pack = PACKS[key]
+    folder = Path(got['folder'])
+    dest = game / 'Assets' / 'ThirdParty' / pack['folder'] / 'Adapted'
+    dest.mkdir(parents=True, exist_ok=True)
+    rels = []
+    for c in got['clips']:
+        if c['name'] not in wanted:
+            continue
+        if not (dest / c['file']).exists() or sha256(dest / c['file']) != c['sha256']:
+            shutil.copyfile(str(folder / c['file']), str(dest / c['file']))
+        rels.append((dest / c['file']).relative_to(game).as_posix())
+    # built files this build no longer gives and no character spec uses: out of the game and the manifest
+    used = set()
+    for sp in (game / 'Assets' / 'Characters').glob('*/*.character.json'):
+        if rewriting is not None and sp.resolve() == Path(rewriting).resolve():
+            continue      # the spec `add` is writing again
+        try:
+            used |= set(json.loads(sp.read_text(encoding='utf-8')).get('clipSources', []))
+        except ValueError:
+            pass
+    keep = set(rels)
+    gone = [f for f in sorted(dest.glob('*.fbx')) if f.relative_to(game).as_posix() not in keep | used]
+    for f in gone:
+        f.unlink()
+        meta = f.with_name(f.name + '.meta')
+        if meta.exists():
+            meta.unlink()
+    if gone:
+        path = game / 'assets.manifest.json'
+        manifest = json.loads(path.read_text(encoding='utf-8'))
+        old = {f.relative_to(game).as_posix() for f in gone}
+        for x in manifest.get('assets', []):
+            x['files'] = [f for f in x.get('files', []) if f not in old]
+        manifest['assets'] = [x for x in manifest.get('assets', []) if x.get('files')]
+        write_text(path, json.dumps(manifest, indent=2, ensure_ascii=False) + '\n')
+        print(f'  removed {len(gone)} built clip(s) no character uses: {", ".join(f.name for f in gone)}')
+    ops = sorted({f'{c["name"]} ({c["op"]} of {c["clip"]})' for c in got['clips'] if c['name'] in wanted})
+    changes = (f'built from the pack\'s own clips by unity-forge tools/blender/char_adapt.py, {got.get("built", "")}: '
+               + '; '.join(ops) + '. Each file holds the pack\'s mesh and one take')
+    entry = {'name': pack['name'] + ', adapted clips', 'source': pack['source'], 'url': pack['page'], 'author': pack['author'],
+             'licence': CC0['licence'], 'licence_url': CC0['licence_url'], 'store': False,
+             'version': f'built {got.get("built", "")} from the cached {key}', 'files': rels, 'used_for': used_for,
+             'changes': changes, 'kind': 'animation', 'rig': pack['rig'], 'clips': len(rels), 'redistribution': 'public'}
+
+    def notice(files):
+        return (f"\n## {pack['name']}, adapted clips\n\n{pack['author']}, {pack['page']}. {CC0['licence']} "
+                f"({CC0['licence_url']}). Files: {', '.join('`' + r + '`' for r in files)}. Used for {used_for}. "
+                f"Changes: {changes}.\n")
+    record(game, entry, notice)
+    return rels
+
+
+def cmd_adapt(a):
+    """Builds clips in Blender from recipes, one FBX per clip, gated against their sources."""
+    steps = Steps()
+    files = [Path(f).expanduser().resolve() for f in a.files]
+    for f in files + ([Path(a.character).expanduser()] if a.character else []):
+        if not f.exists():
+            die(f'{f}: no such file or folder', 2)
+    try:
+        recipes = json.loads(Path(a.recipe).expanduser().read_text(encoding='utf-8'))
+    except (OSError, ValueError) as e:
+        die(f'--recipe {a.recipe}: {e}', 2)
+    blender()      # exits 2 with forge.py's words when Blender is missing
+    out = Path(a.out).expanduser().resolve()
+    t = time.time()
+    report = adapt_and_gate(files, recipes, out, Path(a.character).expanduser().resolve() if a.character else None,
+                            a.prefix, a.fps)
+    steps.add(f'blender: adapt {len(report["clips"])} clips', report['adapt_seconds'])
+    steps.add('blender: clip gates (built and source clips)', report['gate_seconds'])
+    print_adapted(report)
+    write_text(out / 'adapt.json', json.dumps(report, indent=1) + '\n')
+    print(f'files: {out} (logs: adapt.log, gates.log; reports: adapt.json, gates.json)')
+    steps.add('the rest', max(0.0, time.time() - t - report['adapt_seconds'] - report['gate_seconds']), quiet=True)
+    steps.table()
+    worse = [c['name'] for c in report['clips'] if not c['ok']]
+    if worse:
+        print(f'FAIL: {", ".join(worse)}: worse than their source beyond the margins, or rejected (adapt.json, gates.log)')
+        sys.exit(1)
 
 
 def cmd_measure(a):
@@ -1277,6 +1766,9 @@ def main():
                    'game\'s own (made in this repo), not a download')
     c.add_argument('--no-strip', action='store_true', help='skip the pose strip (no graphics needed)')
     c.add_argument('--no-unity', action='store_true', help='stop after the spec')
+    c.add_argument('--no-build', action='store_true', help='do not build missing clips in Blender (the slots stay empty)')
+    c.add_argument('--build-side-strafes', action='store_true', help='also build the 90-degree side strafes (a hip twist: '
+                   'they read as a crab step); without them a side move turns the body 45 degrees onto a diagonal')
     c.add_argument('--force', action='store_true', help='write an existing spec again')
     c.add_argument('--update-tools', action='store_true', help="copy the kit's character tools over the game's")
     c.set_defaults(fn=cmd_add)
@@ -1286,6 +1778,18 @@ def main():
     c.add_argument('--no-strip', action='store_true')
     c.add_argument('--update-tools', action='store_true', help="copy the kit's character tools over the game's")
     c.set_defaults(fn=cmd_build)
+    c = sub.add_parser('override', help='an AnimatorOverrideController of a character: other clips in some slots')
+    c.add_argument('game')
+    c.add_argument('--character', default='Player', help='the base character (its spec\'s name)')
+    c.add_argument('--name', required=True, help='PascalCase: Overrides/<Name>.overrideController (a weapon, a variant)')
+    c.add_argument('--slot', action='append', default=[], metavar='ID=CLIP', help='a slot and the clip it plays instead')
+    c.add_argument('--animations', nargs='*', default=[], help='packs or files inside the game with the clips (the base\'s sources by default)')
+    c.add_argument('--prefab', action='store_true', help='also a prefab variant of the character on the override')
+    c.add_argument('--used-for', default='', help='the role, for the manifest')
+    c.add_argument('--own', action='store_true', help='the Assets/ files given are the game\'s own')
+    c.add_argument('--no-strip', action='store_true')
+    c.add_argument('--no-unity', action='store_true', help='stop after the override file')
+    c.set_defaults(fn=cmd_override)
     c = sub.add_parser('check', help='before every push: exit 1 when a private-only pack would reach a public repo')
     c.add_argument('game')
     c.set_defaults(fn=cmd_check)
@@ -1314,6 +1818,15 @@ def main():
     c.add_argument('--out', required=True, help='the PNG to write')
     c.add_argument('--frames', type=int, help='frames per clip (default 6)')
     c.add_argument('--tile', type=int, help='tile width in pixels (default 240)')
+    c = sub.add_parser('adapt', help='Blender: build clips from recipes (loop cut, in place, reverse, strafe, turn, '
+                       'redirect), one FBX per clip, gated against their sources')
+    c.add_argument('files', nargs='+', help='the source files (a pack, or a clip file with --character)')
+    c.add_argument('--recipe', required=True, help='a JSON list of recipes (tools/blender/char_adapt.py lists the ops)')
+    c.add_argument('--out', required=True, help='the folder for the FBX files and the reports')
+    c.add_argument('--character', help='the skinned character, when the files hold clips only')
+    c.add_argument('--prefix', default='', help='files are <prefix>@<clip>.fbx')
+    c.add_argument('--fps', type=float, default=30.0, help='the frame rate the clips must have (gate C12a)')
+    c.set_defaults(fn=cmd_adapt)
     a, more = ap.parse_known_args()
     if more and a.cmd not in ('measure', 'gate', 'sheet'):
         ap.error(f'unrecognized arguments: {" ".join(more)}')

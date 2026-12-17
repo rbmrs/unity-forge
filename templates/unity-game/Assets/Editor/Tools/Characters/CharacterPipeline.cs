@@ -69,26 +69,31 @@ namespace __PROJECT__.EditorTools.Characters
                     ? (spec.Humanoid ? "a valid Humanoid avatar" : "a valid Generic avatar")
                     : spec.Humanoid ? "Unity could not map this skeleton to a Humanoid (it needs 15 human bones): set \"rig\": \"generic\", or fix the bone names"
                                     : "no valid avatar on the model");
-                foreach (var path in new[] { spec.model }.Concat(spec.clipSources).Distinct()) CharacterImport.ImportLog(path, report);
+                foreach (var path in new[] { spec.model }.Concat(spec.AllSources()).Distinct()) CharacterImport.ImportLog(path, report);
                 // nothing after a broken rig can work: stop with that failure, not with ten that follow from it
                 if (report.checks.Any(c => !c.ok && c.name.StartsWith("avatar", StringComparison.Ordinal))) throw new StopBuild();
                 var missing = spec.slots.Where(s => !imported.clips.ContainsKey(s.id)).Select(s => $"{s.id} ({s.clip})").ToList();
-                report.Check("clips", missing.Count == 0, missing.Count == 0 ? $"{imported.clips.Count} of {spec.slots.Length} slots have their clip" : $"no clip for {string.Join(", ", missing)}");
+                report.Check("clips", missing.Count == 0, missing.Count == 0 ? $"{spec.slots.Length} of {spec.slots.Length} slots have their clip" + (spec.overrides.Count > 0 ? $" (and {imported.clips.Count - spec.slots.Length} override clips)" : "") : $"no clip for {string.Join(", ", missing)}");
 
                 CharacterMeasure.Run(spec, imported, report);
                 Phase("measure (speed, footsteps, seams)");
 
-                var events = CharacterImport.FootstepEvents(spec, report);
+                var events = CharacterImport.MeasuredEvents(spec, report);
                 if (events.Count > 0)
                 {
                     imported = CharacterImport.Apply(spec, report, events);   // imports again only when the events changed
-                    Phase("footstep events (import again if new)");
+                    Phase("measured events: footsteps, hit windows (import again if new)");
                 }
 
                 var ctl = CharacterAnimatorBuilder.Build(spec, imported, report);
                 Phase("animator controller");
                 CharacterAnimatorBuilder.Prefab(spec, imported, ctl, report);
                 Phase("prefab and restyle");
+                if (spec.overrides.Count > 0)
+                {
+                    CharacterOverrides.Build(spec, imported, ctl, report);
+                    Phase("override controllers");
+                }
                 CharacterAnimatorBuilder.Verify(spec, imported, report);
                 Phase("checks");
 
@@ -97,7 +102,7 @@ namespace __PROJECT__.EditorTools.Characters
                 else if (strip)
                 {
                     CharacterStrip.Render(spec, report);
-                    Phase("strip (Animator stepped through every state)");
+                    Phase("strips (Animator stepped through every state of every layer)");
                 }
             }
             catch (StopBuild) { }

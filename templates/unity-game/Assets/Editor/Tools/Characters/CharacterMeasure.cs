@@ -1,6 +1,12 @@
 // Measures a character's clips on the model itself, so the Animator's numbers come from the clips, not from a table:
 //   speed      a locomotion clip's ground speed in m/s. The clip is in place, so a foot that is on the ground slides
 //              back under the body at the speed the body would travel: the median of that slide over every contact.
+//              Its direction is the body's velocity (x right, y forward): a strafe's place in the 2D tree. A mirrored
+//              slot is its clip's numbers with left and right swapped.
+//   events     an attack's hit window and contact from the fastest hand or foot (HitStart and HitEnd where it passes
+//              half its top speed, Contact at its farthest reach), its combo window (ComboOpen at HitEnd, ComboClose
+//              at the profile's actionExit) when another attack follows it; the Contact of an interact or a pick-up
+//              (the hand's farthest reach from the body, over the ground)
 //   footsteps  where each foot comes down, 0..1 along the clip
 //   travel     how fast the hips leave their place: an in-place clip stays near 0
 //   seam       how far apart the first and last frame of a looping clip are
@@ -23,6 +29,8 @@ namespace __PROJECT__.EditorTools.Characters
             public readonly GameObject go;
             public readonly Transform[] feet;
             public readonly Transform hips;
+            /// <summary>Hands and feet (Humanoid), the ends that strike, reach and pick up.</summary>
+            public readonly Transform[] ends = Array.Empty<Transform>();
             public readonly float height;
 
             public Rig(CharacterSpec spec, GameObject model, Avatar avatar)
@@ -46,6 +54,8 @@ namespace __PROJECT__.EditorTools.Characters
                         found.Add(animator.GetBoneTransform(HumanBodyBones.RightFoot));
                     }
                     hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+                    ends = new[] { HumanBodyBones.LeftHand, HumanBodyBones.RightHand, HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot }
+                        .Select(animator.GetBoneTransform).Where(t => t != null).ToArray();
                 }
                 else
                 {
@@ -56,7 +66,10 @@ namespace __PROJECT__.EditorTools.Characters
                     {
                         // the lowest bone of each chain whose name says foot: a "foot" with a "toe" child counts once
                         var named = all.Where(t => FootWords.Any(w => t.name.ToLowerInvariant().Contains(w))).ToList();
-                        found.AddRange(named.Where(t => !named.Any(o => o != t && t.IsChildOf(o))));
+                        // each chain's top foot bone, then its ball or toe below it when it has one: the ball stays down
+                        // while the heel lifts (the same rule as the Humanoid toes)
+                        foreach (var top in named.Where(t => !named.Any(o => o != t && t.IsChildOf(o))))
+                            found.Add(top.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t != top && Ball(t.name)) ?? top);
                     }
                     if (!string.IsNullOrEmpty(spec.generic.hips))
                         hips = all.FirstOrDefault(t => string.Equals(t.name, spec.generic.hips, StringComparison.OrdinalIgnoreCase));
@@ -67,9 +80,16 @@ namespace __PROJECT__.EditorTools.Characters
                 height = CharacterImport.HeightOf(model);
             }
 
+            static bool Ball(string name)
+            {
+                var n = name.ToLowerInvariant();
+                return (n.Contains("ball") || n.Contains("toe")) && !n.Contains("leaf") && !n.Contains("end") && !n.Contains("nub");
+            }
+
             public void Sample(AnimationClip clip, float t) => clip.SampleAnimation(go, t);
             public Vector3 Foot(int i) => go.transform.InverseTransformPoint(feet[i].position);
             public Vector3 Hips => hips != null ? go.transform.InverseTransformPoint(hips.position) : Vector3.zero;
+            public Vector3 End(int i) => go.transform.InverseTransformPoint(ends[i].position);
             public void Dispose() => UnityEngine.Object.DestroyImmediate(go);
         }
 
@@ -80,24 +100,58 @@ namespace __PROJECT__.EditorTools.Characters
             {
                 report.height = rig.height;
                 report.feet = rig.feet.Select(f => f.name).ToArray();
-                foreach (var s in spec.slots)
+                foreach (var s in spec.AllSlots())
                 {
-                    var row = new SlotReport { id = s.id, wire = s.wire, clip = s.clip, source = s.source, state = s.wire == "locomotion" ? "Locomotion" : CharacterSpec.StateName(s.id) };
-                    report.slots.Add(row);
-                    if (!imported.clips.TryGetValue(s.id, out var clip)) { row.note = "clip not found"; continue; }
-                    row.length = clip.length;
-                    row.frameRate = clip.frameRate;
+                    var moving = s.wire == "locomotion" || s.wire == "strafe";
+                    var row = new SlotReport
+                    {
+                        id = s.id, variant = s.variant, wire = s.wire, clip = s.clip, source = s.source, mirror = s.mirror, layer = spec.LayerIndex(s.id),
+                        state = moving ? "Locomotion" : s.wire == "crouch" ? "Crouch" : CharacterSpec.StateName(s.id),
+                    };
+                    (string.IsNullOrEmpty(s.variant) ? report.slots : report.overrides).Add(row);
+                    if (!imported.clips.TryGetValue(CharacterSpec.ClipKey(s), out var played)) { row.note = "clip not found"; continue; }
+                    row.length = played.length;
+                    row.frameRate = played.frameRate;
+                    // SampleAnimation does not mirror: a mirrored slot is measured on its clip as authored, then turned over
+                    var clip = s.mirror && imported.unmirrored.TryGetValue(CharacterSpec.ClipKey(s), out var authored) ? authored : played;
                     if (clip.length < 0.02f) { row.note = "a pose (one frame)"; }
                     var feet = Feet(rig, clip);
                     row.travel = Travel(rig, clip);
                     if (s.loop) row.seam = Seam(rig, clip);
-                    if (s.wire != "locomotion") continue;
-                    if (s.id == "idle") { row.speed = 0f; row.speedSource = "idle"; continue; }
-                    var measured = feet != null ? GroundSpeed(rig, feet, clip.length) : 0f;
-                    if (s.speed >= 0f) { row.speed = s.speed; row.speedSource = "declared"; row.note = measured > 0f ? $"declared; the feet measure {measured:0.00}" : "declared"; }
-                    else if (measured > 0f) { row.speed = measured; row.speedSource = "measured"; }
-                    else { row.speed = -1f; row.speedSource = "none"; }
-                    if (s.footsteps && feet != null) Footsteps(rig, feet, row);
+                    if (s.wire == "turn")
+                    {
+                        row.turnDegrees = TurnDegrees(clip) * (s.mirror ? -1f : 1f);
+                        row.note = $"turns {row.turnDegrees:0} degrees by root rotation: the motor turns the body (CharacterAnimator.TakeTurn)";
+                    }
+                    if (moving || s.wire == "crouch")
+                    {
+                        if (s.id == "idle" || s.id == "crouch_idle") { row.speed = 0f; row.speedSource = "idle"; }
+                        else
+                        {
+                            var measured = feet != null ? GroundVelocity(rig, feet, clip.length) : Vector2.zero;
+                            // SampleAnimation plays a clip as its file faces; the Animator turns a clip imported with
+                            // "body" orientation so that the body faces forward: measure it in the body's own frame
+                            if (s.orientation != "original") measured = InBodyFrame(rig, clip, measured);
+                            if (s.speed >= 0f)
+                            {
+                                row.speed = s.speed;
+                                row.velocity = measured.sqrMagnitude > 1e-6f ? measured.normalized * s.speed : new Vector2(0f, s.speed);
+                                row.speedSource = "declared";
+                                row.note = measured.sqrMagnitude > 1e-6f ? $"declared; the feet measure {measured.magnitude:0.00}" : "declared";
+                            }
+                            else if (measured.sqrMagnitude > 1e-6f) { row.speed = measured.magnitude; row.velocity = measured; row.speedSource = "measured"; }
+                            else { row.speed = -1f; row.speedSource = "none"; }
+                            if (s.footsteps && feet != null) Footsteps(rig, feet, row);
+                        }
+                    }
+                    if (s.mirror)
+                    {
+                        // the clip plays mirrored: left and right swap
+                        row.velocity.x = -row.velocity.x;
+                        row.footstepFeet = row.footstepFeet.Select(f => f < 2 ? 1 - f : f).ToArray();
+                        row.note = (row.note + " mirrored").Trim();
+                    }
+                    Events(spec, s, rig, clip, row);
                 }
                 Jump(spec, imported, rig, report);
             }
@@ -216,9 +270,18 @@ namespace __PROJECT__.EditorTools.Characters
             return down;
         }
 
-        /// <summary>The speed of the ground under an in-place gait: the median step of a foot between two frames at
-        /// which it is down, along the way the feet travel and across it. 0 when no foot is down long enough.</summary>
-        static float GroundSpeed(Rig rig, Vector3[][] feet, float length)
+        /// <summary>The body's velocity over the ground of an in-place gait, m/s in the model's axes (x right, y forward):
+        /// a planted foot rides the ground backward under the body, so the body goes the other way. Zero when no foot is
+        /// down long enough.</summary>
+        static Vector2 GroundVelocity(Rig rig, Vector3[][] feet, float length)
+        {
+            var g = GroundStep(rig, feet, length);
+            return -g;
+        }
+
+        /// <summary>The velocity of the ground under an in-place gait: the median step of a foot between two frames at
+        /// which it is down, along the way the feet travel and across it. Zero when no foot is down long enough.</summary>
+        static Vector2 GroundStep(Rig rig, Vector3[][] feet, float length)
         {
             var n = feet[0].Length;
             var dt = length / n;
@@ -237,12 +300,128 @@ namespace __PROJECT__.EditorTools.Characters
                 if (steps.Count < 2) continue;
                 var mean = Vector2.zero;
                 foreach (var v in steps) mean += v;
-                if (mean.sqrMagnitude < 1e-12f) return 0f;
+                if (mean.sqrMagnitude < 1e-12f) return Vector2.zero;
                 var along = mean.normalized;
                 var across = new Vector2(-along.y, along.x);
-                return new Vector2(Median(steps.Select(v => Vector2.Dot(v, along))), Median(steps.Select(v => Vector2.Dot(v, across)))).magnitude / dt;
+                return (along * Median(steps.Select(v => Vector2.Dot(v, along))) + across * Median(steps.Select(v => Vector2.Dot(v, across)))) / dt;
             }
-            return 0f;
+            return Vector2.zero;
+        }
+
+        /// <summary>A Humanoid clip's root rotation from its first to its last frame, degrees of Unity yaw (positive =
+        /// right): its RootQ curves. 0 when the clip has none.</summary>
+        static float TurnDegrees(AnimationClip clip)
+        {
+            var c = new[] { "x", "y", "z", "w" }.Select(k => UnityEditor.AnimationUtility.GetEditorCurve(clip,
+                UnityEditor.EditorCurveBinding.FloatCurve("", typeof(Animator), "RootQ." + k))).ToArray();
+            if (c.Any(x => x == null)) return 0f;
+            Quaternion At(float t) => new Quaternion(c[0].Evaluate(t), c[1].Evaluate(t), c[2].Evaluate(t), c[3].Evaluate(t));
+            // the yaw summed in small steps, so a turn past 180 degrees is not folded back
+            var total = 0f;
+            var previous = At(0f);
+            for (var i = 1; i <= 48; i++)
+            {
+                var q = At(clip.length * i / 48f);
+                var f0 = previous * Vector3.forward;
+                var f1 = q * Vector3.forward;
+                total += Vector3.SignedAngle(new Vector3(f0.x, 0f, f0.z), new Vector3(f1.x, 0f, f1.z), Vector3.up);
+                previous = q;
+            }
+            return total;
+        }
+
+        /// <summary>A model-space velocity turned into the frame of the body's mean facing over the clip (hips and
+        /// shoulders, as Unity's body orientation): the frame the Animator plays a "body" clip in. Humanoid only.</summary>
+        static Vector2 InBodyFrame(Rig rig, AnimationClip clip, Vector2 v)
+        {
+            var a = rig.go.GetComponent<Animator>();
+            if (a == null || !a.isHuman) return v;
+            var pairs = new[] { (HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg), (HumanBodyBones.LeftUpperArm, HumanBodyBones.RightUpperArm) }
+                .Select(p => (a.GetBoneTransform(p.Item1), a.GetBoneTransform(p.Item2))).Where(p => p.Item1 != null && p.Item2 != null).ToArray();
+            if (pairs.Length == 0) return v;
+            var right = Vector3.zero;
+            for (var i = 0; i < 12; i++)
+            {
+                rig.Sample(clip, clip.length * i / 12f);
+                foreach (var (l, r) in pairs) right += rig.go.transform.InverseTransformPoint(r.position) - rig.go.transform.InverseTransformPoint(l.position);
+            }
+            right.y = 0f;
+            if (right.sqrMagnitude < 1e-8f) return v;
+            var forward = Vector3.Cross(right.normalized, Vector3.up);
+            var angle = Mathf.Atan2(forward.x, forward.z);
+            float c = Mathf.Cos(angle), sn = Mathf.Sin(angle);
+            return new Vector2(v.x * c - v.y * sn, v.y * c + v.x * sn);
+        }
+
+        /// <summary>The hit window, contact and combo window of an action, from the motion of the hands and feet
+        /// (Humanoid). Nothing for other slots, a Generic rig, or a slot whose spec names its own events.</summary>
+        static void Events(CharacterSpec spec, Slot s, Rig rig, AnimationClip clip, SlotReport row)
+        {
+            var attack = s.id.StartsWith("attack", StringComparison.Ordinal) || s.id == "melee";
+            var reach = s.id == "interact" || s.id == "pickup";
+            if ((!attack && !reach) || rig.ends.Length == 0 || rig.hips == null || clip.length < 0.1f) return;
+            const int n = 60;
+            var dt = clip.length / (n - 1);
+            var p = new Vector3[rig.ends.Length, n];
+            var q = new Vector3[rig.ends.Length, n];   // model space, not relative to the hips
+            for (var i = 0; i < n; i++)
+            {
+                rig.Sample(clip, i * dt);
+                var h = rig.Hips;
+                for (var e = 0; e < rig.ends.Length; e++) { q[e, i] = rig.End(e); p[e, i] = q[e, i] - h; }
+            }
+            // the end that moves the most: its top speed
+            int best = 0, peak = 1;
+            float top = 0f;
+            for (var e = 0; e < rig.ends.Length; e++)
+                for (var i = 1; i < n; i++)
+                {
+                    var v = (p[e, i] - p[e, i - 1]).magnitude / dt;
+                    if (v > top) { top = v; best = e; peak = i; }
+                }
+            float Speed(int i) => i <= 0 ? 0f : (p[best, i] - p[best, i - 1]).magnitude / dt;
+            float At(int i) => Mathf.Clamp01((float)i / (n - 1));
+            var list = new List<ClipEvent>();
+            if (attack)
+            {
+                var start = peak;
+                while (start > 1 && Speed(start - 1) >= 0.5f * top) start--;
+                var end = peak;
+                while (end < n - 1 && Speed(end + 1) >= 0.5f * top) end++;
+                var contact = peak;
+                for (var i = peak; i <= Mathf.Min(n - 1, end + 3); i++) if (p[best, i].magnitude > p[best, contact].magnitude) contact = i;
+                list.Add(new ClipEvent { name = "HitStart", time = At(start - 1) });
+                list.Add(new ClipEvent { name = "Contact", time = At(contact) });
+                list.Add(new ClipEvent { name = "HitEnd", time = At(Mathf.Max(end, contact)) });
+                // another attack on the same parameter follows this one: a combo window from the end of the hit
+                var param = CharacterSpec.ParameterOf(s);
+                var chain = spec.slots.Where(x => x.wire == s.wire && CharacterSpec.ParameterOf(x) == param && spec.LayerIndex(x.id) == spec.LayerIndex(s.id)).ToList();
+                var k = chain.FindIndex(x => x.id == s.id);
+                if (s.wire == "action" && k >= 0 && k < chain.Count - 1)
+                {
+                    list.Add(new ClipEvent { name = "ComboOpen", time = At(Mathf.Max(end, contact)) });
+                    list.Add(new ClipEvent { name = "ComboClose", time = Mathf.Max(At(Mathf.Max(end, contact)) + 0.05f, spec.profile.actionExit) });
+                }
+            }
+            else
+            {
+                // the hand that reaches out the most: the moment it is farthest from the body over the ground (model
+                // space, across from the hips) is the contact, a button pressed or a thing taken. (Its farthest point
+                // from where it starts comes later in a pick-up: the hand lifting the thing.)
+                int at = 0;
+                var far = -1f;
+                for (var e = 0; e < Mathf.Min(2, rig.ends.Length); e++)
+                    for (var i = 0; i < n; i++)
+                    {
+                        var d = new Vector2(p[e, i].x, p[e, i].z).magnitude - new Vector2(p[e, 0].x, p[e, 0].z).magnitude;
+                        if (d > far) { far = d; at = i; }
+                    }
+                list.Add(new ClipEvent { name = "Contact", time = At(at) });
+            }
+            // the spec's own events win: a measured event of the same name is not put on the clip
+            var own = new HashSet<string>(s.events.Select(e => e.name));
+            row.measuredEvents = list.Where(e => !own.Contains(e.name)).ToList();
+            row.note = (row.note + " " + string.Join(", ", list.Select(e => $"{e.name} {e.time:0.00}"))).Trim();
         }
 
         static float Median(IEnumerable<float> values)

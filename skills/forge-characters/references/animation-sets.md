@@ -35,11 +35,14 @@ death, plus what the genre adds.
 
 | Genre | Tier m adds | Tier s adds | Rig | Feel of the timings |
 |---|---|---|---|---|
-| `third-person` | nothing | sprint, roll, a 3-hit combo, a second hit, 4-way hits, a second death, interact, crouch, 4-way strafes, turns | humanoid | weighty: 0.1 s in, 0.2 s out |
+| `third-person` | nothing | sprint, roll, a 3-hit combo on the upper-body layer, a second hit, 4-way hits, stagger, a second death, interact, pick up, crouch, 4- and 8-way strafes, turns | humanoid | weighty: 0.1 s in, 0.2 s out |
 | `platformer` | nothing | sprint, fall, double jump, dash, wall slide, ledge hang, crouch, victory | humanoid | snappy: 0.03 to 0.1 s |
-| `top-down` | `roll` (the dodge); no jump | the jump, sprint, 4-way strafes, aim, shoot, reload, a second attack and hit, interact | humanoid | quick: 0.06 to 0.15 s |
-| `fps` | its own list: idle, walk, run, jump, `attack` (fire), reload, draw, holster | aim down sights, empty reload, melee, inspect | generic | quick: 0.05 to 0.1 s |
-| `casual` | `victory`, `defeat`; no jump | the jump, two emotes, interact, sit, sprint | humanoid | soft: 0.12 to 0.2 s |
+| `top-down` | `roll` (the dodge); no jump | the jump, sprint, 4- and 8-way strafes (to the aim), shoot, reload and draw on the upper-body layer, a second attack and hit, interact, pick up, a second death | humanoid | quick: 0.06 to 0.15 s |
+| `fps` | its own list: idle, walk, run, jump, `attack` (fire), reload, draw, holster | aim down sights, empty reload, melee, inspect (all full body: the arms are the whole rig, no layer) | generic | quick: 0.05 to 0.1 s |
+| `casual` | `victory`, `defeat` (optional); no jump | the jump, two emotes, interact, sit, sprint | humanoid | soft: 0.12 to 0.2 s |
+
+**Optional at tier m:** casual's `defeat` never stops `add` (the default pack has none: the round ends on victory,
+or name a clip). Every slot of tier s and f is optional: missing, it is built (below), mirrored, or left out with a note.
 
 A platformer's own moves (double jump, wall slide, ledge grab) sit at tier s although the genre lives on them: few
 packs have them, and a tier m slot without a clip stops `add`. Plan them in the design doc from the start.
@@ -51,18 +54,23 @@ them in the spec when the person says stiff, floaty or mushy (forge-game, "Feel 
 
 | `wire` | The builder makes | The game calls |
 |---|---|---|
-| `locomotion` | a child of the `Speed` blend tree, at the clip's measured speed | `CharacterAnimator.Move(speed, dt)` |
+| `locomotion` | a child of the Locomotion tree, forward, at the clip's measured speed | `CharacterAnimator.Move(speed, dt)` |
+| `strafe` | a child of the Locomotion tree, now Freeform Directional 2D on `MoveX`, `MoveZ`, at the clip's measured velocity; a `_right` slot with no clip is its `_left` one mirrored | `Move(velocity, dt)` |
+| `crouch` | a child of the `Crouch` tree (1D on `Speed`), played while `Crouch` is true | `Crouch = true` |
+| `turn` | a one-shot from a standing Locomotion on `TurnLeft` / `TurnRight`; its root rotation goes to the motor | `TurnInPlace(degrees)`, `TakeTurn()` |
 | `jump_start`, `jump_air`, `jump_land` | the three jump states | `Jump()`, `SetGrounded(grounded, verticalSpeed)` |
-| `trigger` | a one-shot state from Any State, with a trigger named after the slot (`roll` is `Roll`) | `Attack()`, `Hit()`, `Trigger("Roll")` |
+| `trigger` | a one-shot state from Any State, with a trigger named after the slot (`roll` is `Roll`) | `Attack()`, `Hit()`, `HitFrom(p)`, `Trigger("Roll")` |
+| `action` | a one-shot on the upper-body layer (the spec's `"layers"`: an AvatarMask without the legs, an Empty state); the attacks on one parameter chain into a combo | `Attack()` (again in the combo window), `Trigger("Shoot")` |
 | `hold` | a state that plays while a bool is true (`victory` is `Victory`) | `Hold("Victory", true)` |
-| `death` | a state that holds its end while `Dead` is true | `Dead = true` |
-| `later` | nothing in v1 | — |
+| `death` | a state that holds its end while `Dead` is true; several deaths share `Dead`, `DeathIndex` picks | `Dead = true` |
+| `later` | nothing yet | — |
 
-**`later` slots** are listed so the design doc and the pack choice are right from the start: strafes need a 2D blend
-tree on `MoveX`, `MoveZ`; crouch a second `Speed` tree; aim, shoot and reload an upper-body layer with a mask; a
-fall a rise / fall split of the air state; turns, starts and stops their own logic. The spec keeps `"layers"` for
-them. Until the builder wires them, build that part in the game's own controller layer or sub-state by an editor
-step, from the clips the spec imported.
+**`later` slots** are listed so the design doc and the pack choice are right from the start: a fall a rise / fall
+split of the air state; starts, stops, aim offsets, ladders and the platformer's own moves their own logic. Build
+that part in the game's own controller layer or sub-state by an editor step, from the clips the spec imported.
+
+**Every child starts on the same foot.** Each child of a tree gets the cycle offset that lands its left foot when the
+walk's lands (from the measured footsteps; the report shows `offset`). Built loops are cut to start there already.
 
 ## Rules for every clip
 
@@ -90,7 +98,9 @@ Universal Animation Library, Standard (`ual1`, 43 clips, all in place) fills the
 | interact / pickup | `Interact` / `PickUp_Table` | victory / sit | `Dance_Loop` / `Sitting_Idle_Loop` |
 | shoot / reload | `Pistol_Shoot` / `Pistol_Reload` | crouch | `Crouch_Idle_Loop`, `Crouch_Fwd_Loop` |
 
-It has no strafes, turns, starts or stops, and no `defeat`. Ground speeds, m/s, measured on 2026-12-17 (Unity: the
+It has no strafes, turns, starts or stops, no second death, no hits from the side or back, and no `defeat`. Its
+combo at tier s is `Punch_Jab`, `Punch_Cross`, `Punch_Jab` (one weapon); the sword is an override
+(`override --name Sword --slot attack=Sword_Attack`). Ground speeds, m/s, measured on 2026-12-17 (Unity: the
 character build; Blender: `characters.py measure --character <body>`). The same clip is faster on longer legs:
 
 | Body | Walk_Loop | Jog_Fwd_Loop | Sprint_Loop |
@@ -107,3 +117,25 @@ A pack with no table gets its clips by name: `idle`, `walk`, `run`, `jog`, `gall
 nothing else took), `jump_start` or `jump_up`, `jump_loop` or `fall`, `land`, `jump_down` or `jump_end`, `attack`
 (or a bite, claw, slash ...), `hit` or `hurt`, `death` or `die` and so on, the shortest name first. Read the slot
 table `add` prints and correct it with `--slot`.
+
+## Built in Blender: what the default pack lacks
+
+`add` builds these from the pack's own clips with `tools/blender/char_adapt.py` (the recipes are `PACKS['ual1']
+['build']` in `tools/characters.py`), once per machine, and takes only the ones the slots need. Each is compared with
+its source (references/gates.md, "Gating built clips"); measured on 2026-12-17 (Blender, the UAL mannequin):
+
+| Slot | Built clip | Recipe | Measured | Against its source |
+|---|---|---|---|---|
+| walk_back | `Walk_Back_Loop` | Walk_Loop played backward, aligned on the left foot, foot lock | 0.98 m/s back, slide 0.09 cm | Walk_Loop slides 4.61 cm; inherits C10a |
+| walk_fwd_left, walk_back_left | `Walk_Fwd_Left_Loop`, `Walk_Back_Left_Loop` | legs turned 45° (and -45° of the backward walk) under a body facing forward, foot lock | 0.98 m/s, slide 0.09 cm | the same |
+| run_back, run_fwd_left, run_back_left | `Jog_*` | the same from Jog_Fwd_Loop | 5.90 m/s, slide 0.0 cm | Jog_Fwd_Loop slides 0.53 cm |
+| turn_left | `Turn_Left_90` | Idle_Loop turned 90° in 0.8 s, each foot steps once (IK) | planted drift 0.18 cm | pass |
+| hit_back, hit_left | `Hit_Back`, `Hit_Left` | Hit_Chest's body motion turned 180° and 90°, feet by IK | IK miss 1.5 and 1.9 cm | pass |
+| walk_left, run_left (only with `--build-side-strafes`) | `Walk_Left_Loop`, `Jog_Left_Loop` | legs turned 90° | as above | a hip twist: reads as a crab step |
+
+The right sides (and turn_right, hit_right) are the left ones mirrored on import (`<clip>_Mirror`). `death_2` is
+`death` mirrored: the pack has one death, and a fall turned forward or sideways was rejected (the feet missed their
+targets by 31 cm and 3.5 cm, the hips had to be lifted 46 and 64 cm off the floor). **What the strafes are not:** the
+diagonals turn the legs under the body, the way a hip twist does; they are not true side steps, and the arms keep their
+forward-walk swing. Without side clips, a side move turns the body 45° onto a diagonal (the bridge; the chest keeps
+facing ahead). A pack with real strafes is better (`--animations`; references/sources.md).

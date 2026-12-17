@@ -1,6 +1,6 @@
 ---
 name: forge-characters
-description: 'Bring an animated, playable character into a unity-forge Unity game with tools/characters.py: list the animation slots a genre needs, take a CC0 pack (or record one the person downloaded), import it as a Humanoid or Generic rig, build the Animator Controller with blend thresholds measured from the clips, restyle it to the game''s art style, check a strip of poses, and check the repo before a push. Use whenever a Unity game needs a player, enemy, NPC or creature that moves: writing the animation list in the design doc, adding or replacing a character or a clip, fixing foot sliding, a T-pose or a broken Animator.'
+description: 'Bring an animated, playable character into a unity-forge Unity game with tools/characters.py: list the animation slots a genre needs, take a CC0 pack (or record one the person downloaded), build the clips it lacks in Blender (strafes, turns, directional hits, loops cut from mocap), import it as a Humanoid or Generic rig, build the Animator Controller (8-way 2D tree, crouch, upper-body layer with a combo, reactions) with thresholds measured from the clips, override controllers per weapon, restyle it to the game''s art style, check strips of poses, and check the repo before a push. Use whenever a Unity game needs a player, enemy, NPC or creature that moves: writing the animation list in the design doc, adding or replacing a character or a clip, fixing foot sliding, a T-pose or a broken Animator.'
 ---
 
 # Characters (Unity)
@@ -14,8 +14,10 @@ C="${CLAUDE_PLUGIN_ROOT}/tools/characters.py"
 python3 "$C" sets --genre third-person|platformer|top-down|fps|casual --tier m|s|f   # the animation slots
 python3 "$C" packs                                   # CC0 packs by key, and which are on this machine
 python3 "$C" seed <key> <zip or folder>              # a pack the person downloaded, into the cache, once per machine
-python3 "$C" add <game> --genre <g> --tier m [--name Player] [--color <material>=#RRGGBB] [--restyle <file.json>]
+python3 "$C" add <game> --genre <g> --tier m|s [--name Player] [--color <material>=#RRGGBB] [--restyle <file.json>]
 python3 "$C" build <game> [--character <Name>]       # run Unity again after you edit a spec
+python3 "$C" override <game> --name Sword --slot attack=Sword_Attack [--prefab]   # an override controller (a weapon)
+python3 "$C" adapt <files> --recipe <recipes.json> --out <folder> [--character <file>] [--prefix p] [--fps 30]   # Blender: build or fix clips
 python3 "$C" check <game>                            # before EVERY push: exit 1 if a private-only pack would go public
 python3 "$C" get <game> --used-for "<role>" <key>... # only the pack: files, manifest, credits
 python3 "$C" adopt <game> <path> --source mixamo|assetstore|other --licence "<text>"   # a pack that is not CC0 by key
@@ -35,8 +37,14 @@ not run (bad input, a crash): it is not a failed gate.
 `sets` prints the slots for the game's genre and tier: copy the list into the design doc's art direction before you
 choose a pack. Tier **m** is the minimum that plays (idle, walk, run, jump start / air / land, one attack, one hit,
 one death, plus what the genre adds; top-down and casual games leave the jump for tier s). **s** is a standard
-game, **f** a full one. A slot marked `later` is for planning and for choosing a pack: the v1 builder does not
-connect it (references/animation-sets.md).
+game: sprint, 4- and 8-way strafes, crouch, roll, turns in place, a combo on the upper-body layer (shooters: shoot,
+reload, draw there), 4-way hits, stagger, two deaths, interact, pick up, as the genre needs. **f** is a full one. A
+slot marked `later` is for planning and for choosing a pack: the builder does not connect it
+(references/animation-sets.md).
+
+A missing tier m slot stops `add`; a genre may mark one optional (casual `defeat`: the default pack has none). Any
+other slot a pack lacks is built in Blender when the pack has a recipe for it, mirrored from its left side
+(`walk_right` from `walk_left`), or left out with a note: the bridge ignores calls for what the set lacks.
 
 Every clip is **in place** and locomotion clips loop: the game's motor moves the body, the Animator only poses it.
 
@@ -70,10 +78,17 @@ Every clip is **in place** and locomotion clips loop: the game's motor moves the
 1. copies the packs from the cache into `Assets/ThirdParty/<Author>/<Pack>/` with their licence file, and writes
    `assets.manifest.json` and `Docs/ThirdPartyNotices.md` (kind, rig, clips, redistribution);
 2. writes the spec `Assets/Characters/<Name>/<Name>.character.json`: rig, model, the clip of each slot, restyle;
-3. runs Unity once: import settings (Humanoid or Generic, only the clips the slots use, loop and in-place flags),
-   each locomotion clip's **ground speed measured on this body**, footstep events, the Animator Controller, the
-   prefab with the `CharacterAnimator` bridge, checks, and the strip.
+3. builds what the packs lack and have a recipe for, in Blender, once per machine (cache
+   `~/.cache/unity-forge/characters/<key>-built/`, used even without Blender): the default pack gets back steps,
+   the four diagonals, a 90° turn, hits from the back and the side. Each built clip is compared with its source
+   (below): one that is worse beyond the stated margins is not used. They go to `Assets/ThirdParty/.../Adapted/`, CC0
+   like the pack, a few hundred kB each. A side move with no side strafe turns the body 45° onto a diagonal (the
+   chest keeps facing ahead); `--build-side-strafes` builds 90° hip-twist strafes instead (they read as a crab step);
+4. runs Unity once: import settings (Humanoid or Generic, only the clips the slots use, loop and in-place flags),
+   each moving clip's **ground velocity measured on this body**, footsteps, hit windows and contacts, the Animator
+   Controller (layers, masks), the prefab with the `CharacterAnimator` bridge, overrides, checks, and the strips.
 
+- `--no-build` skips the Blender step (the slots stay empty).
 - The default body is one of the UBC bodies, chosen by the game's slug, so two games do not start alike. Another
   body or pack: `--character <key, key:<model> or Assets/...fbx>`, `--animations <key or Assets/...> ...`. A slot's
   clip: `--slot attack=Punch_Jab`. A slot left out on purpose: `--without roll`. A missing tier m slot stops the command.
@@ -85,13 +100,18 @@ Every clip is **in place** and locomotion clips loop: the game's motor moves the
 ## 4. Read the report, then look
 
 - **Thresholds equal measured speeds.** The table shows each locomotion clip's m/s and the blend tree threshold read
-  back from the saved controller. Move the body at those speeds (`CharacterAnimator.SpeedOf("run")`) and the feet
-  hold the ground. A pack's "jog" can be a 5 m/s run: trust the number, not the clip's name.
+  back from the saved controller; with strafes, each child's 2D place equals its measured velocity and "strafe
+  directions" says each goes the way its name says. Move the body at those speeds
+  (`CharacterAnimator.SpeedOf("run")`) and the feet hold the ground. A pack's "jog" can be a 5 m/s run: trust the
+  number, not the clip's name.
 - **Every check must say ok**: avatar, clips, in place, fixed-duration transitions, footstep events, materials, no
   console errors. A failed check names its fix. Never loosen a check to pass.
-- **Open `Logs/characters/<Name>_strip.png`.** One column per state, three moments each, reached by stepping the
-  real Animator through its parameters. Look for: a T-pose or the same pose in every row (not animated), a body
-  facing away from the camera (it must face +Z), feet under the ground, an attack that reads as the wrong action.
+- **Open every strip** (the report lists them): `<Name>_strip.png` (base layer states), `<Name>_strip_move.png`
+  (each direction of the 2D tree), `<Name>_strip_upperbody.png` (each action played while walking). One column per
+  state, three moments each, reached by stepping the real Animator through its parameters. Look for: a T-pose or
+  the same pose in every row (not animated), a body facing away from the camera (it must face +Z, strafes and
+  turns too), feet under the ground, an attack that reads as the wrong action, legs that stop walking under an
+  upper-body action.
 - You cannot judge timing or weight from stills. Never write that a motion "looks smooth".
 
 ## 5. Bring it to the art style
@@ -114,26 +134,49 @@ spec from the guide's palette and Unity recipe, then `build`:
 
 - Put `Assets/Characters/<Name>/<Name>.prefab` under the object that moves (the one with the motor and collider).
   `build` writes the prefab again: keep the game's own components on the parent or on a prefab variant.
-- The motor talks to `CharacterAnimator` only: `Move(speed, dt)`, `SetGrounded(grounded, verticalSpeed)`, `Jump()`,
-  `Attack()`, `Hit()`, `Dead = true`, `Trigger("Roll")`, `Hold("Victory", true)`; events `Footstep`, `AnimEvent`.
-  The parameter contract is the same in every genre (references/unity-wiring.md, with a sample motor). Triggers
-  never fire late: the bridge ignores them while dead, clears them on death, and drops a `Jump` the Animator does not
-  take at once (in the air, during an attack). An input buffer, if the game wants one, lives in the motor.
+- The motor talks to `CharacterAnimator` only: `Move(speed, dt)` or `Move(velocity, dt)` (strafes: the body faces
+  one way, moves another), `SetGrounded(grounded, verticalSpeed)`, `Jump()`, `Crouch = true`, `TurnInPlace(degrees)` (the
+  body turns that far: one clip scaled, or several for a 180) then `body.Rotate(0, TakeTurn(), 0)` every frame, `Attack()` (a combo: again inside `ComboOpen`), `Hit()` or
+  `HitFrom(attacker)`, `Dead = true` (a random death), `Trigger("Roll")`, `Hold("Victory", true)`; events
+  `Footstep`, `AnimEvent` (`HitStart`, `Contact`, `HitEnd`, `ComboOpen`, `ComboClose`), and `HitActive`. An action
+  plays on the whole body while the body stands (a synced layer) and on the upper body while it moves. The
+  parameter contract is the same in every genre (references/unity-wiring.md, with a sample motor). Triggers never
+  fire late: the bridge drops any trigger the Animator does not take on its next update (in the air, during an
+  attack, outside a combo window), ignores them while dead and clears them on death. A reaction or a death sends the
+  upper-body layer back to Empty. An input buffer, if the game wants one, lives in the motor.
 - The PlayMode gate `Assets/Tests/PlayMode/Characters/` drives every character prefab through the bridge: run
   `python3 Scripts/forge.py test --platform PlayMode` after `add` or `build`, and before a commit that touches a
   character.
-- Movement code is the game's: write the motor for its genre and feel. Give each attack a `Hit` event in the spec
-  (`"events": [{"name": "Hit", "time": 0.45}]`) and deal damage from `AnimEvent`, not from a timer.
+- Movement code is the game's: write the motor for its genre and feel. Deal damage from `AnimEvent` (`Contact`, or
+  while `HitActive`), not from a timer: the build measures each attack's window from its fastest hand or foot. A
+  spec event of the same name (`"events": [{"name": "Contact", "time": 0.45}]`) wins over the measured one.
+- **Override controllers.** One controller per character; a weapon (or another character on the same rig) is an
+  `AnimatorOverrideController` of it: `override <game> --name Sword --slot attack=Sword_Attack --prefab`. The game
+  swaps with `UseController(...)`. A replaced locomotion clip must measure the speed it replaces (within 5 %).
 - Footsteps go to **forge-sound**: play a step sound on `Footstep`.
 
-## 7. Non-human rigs
+## 7. Adapting clips in Blender
+
+`adapt` runs `tools/blender/char_adapt.py` on recipes (a JSON list), one FBX per clip (the armature with a one-triangle-
+per-bone skin that keeps the bind pose), then compares each output with its source (references/gates.md, "Gating
+built clips"): a gate both fail is "inherited"; a gate only the output fails, a number worse than the source's beyond
+its margin, feet that miss their IK targets by more than 3 cm, or hips lifted more than 10 cm off the floor is
+"worse" (exit 1). Built loops get a foot lock (the planted balls held on the ground's line). Ops: `loop` (cut one exact gait cycle at the same foot's mid-stance from raw
+mocap, seam closed; `"inplace": true`), `inplace` (keep the speed, lose the travel), `reverse` (a backpedal),
+`strafe` (`yaw` 90 or 45: the legs turn, the body keeps facing forward), `turn` (90° in place, feet planted by IK),
+`redirect` (a hit from the side or back, feet by IK; a fall turned another way failed: rejected), `copy`.
+`"align": "<clip>"` starts a loop on the same foot. Read the table, then the sheet of the outputs. Mixamo and other
+private-only clips may be adapted for a private game only: the output inherits the source's licence.
+
+## 8. Non-human rigs
 
 `--rig generic` for a creature, a robot, arms, anything Unity cannot map to a human (fewer than 15 human bones).
-Clips then play only on the skeleton they were made for. Name the feet when they are not called foot, paw, hoof,
+Clips then play only on the skeleton they were made for; no mirror, no mask (layer actions play full body), no
+built clips. Name the feet when they are not called foot, paw, hoof,
 toe or ankle (`--feet`), and the root bone if the rig has one (`--root`). A rig with no feet (wheels, a drone, first
 person arms) cannot be measured: give each speed (`--speed walk=2.5`).
 
-## 8. Ask
+## 9. Ask
 
 The person judges how it moves. When you report a character, name the slots you are least sure of, give the strip's
 path, and ask about weight, speed and the jump in a play round, with the feel intent in the question.

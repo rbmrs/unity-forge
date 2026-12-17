@@ -29,6 +29,8 @@ What is measured (JSON keys; lengths are world centimetres at the size the file 
                   run past the last frame: it wraps to the start
               foot_slide_cm                    worst contact: how far the planted ball leaves the place the ground
                   model puts it (still ground for root motion and one-shots, constant ground speed for in-place loops)
+              pop_body                         the same for the hips and the head only (one-shots: a hit reads as a
+                  pop in the hands, never in the hips)
               pop_ratio                        largest frame-to-frame acceleration of hips, head, hands and feet as
                   a multiple of that joint's median, at least 0.10 cm/frame2 (hips, head) or 0.25 (hands, feet); a
                   planted foot's median is that of its swing (loops: across the wrap as well; pop_inside / pop_wrap)
@@ -986,9 +988,13 @@ def analyse(char, clip, S, refs, forced=None):
         at = {'joint': joints[j][0], 'frame': int(frames[i])}
         inside = float(ratio[~is_wrap].max()) if (~is_wrap).any() else None
         wrap = float(ratio[is_wrap].max()) if is_wrap.any() else None
+        body_cols = [c for c, (label, _j) in enumerate(joints) if label in ('hips', 'head')]
+        body = float(ratio[:, body_cols].max()) if body_cols else None
+    else:
+        body = None
     both = [x for x in (inside, wrap) if x is not None]
     out.update({'pop_ratio': r2(max(both), 1) if both else None, 'pop_inside': r2(inside, 1), 'pop_wrap': r2(wrap, 1),
-                'pop_at': at})
+                'pop_at': at, 'pop_body': r2(body, 1)})
     out.update({'lowest_cm': None, 'lowest_frame': None, 'grounded_lowest_cm': None})
     if 'low' in S:
         i = int(S['low'].argmin())

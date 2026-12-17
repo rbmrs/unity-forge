@@ -30,10 +30,11 @@ A game made before the kit had `Scripts/forge.py` (it has `Scripts/*.ps1`), or w
 | Made by a build | What |
 |---|---|
 | `Assets/Characters/<Name>/<Name>.character.json` | the spec: written by `add`, edited by you, read by everything |
-| `Assets/Characters/<Name>/<Name>.controller` | the Animator Controller, built again in the same asset (its GUID stays) |
+| `Assets/Characters/<Name>/<Name>.controller` | the Animator Controller, built again in the same asset (its GUID stays); each layer's AvatarMask is a sub-asset |
+| `Assets/Characters/<Name>/Overrides/<O>.override.json`, `<O>.overrideController`, `<Name><O>.prefab` | an override (`characters.py override`): its file, the AnimatorOverrideController, the prefab variant when asked |
 | `Assets/Characters/<Name>/<Name>.prefab` | the model (a prefab variant of it) + Animator + `CharacterAnimator` + restyled materials |
 | `Assets/Characters/<Name>/Materials/*.mat` | one material per material of the model |
-| `Logs/characters/<Name>.report.json`, `<Name>_strip.png` | the report and the strip (not committed) |
+| `Logs/characters/<Name>.report.json`, `<Name>_strip*.png` | the report and the strips: base layer, `_move` (2D directions), `_<layer>` (not committed) |
 
 Commit the spec, controller, prefab, materials, the pack files and every `.meta` together.
 
@@ -47,9 +48,9 @@ Commit the spec, controller, prefab, materials, the pack files and every `.meta`
 | `height` | this character's height in metres: set as the **prefab's** scale, so characters can share a file |
 | `generic.root`, `.hips`, `.feet` | a Generic rig's root motion bone, body bone and ground-contact bones; empty = found by name |
 | `profile` | transition times in seconds and exit times as a share of the clip |
-| `slots[]` | `id`, `wire`, `clip`, `source`, `parameter`, `loop`, `speed` (-1 = measure), `orientation` (`body` or `original`), `footsteps`, `events[] {name, time 0..1}` |
+| `slots[]` | `id`, `wire`, `clip`, `source`, `parameter`, `loop`, `speed` (-1 = measure), `orientation` (`body`; `original` for strafes and turns: Unity's body orientation turns a strafe), `mirror` (play the clip mirrored: a right side), `footsteps`, `events[] {name, time 0..1}` (win over measured events of the same name) |
 | `restyle` | `shader` and the `materials[]` override table |
-| `layers` | reserved for masked layers; unused in v1 |
+| `layers[]` | `name`, `blending` (`override` or `additive`), `weight`, `mask` (AvatarMaskBodyPart names it plays on), `slots` (its `action` slots). Humanoid only |
 
 ## What the import step sets (`CharacterImport.cs`)
 
@@ -58,10 +59,10 @@ Commit the spec, controller, prefab, materials, the pack files and every `.meta`
 | `animationType`, `avatarSetup` | `Human` or `Generic`, `CreateFromThisModel` on every file | a Humanoid clip plays on any Humanoid body |
 | `clipAnimations` | only the takes the slots use, from `defaultClipAnimations` | `clipAnimations` is empty on a first import |
 | `loopTime` | the slot's `loop` | |
-| `lockRootRotation`, `lockRootPositionXZ` + `keepOriginalPositionXZ` | true | in place: the motor moves the body |
+| `lockRootRotation`, `lockRootPositionXZ` + `keepOriginalPositionXZ` | true (a `turn`: rotation false) | in place: the motor moves the body; a turn's rotation goes to the motor |
 | `keepOriginalOrientation` | false (`body`) | packs face different ways in their files |
 | `lockRootHeightY` + `keepOriginalPositionY` | true; false with `heightFromFeet` for `jump_air` | the air loop keeps its lowest foot at the body's origin |
-| `events` | `OnFootstep` (int: which foot) at each measured landing; `OnAnimEvent` (string) per spec event | times are 0..1 on the importer, seconds on the clip |
+| `events` | `OnFootstep` (int: which foot) at each measured landing; `OnAnimEvent` (string): the measured `HitStart`, `Contact`, `HitEnd`, `ComboOpen`, `ComboClose`, and each spec event | times are 0..1 on the importer, seconds on the clip; a clip two slots share carries both slots' events |
 | `materialImportMode` | `None` on files that only give clips | |
 | `motionNodeName` | the Generic rig's `generic.root`, when given | |
 
@@ -78,7 +79,16 @@ disagree about a file's rig, root or scale stop the build. A file that already m
   skeleton: on one body the two differed by up to 1.3 %, and Blender found no contact in one gait Unity measured
   (animation-sets.md has the numbers). The blend tree takes this one. A longer-legged body measures faster with the
   same clip: that is why it is measured after import.
+- **Velocity**: the same planted-foot rule gives a direction too: the body's velocity in its own axes, a strafe's
+  place in the 2D tree. `SampleAnimation` plays a clip as its file faces, while the Animator turns a `body` clip so
+  the body faces forward: a `body` clip is measured in the frame of the body's mean facing (hips and shoulders). A
+  mirrored slot is its clip's numbers with x and the feet swapped. Check "strafe directions" fails a clip that goes
+  another way than its slot's name.
 - **Footsteps**: where each foot comes down, per foot.
+- **Action events** (Humanoid): an attack's fastest hand or foot gives `HitStart` and `HitEnd` (where it passes half
+  its top speed) and `Contact` (its farthest reach); an attack that another attack follows on the same parameter gets
+  `ComboOpen` at `HitEnd` and `ComboClose` at the profile's `actionExit`. An interact's `Contact` is the hand's
+  farthest reach, a pick-up's its lowest point.
 - **Jump timing**, from the hips: the start state begins halfway up from the clip's crouch (the wind-up is skipped)
   and takes `profile.jumpStart` seconds; the landing begins just before its deepest squash and leaves when the hips
   are back near standing height.
@@ -93,23 +103,42 @@ The same in every genre. A controller holds only the parameters its set needs.
 | Parameter | Type | Meaning | Set by |
 |---|---|---|---|
 | `Speed` | float | speed over the ground, m/s at prefab scale 1 | motor, through `Move` |
+| `MoveX`, `MoveZ` | float | velocity in the body's own axes (x right, z forward), with strafes | `Move(velocity, dt)`; `Move(speed)` sets z |
+| `Crouch` | bool | the Crouch tree | `Crouch = true` |
+| `TurnLeft`, `TurnRight` | trigger | turn in place from a standing Locomotion | `TurnInPlace(degrees)` |
 | `MotionSpeed` | float, default 1 | playback rate of the locomotion state | `Move` (above the fastest clip) |
 | `Grounded` | bool, default true | on the ground | motor, through `SetGrounded` |
 | `VerticalSpeed` | float | m/s, up is positive | motor, through `SetGrounded` |
 | `Jump` | trigger | start a jump | motor, `Jump()` |
-| `Attack`, `Hit`, one per `trigger` slot | trigger | play the one-shot | game |
+| `Attack`, `Hit`, one per `trigger` slot | trigger | play the one-shot (`HitBack`, `HitLeft`, `HitRight`, `Stagger` are reactions) | game, `HitFrom(attacker)` |
+| one per `action` parameter | trigger | play the action on its layer; `Attack` chains a combo | `Attack()`, `Trigger("Shoot")` |
 | one per `hold` slot (`Victory`, `Sit`) | bool | play while true | game |
-| `Dead` | bool | play the death, hold its end; false stands up | game |
+| `Dead` | bool | play a death, hold its end; false stands up | game |
+| `DeathIndex` | int | which death, with several | the bridge, at random |
 
 Base layer, one state per slot (`jump_start` is `JumpStart`), every transition with a fixed duration:
 
-- `Locomotion`: a 1D blend tree on `Speed`, idle at 0, each other clip at its measured speed. Foot IK on (Humanoid).
+- `Locomotion`: a 1D blend tree on `Speed`, idle at 0, each other clip at its measured speed; with `strafe` slots a
+  Freeform Directional 2D tree on `MoveX`, `MoveZ`, idle at the centre, each clip at its measured velocity, a right
+  side the left one mirrored. Each child's cycle offset lands its left foot with the walk's. Foot IK on (Humanoid).
+- `Crouch`: a 1D tree on `Speed` while `Crouch` is true; a one-shot played while crouched goes back to `Crouch`.
+  `TurnLeft`, `TurnRight`: from `Locomotion` when `Speed` is under 0.1, back by exit time.
+- A mirrored slot (a right side) has its own imported clip, `<clip>_Mirror` (`mirror` on the importer), so its
+  footsteps name the right foot.
 - `Locomotion → JumpStart` on `Jump`; `→ JumpAir` at the end of the start, or from `Locomotion` when `Grounded`
   turns false (a ledge); `JumpAir → JumpLand` when `Grounded` turns true; `JumpLand → Locomotion` at once when
   `Speed` is above 0.1, else at its exit time.
 - Any State → each one-shot on its trigger, never while `Dead`; back to `Locomotion` at `actionExit`. A hit may
   restart itself; an attack may not.
-- Any State → `Death` while `Dead`; `Death → Locomotion` when `Dead` turns false.
+- Any State → `Death` (`Death2` ... by `DeathIndex`) while `Dead`; back to `Locomotion` when `Dead` turns false.
+
+Each spec layer (`UpperBody`): its AvatarMask (body, head, arms, fingers, hand IK; not the root, the legs or the feet
+IK), weight 1, Override; an `Empty` default state that lets the base layer show; each action from `Empty` on its
+trigger, back to `Empty` at `actionExit`. Actions on one parameter chain: `Attack → Attack2 → Attack3`, each on
+`Attack` and taken at once, because the bridge fires it only inside the combo window. Any State → `Empty` while
+`Dead`. Each such layer is followed by `<Layer>Still`: synced to it, no mask, its states on the same clips; the bridge
+gives it weight 1 while `Speed` is under 0.1 and 0 above (fading in `stillFade` seconds). A standing attack then keeps
+its step and pelvis turn; a moving one keeps the legs walking.
 
 ## The bridge (`CharacterAnimator.cs`)
 
@@ -118,9 +147,16 @@ character.Move(metresPerSecond, Time.deltaTime);       // every frame: sets Spee
 character.SetGrounded(grounded, verticalSpeed);
 character.Jump(); character.Attack(); character.Hit(); character.Dead = true;
 character.Trigger("Roll"); character.Hold("Victory", true); character.Has("Roll");
+character.Move(body.velocity, Time.deltaTime);        // strafes: the 2D tree picks the direction in the body's axes
+character.Crouch = true;
+character.TurnInPlace(Vector3.SignedAngle(transform.forward, wanted, Vector3.up));   // past 45 degrees: a turn clip
+transform.Rotate(0f, character.TakeTurn(), 0f);       // every frame: the turn clip's rotation, else it snaps back
+character.HitFrom(attacker.position);                 // HitBack, HitLeft, HitRight or Hit
+if (character.HitActive) ...;                          // between HitStart and HitEnd of the attack playing
+character.UseController(swordOverride);                // an AnimatorOverrideController of this character
 float run = character.SpeedOf("run");                  // the clip's measured speed at this object's scale
 character.Footstep += foot => ...;                     // 0 = first foot of the rig, 1 = second ...
-character.AnimEvent += name => ...;                    // "Hit" from the attack's event
+character.AnimEvent += name => ...;                    // "HitStart", "Contact", "HitEnd", "ComboOpen", "ComboClose"
 ```
 
 - It holds the measured speeds, so the motor can move at exactly the speed a clip walks. Speeds and thresholds are
@@ -128,10 +164,20 @@ character.AnimEvent += name => ...;                    // "Hit" from the attack'
 - A call for a parameter the controller lacks does nothing (no warning spam).
 - It receives the clips' events. An event with no receiver is an error in play: keep the bridge on the object with
   the Animator.
-- **Triggers never fire late.** A trigger fired while `Dead` is ignored, `Dead = true` clears every trigger, and a
-  `Jump` the Animator does not take on its next update (in the air, during an attack or a hit) is dropped: else it
-  would fire on landing or when the attack ends. An input buffer belongs in the motor, with its own time-out. Call
-  `Jump()` from `Update` or `FixedUpdate`.
+- **Triggers never fire late.** Any trigger the Animator does not take on its next update is dropped (a jump in the
+  air, an attack outside its combo window, a turn while moving, a roll during a roll): else it would fire when the
+  state allows it. A trigger fired while `Dead` is ignored, `Dead = true` clears every trigger. An input buffer
+  belongs in the motor, with its own time-out. Fire triggers from `Update` or `FixedUpdate`.
+- **Combos.** `Attack()` starts the first hit when no action plays, the next one while `ComboOpen`, and does nothing
+  otherwise. A reaction (`Hit...`, `Stagger`) or a death sends the action layers back to `Empty` and closes the
+  windows.
+- **Side moves without side strafes.** With diagonals and no side clip, `Move(velocity)` turns the prefab's own
+  transform up to 45° so the tree plays a diagonal, and turns the spine back in `LateUpdate` so the chest (an aim)
+  keeps facing where the motor faces. The motor's object is never turned.
+- **Turns.** `TurnInPlace(degrees)` keeps the angle asked: one clip's root rotation scaled (up to 1.5 times what the
+  clip turns), or clips in a row; `TakeTurn` never hands the motor more than asked. A turn not taken (moving) is off.
+- **Root motion.** The bridge implements `OnAnimatorMove`: Unity never moves the body by itself. Only a turn clip
+  keeps root motion (its rotation), handed to the motor by `TakeTurn`.
 - A gameplay assembly definition adds `<Project>.Characters` to its references.
 
 ## A sample motor (third person; the game writes its own)
@@ -187,6 +233,20 @@ Other genres change the motor, not the contract. Top-down: leave `view` empty, o
 instead of the move direction. Platformer: lock one axis, add coyote time and an input buffer (forge-game), a higher
 gravity on the way down. First person: the arms are a second character (Generic) under the camera; its `Speed` is the
 body's. A real game reads input through Input Actions, not `Keyboard.current`.
+
+## Override controllers
+
+One base controller per character; an `AnimatorOverrideController` per weapon or per character on the same rig:
+
+```
+python3 "<forge>/tools/characters.py" override <game> --character Player --name Sword --slot attack=Sword_Attack --prefab
+```
+
+It writes `Overrides/Sword.override.json` and builds the character with it: the clips are imported, measured
+(events too) and swapped into `Overrides/Sword.overrideController`; `--prefab` adds `PlayerSword.prefab`, a variant on
+it, which the PlayMode gate drives like any character. An override works per clip: a clip two slots share is
+replaced in both. The tree keeps the base's thresholds: a replaced locomotion clip that measures more than 5 % off
+fails the check "override Sword". Swap at run time with `UseController`.
 
 ## Root motion
 
@@ -246,10 +306,17 @@ reached and its picture differs from the rest pose · no errors in the console. 
 Framework is installed, as `forge.py setup` does) takes every prefab in `Assets/Characters` with a bridge and drives
 it through the bridge only: every state reached, Speed follows, footsteps arrive; Attack and Hit fired on the frame
 of the death and while dead do not play on revive; a Jump in the air and a Jump during an attack never fire later.
-Any error logged fails it. With no character yet it is ignored, not failed.
+Any error logged fails it. With no character yet it is ignored, not failed. For the standard set it also checks:
+each of 8 directions moves the body the way it is moved (the planted feet in world space, within 20° and 12 % of the
+speed) and each footstep names the lower foot; two bodies walking in step, one playing an upper-body action, keep the
+same legs in world space (within 2°) while the arms differ; a standing action moves the hips or legs (the full-body
+layer) and that layer drops to 0 when the body moves; TurnInPlace(-60) and (180) turn the body that far (within 3°); a combo chains only inside
+its window and gives `HitStart`; a turn hands the motor about 90°; a turn asked while moving, an action fired again
+during itself, never plays later. A test that does not apply to a set (no strafes, no layer) is ignored.
 
-## Not in v1
+## Not built yet
 
-2D strafe trees, a crouch tree, masked layers (upper-body shoot and reload), additive poses, turn in place, clips
-with root motion, avatar repair for skeletons Unity cannot map, hairstyles as separate models on a body. The spec has
-room for them (`layers`, the `later` slots); until then build that part with the game's own editor step.
+Additive layers (lean, flinch, aim offsets), starts, stops and pivots, sub-state machines (knockdown and get-up,
+ladders), clips with root motion other than a turn, masks for Generic rigs, avatar repair for skeletons Unity cannot
+map, hairstyles as separate models on a body. Build that part with the game's own editor step, from the clips the
+spec imported. A footstep event on a mirrored clip names the source clip's foot.

@@ -19,6 +19,11 @@ unstated, or ripped from another game. Every pack is recorded in `assets.manifes
 | Anything bought or downloaded elsewhere | read it | read it | **no**, unless it says so | `adopt --source other --licence "<its name>"` |
 | Non-commercial sets (research mocap, CC BY-NC) | — | **no** | no | never |
 
+**Strafes.** The default pack has no side steps. `add` builds back steps and diagonals from its forward clips (the
+legs turned under the body, a hip twist); a side move then turns the body onto a diagonal. A pack with real side
+steps (and real diagonals) is better: it plays a true sidestep, the feet do not cross, the arms swing for that gait.
+Take one when the game strafes a lot (a lock-on shooter, a twin-stick); `add` uses its clips and builds nothing.
+
 ## What the keys hold
 
 | Key | Zip (Standard, free) | Taken by `seed` | Left out |

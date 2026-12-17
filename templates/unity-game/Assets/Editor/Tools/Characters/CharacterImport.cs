@@ -3,12 +3,15 @@
 //   scale:  the spec's scale on the file. A character's height is set on its prefab, not here: files are shared.
 //   clips:  only the takes the slots name, each with its loop flag and its root baked into the pose (in place: the
 //           game's motor moves the body), air clips with their height taken from the feet
-//   events: OnFootstep where the measurement found each foot landing, and the spec's own events (OnAnimEvent)
+//   events: OnFootstep where the measurement found each foot landing; OnAnimEvent HitStart, Contact, HitEnd,
+//           ComboOpen, ComboClose where the measurement found them in an attack (Contact alone in an interact or a
+//           pick-up); and the spec's own events (OnAnimEvent), which win over a measured one of the same name
+//   turns:  root rotation left in the clip (not baked into the pose): the bridge hands it to the game's motor
 // Import settings belong to a file, and characters share files (one animation library, many bodies; one body, many
 // looks). So a file's settings come from EVERY spec that uses it, in the specs' name order, whichever character is
 // being built: the result is the same after any build, and no character takes a clip away from another.
 // A file whose settings already match is not imported again.
-// v1 expects clips made in place. A clip that travels fails the "in place" check of the pipeline.
+// Every clip is made in place. A locomotion clip that travels fails the "in place" check of the pipeline.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -26,6 +29,9 @@ namespace __PROJECT__.EditorTools.Characters
             public GameObject model;
             public Avatar avatar;
             public readonly Dictionary<string, AnimationClip> clips = new Dictionary<string, AnimationClip>();
+            /// <summary>A mirrored slot's clip as authored, by the slot's key: what the measurement samples
+            /// (SampleAnimation does not mirror) before it swaps left and right.</summary>
+            public readonly Dictionary<string, AnimationClip> unmirrored = new Dictionary<string, AnimationClip>();
         }
 
         /// <summary>What every spec together asks of one file.</summary>
@@ -40,10 +46,13 @@ namespace __PROJECT__.EditorTools.Characters
 
         sealed class ClipPlan
         {
-            public string name, owner, orientation;
-            public bool loop, air;
+            public string name, take, owner, orientation;
+            public bool loop, air, rootRotation, mirror;
             public readonly List<ClipEvent> events = new List<ClipEvent>();
         }
+
+        /// <summary>The OnAnimEvent names the measurement puts on clips (CharacterMeasure.Events).</summary>
+        public static readonly string[] MeasuredEventNames = { "HitStart", "Contact", "HitEnd", "ComboOpen", "ComboClose" };
 
         /// <summary>"Armature|Idle_Loop" -> "Idle_Loop".</summary>
         public static string Short(string take)
@@ -77,7 +86,7 @@ namespace __PROJECT__.EditorTools.Characters
             var plans = new Dictionary<string, FilePlan>();
             foreach (var spec in specs)
             {
-                foreach (var path in new[] { spec.model }.Concat(spec.clipSources).Distinct())
+                foreach (var path in new[] { spec.model }.Concat(spec.AllSources()).Distinct())
                 {
                     if (!plans.TryGetValue(path, out var plan))
                         plans[path] = plan = new FilePlan { path = path, owner = spec.name, humanoid = spec.Humanoid, root = spec.generic.root ?? "" };
@@ -94,16 +103,21 @@ namespace __PROJECT__.EditorTools.Characters
                         plan.scaled = true;
                     }
                     plan.isModel |= path == spec.model;
-                    plan.hasClips |= spec.clipSources.Contains(path);
+                    plan.hasClips |= spec.AllSources().Contains(path);
                 }
-                foreach (var s in spec.slots)
+                foreach (var s in spec.AllSlots())
                 {
                     var plan = plans[s.source];
-                    var clip = plan.clips.FirstOrDefault(c => string.Equals(c.name, s.clip, StringComparison.OrdinalIgnoreCase));
                     var air = s.wire == "jump_air";
+                    var turn = s.wire == "turn";
+                    // a mirrored slot gets a clip of its own (the take mirrored), beside the take as authored
+                    if (s.mirror && !plan.clips.Any(c => string.Equals(c.name, s.clip, StringComparison.OrdinalIgnoreCase)))
+                        plan.clips.Add(new ClipPlan { name = s.clip, take = s.clip, owner = $"{spec.name}.{s.id}", loop = s.loop, air = air, rootRotation = turn, orientation = s.orientation });
+                    var name = CharacterSpec.ImportedName(s);
+                    var clip = plan.clips.FirstOrDefault(c => string.Equals(c.name, name, StringComparison.OrdinalIgnoreCase));
                     if (clip == null)
-                        plan.clips.Add(clip = new ClipPlan { name = s.clip, owner = $"{spec.name}.{s.id}", loop = s.loop, air = air, orientation = s.orientation });
-                    else if ((clip.loop != s.loop || clip.air != air || clip.orientation != s.orientation) && (spec == current || clip.owner.StartsWith(current.name + ".", StringComparison.Ordinal)))
+                        plan.clips.Add(clip = new ClipPlan { name = name, take = s.clip, mirror = s.mirror, owner = $"{spec.name}.{s.id}", loop = s.loop, air = air, rootRotation = turn, orientation = s.orientation });
+                    else if ((clip.loop != s.loop || clip.air != air || clip.rootRotation != turn || clip.orientation != s.orientation) && (spec == current || clip.owner.StartsWith(current.name + ".", StringComparison.Ordinal)))
                         report.warnings.Add($"clip {s.clip} is shared with different settings: {clip.owner}'s are used (loop {clip.loop}), not {spec.name}.{s.id}'s (loop {s.loop})");
                     foreach (var e in s.events.Where(e => !string.IsNullOrEmpty(e.name)))
                         if (!clip.events.Any(x => x.name == e.name && Mathf.Abs(x.time - e.time) < 0.005f)) clip.events.Add(e);
@@ -113,11 +127,11 @@ namespace __PROJECT__.EditorTools.Characters
         }
 
         /// <summary>Applies the specs to the importers of this character's files and loads the results. measured: per
-        /// clip, the footsteps the measurement found; null on the first pass.</summary>
+        /// clip, the events the measurement found (footsteps, hit windows, contacts); null on the first pass.</summary>
         public static Result Apply(CharacterSpec spec, CharacterReport report, Dictionary<string, List<AnimationEvent>> measured = null)
         {
             var result = new Result();
-            var files = new[] { spec.model }.Concat(spec.clipSources).Distinct().ToList();
+            var files = new[] { spec.model }.Concat(spec.AllSources()).Distinct().ToList();
             foreach (var path in files)
                 if (!(AssetImporter.GetAtPath(path) is ModelImporter))
                     throw new Exception($"{path} is not a model file in the project (FBX, or a format with a model importer)");
@@ -145,14 +159,16 @@ namespace __PROJECT__.EditorTools.Characters
             result.model = AssetDatabase.LoadAssetAtPath<GameObject>(spec.model);
             result.avatar = AssetDatabase.LoadAllAssetsAtPath(spec.model).OfType<Avatar>().FirstOrDefault();
             report.modelScale = ((ModelImporter)AssetImporter.GetAtPath(spec.model)).globalScale;
-            foreach (var path in spec.clipSources)
+            foreach (var path in spec.AllSources())
             {
                 var clips = AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>()
                     .Where(c => !c.name.StartsWith("__preview__", StringComparison.Ordinal)).ToList();
-                foreach (var s in spec.slots.Where(s => s.source == path))
+                foreach (var s in spec.AllSlots().Where(s => s.source == path))
                 {
-                    var clip = clips.FirstOrDefault(c => string.Equals(c.name, s.clip, StringComparison.OrdinalIgnoreCase));
-                    if (clip != null) result.clips[s.id] = clip;
+                    var clip = clips.FirstOrDefault(c => string.Equals(c.name, CharacterSpec.ImportedName(s), StringComparison.OrdinalIgnoreCase));
+                    if (clip != null) result.clips[CharacterSpec.ClipKey(s)] = clip;
+                    var authored = s.mirror ? clips.FirstOrDefault(c => string.Equals(c.name, s.clip, StringComparison.OrdinalIgnoreCase)) : null;
+                    if (authored != null) result.unmirrored[CharacterSpec.ClipKey(s)] = authored;
                 }
             }
             return result;
@@ -195,11 +211,11 @@ namespace __PROJECT__.EditorTools.Characters
             var wanted = new List<ModelImporterClipAnimation>();
             foreach (var clip in plan.clips)
             {
-                var take = takes.FirstOrDefault(t => string.Equals(Short(t.name), clip.name, StringComparison.OrdinalIgnoreCase))
-                    ?? (takes.Length == 1 && string.Equals(fileClip, clip.name, StringComparison.OrdinalIgnoreCase) ? takes[0] : null);
+                var take = takes.FirstOrDefault(t => string.Equals(Short(t.name), clip.take, StringComparison.OrdinalIgnoreCase))
+                    ?? (takes.Length == 1 && string.Equals(fileClip, clip.take, StringComparison.OrdinalIgnoreCase) ? takes[0] : null);
                 if (take == null)
                 {
-                    report.Check($"clip {clip.owner}", false, $"{plan.path} has no take \"{clip.name}\" (takes: {string.Join(", ", takes.Select(t => Short(t.name)).Take(60))})");
+                    report.Check($"clip {clip.owner}", false, $"{plan.path} has no take \"{clip.take}\" (takes: {string.Join(", ", takes.Select(t => Short(t.name)).Take(60))})");
                     continue;
                 }
                 var c = new ModelImporterClipAnimation
@@ -210,8 +226,10 @@ namespace __PROJECT__.EditorTools.Characters
                     lastFrame = take.lastFrame,
                     loopTime = clip.loop,
                     loopPose = false,
-                    // in place: rotation and position stay in the pose, on the clip's own root; the motor moves the body
-                    lockRootRotation = true,
+                    mirror = clip.mirror,
+                    // in place: rotation and position stay in the pose, on the clip's own root; the motor moves the body.
+                    // A turn keeps its root rotation out of the pose: the bridge gives it to the motor (TakeTurn)
+                    lockRootRotation = !clip.rootRotation,
                     keepOriginalOrientation = clip.orientation == "original",
                     lockRootPositionXZ = true,
                     keepOriginalPositionXZ = true,
@@ -220,15 +238,14 @@ namespace __PROJECT__.EditorTools.Characters
                     keepOriginalPositionY = !clip.air,
                     heightFromFeet = clip.air,
                 };
-                // footsteps: the ones on the file stay unless this build measured the clip and found them elsewhere
-                // (two bodies that share a clip measure nearly the same moments: neither build undoes the other's)
-                var steps = (now.FirstOrDefault(x => x.name == clip.name)?.events ?? new AnimationEvent[0]).Where(e => e.functionName == "OnFootstep").ToList();
-                if (measured != null && measured.TryGetValue(Key(plan.path, clip.name), out var found))
-                {
-                    var same = found.Count == steps.Count && found.OrderBy(e => e.time).Zip(steps.OrderBy(e => e.time), (a, b) => Mathf.Abs(a.time - b.time) < 0.03f && a.intParameter == b.intParameter).All(x => x);
-                    if (!same) steps = found;
-                }
-                var list = steps.Select(e => new AnimationEvent { functionName = "OnFootstep", intParameter = e.intParameter, time = e.time }).ToList();
+                // measured events (footsteps, hit windows, contacts): the ones on the file stay unless this build measured
+                // the clip and found them elsewhere (two bodies that share a clip measure nearly the same moments:
+                // neither build undoes the other's)
+                var auto = (now.FirstOrDefault(x => x.name == clip.name)?.events ?? new AnimationEvent[0]).Where(IsMeasured).ToList();
+                if (measured != null && measured.TryGetValue(Key(plan.path, clip.name), out var found) && !Same(found, auto)) auto = found;
+                var own = new HashSet<string>(clip.events.Select(e => e.name));   // the spec's events win over measured ones of their name
+                var list = auto.Where(e => e.functionName == "OnFootstep" || !own.Contains(e.stringParameter))
+                    .Select(e => new AnimationEvent { functionName = e.functionName, intParameter = e.intParameter, stringParameter = e.stringParameter, time = e.time }).ToList();
                 foreach (var e in clip.events)
                     list.Add(new AnimationEvent { functionName = "OnAnimEvent", stringParameter = e.name, time = Mathf.Clamp01(e.time) });
                 c.events = list.OrderBy(e => e.time).ToArray();
@@ -242,24 +259,36 @@ namespace __PROJECT__.EditorTools.Characters
             return changed;
         }
 
+        static bool IsMeasured(AnimationEvent e) => e.functionName == "OnFootstep" || (e.functionName == "OnAnimEvent" && MeasuredEventNames.Contains(e.stringParameter));
+
+        static bool Same(List<AnimationEvent> a, List<AnimationEvent> b) =>
+            a.Count == b.Count && a.OrderBy(e => e.time).ThenBy(e => e.functionName).Zip(b.OrderBy(e => e.time).ThenBy(e => e.functionName),
+                (x, y) => Mathf.Abs(x.time - y.time) < 0.03f && x.functionName == y.functionName && x.intParameter == y.intParameter && x.stringParameter == y.stringParameter).All(v => v);
+
         /// <summary>The fields this tool sets, as text: equal text means the file needs no new import.</summary>
         static string Signature(ModelImporterClipAnimation[] clips) => string.Join("\n", (clips ?? new ModelImporterClipAnimation[0]).Select(c =>
-            $"{c.name}|{c.takeName}|{c.firstFrame:0.###}|{c.lastFrame:0.###}|{c.loopTime}|{c.loopPose}|{c.lockRootRotation}|{c.keepOriginalOrientation}|" +
+            $"{c.name}|{c.takeName}|{c.firstFrame:0.###}|{c.lastFrame:0.###}|{c.loopTime}|{c.loopPose}|{c.mirror}|{c.lockRootRotation}|{c.keepOriginalOrientation}|" +
             $"{c.lockRootPositionXZ}|{c.keepOriginalPositionXZ}|{c.lockRootHeightY}|{c.keepOriginalPositionY}|{c.heightFromFeet}|" +
             string.Join(";", (c.events ?? new AnimationEvent[0]).Select(e => $"{e.functionName}:{e.stringParameter}:{e.intParameter}:{e.time:0.####}"))));
 
-        /// <summary>The events of the measured footsteps, per clip, in the importer's time (0..1 along the clip).</summary>
-        public static Dictionary<string, List<AnimationEvent>> FootstepEvents(CharacterSpec spec, CharacterReport report)
+        /// <summary>The events the measurement found, per clip, in the importer's time (0..1 along the clip): the
+        /// footsteps, and the hit window, contact and combo window of an action. A mirrored slot shares its clip's.</summary>
+        public static Dictionary<string, List<AnimationEvent>> MeasuredEvents(CharacterSpec spec, CharacterReport report)
         {
+            // a clip used by two slots (a jab that opens and ends a combo) carries the events of both
             var events = new Dictionary<string, List<AnimationEvent>>();
-            foreach (var s in spec.slots.Where(s => s.footsteps))
+            foreach (var s in spec.AllSlots())
             {
-                var r = report.Slot(s.id);
-                if (r == null || r.footsteps.Length == 0) continue;
-                var list = new List<AnimationEvent>();
-                for (var i = 0; i < r.footsteps.Length; i++)
-                    list.Add(new AnimationEvent { functionName = "OnFootstep", intParameter = r.footstepFeet[i], time = Mathf.Clamp01(r.footsteps[i]) });
-                events[Key(s.source, s.clip)] = list;
+                var r = report.Row(s);
+                if (r == null || (r.footsteps.Length == 0 && r.measuredEvents.Count == 0)) continue;
+                var key = Key(s.source, CharacterSpec.ImportedName(s));   // a mirrored clip: its feet swapped
+                if (!events.TryGetValue(key, out var list)) list = new List<AnimationEvent>();
+                if (s.footsteps && !list.Any(e => e.functionName == "OnFootstep"))
+                    for (var i = 0; i < r.footsteps.Length; i++)
+                        list.Add(new AnimationEvent { functionName = "OnFootstep", intParameter = r.footstepFeet[i], time = Mathf.Clamp01(r.footsteps[i]) });
+                foreach (var e in r.measuredEvents.Where(e => !list.Any(x => x.functionName == "OnAnimEvent" && x.stringParameter == e.name)))
+                    list.Add(new AnimationEvent { functionName = "OnAnimEvent", stringParameter = e.name, time = Mathf.Clamp01(e.time) });
+                if (list.Count > 0) events[key] = list;
             }
             return events;
         }
@@ -308,6 +337,17 @@ namespace __PROJECT__.EditorTools.Characters
             var errors = log.logEntries.Where(e => (e.flags & UnityEditor.AssetImporters.ImportLogFlags.Error) != 0).Select(e => e.message).ToList();
             foreach (var w in log.logEntries.Where(e => (e.flags & UnityEditor.AssetImporters.ImportLogFlags.Warning) != 0).Take(5))
                 report.warnings.Add($"{Path.GetFileName(path)}: {w.message.Split('\n')[0]}");
+            // the animation warnings themselves sit in the importer's serialized fields (no API returns them)
+            if (AssetImporter.GetAtPath(path) is ModelImporter mi)
+            {
+                var so = new SerializedObject(mi);
+                foreach (var field in new[] { "m_AnimationImportWarnings", "m_AnimationRetargetingWarnings" })
+                {
+                    var text = so.FindProperty(field)?.stringValue;
+                    if (!string.IsNullOrWhiteSpace(text))
+                        report.warnings.Add($"{Path.GetFileName(path)} ({field.Substring(2)}): {string.Join(" | ", text.Split('\n').Where(x => x.Trim().Length > 0).Take(3))}");
+                }
+            }
             report.Check($"import {Path.GetFileName(path)}", errors.Count == 0, errors.Count == 0 ? "no import errors" : string.Join(" | ", errors.Take(3)));
         }
 

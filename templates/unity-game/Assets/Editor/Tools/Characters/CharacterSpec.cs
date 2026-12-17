@@ -39,10 +39,35 @@ namespace __PROJECT__.EditorTools.Characters
         public Profile profile = new Profile();
         public Slot[] slots = Array.Empty<Slot>();
         public Restyle restyle = new Restyle();
-        /// <summary>Reserved for layers with masks (upper body, additive). The v1 builder makes the base layer only.</summary>
+        /// <summary>Layers above the base layer, each with its AvatarMask (built by script) and the slots it plays:
+        /// the upper-body layer plays actions (a combo, shoot, reload, equip) while the legs keep the base layer.</summary>
         public Layer[] layers = Array.Empty<Layer>();
 
+        /// <summary>The override controllers of this character (Overrides/<Name>.override.json): not in the spec file.</summary>
+        [NonSerialized] public List<Override> overrides = new List<Override>();
+
         public bool Humanoid => rig == "humanoid";
+        public string OverridesDir => $"{Dir}/Overrides";
+
+        /// <summary>Every override's slots, as slots of this spec with their own clip: what the importer and the
+        /// measurement treat like the spec's own.</summary>
+        public IEnumerable<Slot> OverrideSlots() => overrides.SelectMany(o => o.slots.Select(x =>
+        {
+            var b = Slot(x.id);
+            return new Slot
+            {
+                id = b.id, wire = b.wire, clip = x.clip, source = x.source, parameter = b.parameter, loop = b.loop, speed = b.speed,
+                orientation = b.orientation, footsteps = b.footsteps, mirror = b.mirror, events = b.events, variant = o.name,
+            };
+        }));
+
+        public IEnumerable<Slot> AllSlots() => slots.Concat(OverrideSlots());
+
+        /// <summary>Every file the clips come from, the overrides' too.</summary>
+        public IEnumerable<string> AllSources() => clipSources.Concat(overrides.SelectMany(o => o.slots.Select(x => x.source))).Distinct();
+
+        /// <summary>The key of a slot's clip in CharacterImport.Result.clips: its id, or "Override:id".</summary>
+        public static string ClipKey(Slot s) => string.IsNullOrEmpty(s.variant) ? s.id : s.variant + ":" + s.id;
         public string Dir => $"{Folder}/{name}";
         public string ControllerPath => $"{Dir}/{name}.controller";
         public string PrefabPath => $"{Dir}/{name}.prefab";
@@ -76,6 +101,15 @@ namespace __PROJECT__.EditorTools.Characters
             spec.profile = spec.profile ?? new Profile();
             spec.restyle = spec.restyle ?? new Restyle();
             spec.restyle.materials = spec.restyle.materials ?? Array.Empty<MaterialRule>();
+            spec.layers = spec.layers ?? Array.Empty<Layer>();
+            foreach (var l in spec.layers)
+            {
+                l.mask = l.mask ?? Array.Empty<string>();
+                l.slots = l.slots ?? Array.Empty<string>();
+                if (string.IsNullOrEmpty(l.name)) throw new Exception($"{path}: a layer needs a \"name\"");
+                var unknown = l.slots.Where(id => spec.slots.All(s => s.id != id)).ToList();
+                if (unknown.Count > 0) throw new Exception($"{path}: layer {l.name} names slots the spec does not have: {string.Join(", ", unknown)}");
+            }
             foreach (var s in spec.slots)
             {
                 s.events = s.events ?? Array.Empty<ClipEvent>();
@@ -84,11 +118,52 @@ namespace __PROJECT__.EditorTools.Characters
             }
             var twice = spec.slots.GroupBy(s => s.id).FirstOrDefault(g => g.Count() > 1);
             if (twice != null) throw new Exception($"{path}: slot \"{twice.Key}\" is listed twice");
+            if (Directory.Exists(spec.OverridesDir))
+                foreach (var file in Directory.GetFiles(spec.OverridesDir, "*.override.json").OrderBy(f => f, StringComparer.Ordinal))
+                {
+                    var o = JsonUtility.FromJson<Override>(File.ReadAllText(file));
+                    if (o == null || string.IsNullOrEmpty(o.name)) throw new Exception($"{file}: not an override (it needs \"name\")");
+                    o.slots = o.slots ?? Array.Empty<OverrideSlot>();
+                    foreach (var x in o.slots)
+                    {
+                        if (spec.Slot(x.id) == null) throw new Exception($"{file}: {spec.name} has no slot \"{x.id}\"");
+                        if (string.IsNullOrEmpty(x.clip)) throw new Exception($"{file}: slot {x.id} needs a \"clip\"");
+                        if (string.IsNullOrEmpty(x.source)) x.source = spec.Slot(x.id).source;
+                    }
+                    spec.overrides.Add(o);
+                }
             return spec;
         }
 
         public Slot Slot(string id) => slots.FirstOrDefault(s => s.id == id);
         public IEnumerable<Slot> Wired(string wire) => slots.Where(s => s.wire == wire);
+
+        /// <summary>The clip name the importer gives a mirrored slot's clip: its own clip, so its events (which foot
+        /// lands) are its own.</summary>
+        public const string MirrorSuffix = "_Mirror";
+        public static string ImportedName(Slot s) => s.mirror ? s.clip + MirrorSuffix : s.clip;
+
+        /// <summary>The layer a slot plays on: null for the base layer.</summary>
+        public Layer LayerOf(string slotId) => layers.FirstOrDefault(l => l.slots.Contains(slotId));
+
+        /// <summary>The Animator layer index of a slot: 0 for the base layer, then the spec's layers in order (each
+        /// followed by its synced full-body layer when it has one).</summary>
+        public int LayerIndex(string slotId)
+        {
+            var l = LayerOf(slotId);
+            if (l == null) return 0;
+            var i = 1;
+            foreach (var x in layers)
+            {
+                if (x == l) return i;
+                i += x.fullBodyWhenStill ? 2 : 1;
+            }
+            return 0;
+        }
+
+        /// <summary>The Animator parameter of a trigger, hold, action, turn or death slot.</summary>
+        public static string ParameterOf(Slot s) => string.IsNullOrEmpty(s.parameter) || s.parameter == "-" || s.parameter.Contains(",")
+            ? StateName(s.id) : s.parameter;
 
         /// <summary>"jump_start" -> "JumpStart": the state a slot gets in the controller.</summary>
         public static string StateName(string slotId) =>
@@ -131,7 +206,8 @@ namespace __PROJECT__.EditorTools.Characters
     {
         /// <summary>The slot's name in the animation set: idle, walk, run, jump_start, attack, ...</summary>
         public string id = "";
-        /// <summary>How the builder connects it: locomotion, jump_start, jump_air, jump_land, trigger, hold, death.</summary>
+        /// <summary>How the builder connects it: locomotion, strafe, crouch, turn, jump_start, jump_air, jump_land,
+        /// trigger, action (a layer's one-shot), hold, death.</summary>
         public string wire = "trigger";
         /// <summary>The clip's name in its source file (the take's name after "|", or the file's name for a one-take file).</summary>
         public string clip = "";
@@ -146,7 +222,33 @@ namespace __PROJECT__.EditorTools.Characters
         public string orientation = "body";
         /// <summary>Locomotion: put an OnFootstep event where each foot lands.</summary>
         public bool footsteps;
+        /// <summary>Play the clip mirrored (Humanoid only): the right side of a strafe, turn or hit made from the left.</summary>
+        public bool mirror;
         public ClipEvent[] events = Array.Empty<ClipEvent>();
+        /// <summary>The override this slot belongs to; empty for the spec's own slots.</summary>
+        [NonSerialized] public string variant = "";
+    }
+
+    /// <summary>Overrides/<Name>.override.json beside a spec: an AnimatorOverrideController of the character's controller
+    /// with other clips in some slots (a weapon, another character on the same rig), written by `characters.py
+    /// override`. With "prefab": true it also gets a prefab variant that uses it.</summary>
+    [Serializable]
+    public class Override
+    {
+        public string schema = "forge-character-override/v1";
+        public string name = "";
+        public bool prefab;
+        public OverrideSlot[] slots = Array.Empty<OverrideSlot>();
+        public string ControllerPath(CharacterSpec spec) => $"{spec.OverridesDir}/{name}.overrideController";
+        public string PrefabPath(CharacterSpec spec) => $"{spec.OverridesDir}/{spec.name}{name}.prefab";
+    }
+
+    [Serializable]
+    public class OverrideSlot
+    {
+        public string id = "";
+        public string clip = "";
+        public string source = "";
     }
 
     /// <summary>An event on a clip: CharacterAnimator.AnimEvent fires with this name. time is 0..1 along the clip.</summary>
@@ -205,8 +307,19 @@ namespace __PROJECT__.EditorTools.Characters
     public class Layer
     {
         public string name = "";
+        /// <summary>"override" (the layer's pose replaces the base one where the mask lets it) or "additive".</summary>
+        public string blending = "override";
+        public float weight = 1f;
+        /// <summary>The AvatarMask body parts the layer plays on (AvatarMaskBodyPart names: Body, Head, LeftArm,
+        /// RightArm, LeftFingers, RightFingers, LeftHandIK, RightHandIK, Root, LeftLeg, RightLeg, LeftFootIK,
+        /// RightFootIK). The others keep the layers below.</summary>
         public string[] mask = Array.Empty<string>();
         public string[] slots = Array.Empty<string>();
+        /// <summary>A second layer, synced to this one and without a mask, plays the same actions on the whole body
+        /// while the character stands (the bridge sets its weight from Speed): a standing attack keeps its step and
+        /// its pelvis turn, a moving one keeps the legs walking.</summary>
+        public bool fullBodyWhenStill = true;
+        public const string StillSuffix = "Still";
     }
 
     /// <summary>What one run found and made. Logs/characters/<Name>.report.json.</summary>
@@ -225,7 +338,11 @@ namespace __PROJECT__.EditorTools.Characters
         public string controller = "";
         public string prefab = "";
         public string strip = "";
+        /// <summary>Every picture of the strip: the base layer's states, the directions of the 2D tree, each layer's actions.</summary>
+        public List<string> strips = new List<string>();
         public List<SlotReport> slots = new List<SlotReport>();
+        /// <summary>The overrides' clips, measured like the spec's own (variant names the override).</summary>
+        public List<SlotReport> overrides = new List<SlotReport>();
         public List<MaterialReport> materials = new List<MaterialReport>();
         public List<PoseReport> poses = new List<PoseReport>();
         public List<Check> checks = new List<Check>();
@@ -237,6 +354,7 @@ namespace __PROJECT__.EditorTools.Characters
         public void Check(string name, bool ok, string detail) => checks.Add(new Check { name = name, ok = ok, detail = detail });
 
         public SlotReport Slot(string id) => slots.FirstOrDefault(s => s.id == id);
+        public SlotReport Row(Slot s) => string.IsNullOrEmpty(s.variant) ? Slot(s.id) : overrides.FirstOrDefault(r => r.id == s.id && r.variant == s.variant);
 
         public void Save()
         {
@@ -250,6 +368,8 @@ namespace __PROJECT__.EditorTools.Characters
     public class SlotReport
     {
         public string id = "";
+        /// <summary>The override the row belongs to; empty for the spec's own slots.</summary>
+        public string variant = "";
         public string wire = "";
         public string clip = "";
         public string source = "";
@@ -262,6 +382,16 @@ namespace __PROJECT__.EditorTools.Characters
         public string speedSource = "";
         /// <summary>The blend tree threshold read back from the saved controller, -1 when not in the tree.</summary>
         public float threshold = -1f;
+        /// <summary>The body's measured velocity over the ground, m/s in its own axes (x right, y forward), at scale 1:
+        /// a strafe child's position in the 2D tree. Mirrored slots have x turned over.</summary>
+        public Vector2 velocity;
+        /// <summary>The 2D tree position read back from the saved controller.</summary>
+        public Vector2 position;
+        public bool mirror;
+        /// <summary>The child's cycle offset in its tree, so that its left foot lands when the forward clip's does.</summary>
+        public float cycleOffset;
+        /// <summary>The Animator layer the state is on (0 = base).</summary>
+        public int layer;
         /// <summary>How fast the hips leave their place over the clip, m/s: near 0 for an in-place clip.</summary>
         public float travel;
         /// <summary>How far a looping clip's feet and hips are apart between its last and first frame, metres.</summary>
@@ -275,6 +405,10 @@ namespace __PROJECT__.EditorTools.Characters
         public float[] footsteps = Array.Empty<float>();
         public int[] footstepFeet = Array.Empty<int>();
         public int events;
+        /// <summary>A turn's root rotation over the clip, degrees, Unity yaw (positive = right).</summary>
+        public float turnDegrees;
+        /// <summary>Events found from the motion (HitStart, Contact, HitEnd, ComboOpen, ComboClose), 0..1 along the clip.</summary>
+        public List<ClipEvent> measuredEvents = new List<ClipEvent>();
         public string note = "";
     }
 
