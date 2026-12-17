@@ -33,13 +33,16 @@ death, plus what the genre adds.
 
 ## What each genre adds
 
+The blend times are each genre's feel, but never shorter than gate C21's minimum for the default clips' poses (the
+largest gap a blend crosses / 6 m/s, times 1.2 for Unity's uneven blend): `sets --json` prints each profile.
+
 | Genre | Tier m adds | Tier s adds | Rig | Feel of the timings |
 |---|---|---|---|---|
-| `third-person` | nothing | sprint, roll, a 3-hit combo on the upper-body layer, a second hit, 4-way hits, stagger, a second death, interact, pick up, crouch, 4- and 8-way strafes, turns | humanoid | weighty: 0.1 s in, 0.2 s out |
-| `platformer` | nothing | sprint, fall, double jump, dash, wall slide, ledge hang, crouch, victory | humanoid | snappy: 0.03 to 0.1 s |
-| `top-down` | `roll` (the dodge); no jump | the jump, sprint, 4- and 8-way strafes (to the aim), shoot, reload and draw on the upper-body layer, a second attack and hit, interact, pick up, a second death | humanoid | quick: 0.06 to 0.15 s |
-| `fps` | its own list: idle, walk, run, jump, `attack` (fire), reload, draw, holster | aim down sights, empty reload, melee, inspect (all full body: the arms are the whole rig, no layer) | generic | quick: 0.05 to 0.1 s |
-| `casual` | `victory`, `defeat` (optional); no jump | the jump, two emotes, interact, sit, sprint | humanoid | soft: 0.12 to 0.2 s |
+| `third-person` | nothing | sprint, roll, a 3-hit combo on the upper-body layer, a second hit, 4-way hits, stagger, a second death, interact, pick up, crouch, 4- and 8-way strafes, turns | humanoid | weighty: one-shots and crouch 0.15 s in, 0.2 s out; jump 0.13, landing 0.18; upper-body actions 0.15 in, 0.28 out |
+| `platformer` | nothing | sprint, fall, double jump, dash, wall slide, ledge hang, crouch, victory | humanoid | snappy where the poses allow: hits 0.05, landing out 0.09, death 0.08; crouch, roll, jump and landing at their minimum (0.12 to 0.18 s: gate C21) |
+| `top-down` | `roll` (the dodge); no jump | the jump, sprint, 4- and 8-way strafes (to the aim), shoot, reload and draw on the upper-body layer, a second attack and hit, interact, pick up, a second death | humanoid | quick: hits 0.06; one-shots 0.15; jump 0.13, landing 0.18; shoot, reload, draw 0.15 in, 0.28 out |
+| `fps` | its own list: idle, walk, run, jump, `attack` (fire), reload, draw, holster | aim down sights, empty reload, melee, inspect (all full body: the arms are the whole rig, no layer) | generic | quick: hits 0.05, landing out 0.1; actions 0.15 in, 0.14 out; jump 0.13, landing 0.18 |
+| `casual` | `victory`, `defeat` (optional); no jump | the jump, two emotes, interact, sit, sprint | humanoid | soft: 0.15 in, 0.2 out; jump 0.13, landing 0.18 |
 
 **Optional at tier m:** casual's `defeat` never stops `add` (the default pack has none: the round ends on victory,
 or name a clip). Every slot of tier s and f is optional: missing, it is built (below), mirrored, or left out with a note.
@@ -108,6 +111,7 @@ character build; Blender: `characters.py measure --character <body>`). The same 
 | the UAL's own mannequin (1.83 m), Blender | 0.98 | 5.90 | 8.90 |
 | UBC male (1.82 m), Unity / Blender | 1.014 / 1.021 | 6.015 / 6.097 | - / 9.28 |
 | UBC female (1.78 m), Unity / Blender | 0.989 / 0.987 | 5.643 / none (no contact found) | - / 9.06 |
+| UBC female, Unity through the Animator, turned straight (the build's numbers since the heading fix) | 0.972 | 5.817 | 8.780 |
 
 Unity and Blender use the same rule but not the same skeleton reading: on one body they differ by up to 1.3 %, and
 Blender's contact search can miss a gait that Unity measures. The blend tree takes Unity's number, measured on the
@@ -129,6 +133,7 @@ its source (references/gates.md, "Gating built clips"); measured on 2026-12-17 (
 | walk_back | `Walk_Back_Loop` | Walk_Loop played backward, aligned on the left foot, foot lock | 0.98 m/s back, slide 0.09 cm | Walk_Loop slides 4.61 cm; inherits C10a |
 | walk_fwd_left, walk_back_left | `Walk_Fwd_Left_Loop`, `Walk_Back_Left_Loop` | legs turned 45° (and -45° of the backward walk) under a body facing forward, foot lock | 0.98 m/s, slide 0.09 cm | the same |
 | run_back, run_fwd_left, run_back_left | `Jog_*` | the same from Jog_Fwd_Loop | 5.90 m/s, slide 0.0 cm | Jog_Fwd_Loop slides 0.53 cm |
+| run, sprint (only with `--rebuild-gaits`) | `Jog_Fwd_Rebuilt_Loop`, `Sprint_Rebuilt_Loop` | the pack's clip played backward twice (through `Jog_Back_Loop`, `Sprint_Back_Loop`): facing +Z, foot lock; imported as authored | 5.90 and 8.90 m/s forward, slide 0.0 cm | replace the pack's. By default the build turns the pack's run and sprint straight instead (a rotation offset; references/gates.md, "The heading of a forward gait") |
 | turn_left | `Turn_Left_90` | Idle_Loop turned 90° in 0.8 s, each foot steps once (IK) | planted drift 0.18 cm | pass |
 | hit_back, hit_left | `Hit_Back`, `Hit_Left` | Hit_Chest's body motion turned 180° and 90°, feet by IK | IK miss 1.5 and 1.9 cm | pass |
 | walk_left, run_left (only with `--build-side-strafes`) | `Walk_Left_Loop`, `Jog_Left_Loop` | legs turned 90° | as above | a hip twist: reads as a crab step |

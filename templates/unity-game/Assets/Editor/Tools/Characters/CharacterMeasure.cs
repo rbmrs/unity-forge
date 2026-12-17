@@ -15,6 +15,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using UnityEditor.Animations;
 using UnityEngine;
 
 namespace __PROJECT__.EditorTools.Characters
@@ -22,6 +23,58 @@ namespace __PROJECT__.EditorTools.Characters
     public static class CharacterMeasure
     {
         static readonly string[] FootWords = { "foot", "paw", "hoof", "toe", "ankle" };
+
+        /// <summary>Each foot's sole: the lowest vertex of the skinned meshes among the vertices the foot or its ball
+        /// carries the most, in a transform's space (unscaled). One per character instance; Dispose frees its meshes.</summary>
+        public sealed class Soles : IDisposable
+        {
+            readonly List<(SkinnedMeshRenderer skin, Mesh baked, int[][] perFoot)> parts = new List<(SkinnedMeshRenderer, Mesh, int[][])>();
+            readonly Transform space;
+            readonly int count;
+
+            public Soles(GameObject go, Transform space, Transform[] feet)
+            {
+                this.space = space;
+                count = feet.Length;
+                var bones = feet.Select(f => new HashSet<Transform> { f, f.parent }).ToArray();
+                foreach (var skin in go.GetComponentsInChildren<SkinnedMeshRenderer>())
+                {
+                    if (skin.sharedMesh == null) continue;
+                    var weights = skin.sharedMesh.boneWeights;
+                    var per = new int[count][];
+                    for (var f = 0; f < count; f++)
+                        per[f] = Enumerable.Range(0, weights.Length).Where(v => weights[v].boneIndex0 >= 0 && weights[v].boneIndex0 < skin.bones.Length
+                            && bones[f].Contains(skin.bones[weights[v].boneIndex0])).ToArray();
+                    if (per.Any(x => x.Length > 0)) parts.Add((skin, new Mesh(), per));
+                }
+            }
+
+            public bool Any => parts.Count > 0;
+
+            /// <summary>Each foot's lowest vertex now; NaN for a foot no mesh carries.</summary>
+            public float[] Now()
+            {
+                var low = Enumerable.Repeat(float.NaN, count).ToArray();
+                foreach (var (skin, baked, per) in parts)
+                {
+                    skin.BakeMesh(baked, false);
+                    var v = baked.vertices;
+                    var m = space.worldToLocalMatrix * skin.transform.localToWorldMatrix;
+                    for (var f = 0; f < per.Length; f++)
+                        foreach (var i in per[f])
+                        {
+                            var y = m.MultiplyPoint3x4(v[i]).y;
+                            if (float.IsNaN(low[f]) || y < low[f]) low[f] = y;
+                        }
+                }
+                return low;
+            }
+
+            public void Dispose()
+            {
+                foreach (var p in parts) UnityEngine.Object.DestroyImmediate(p.baked);
+            }
+        }
 
         /// <summary>The model at the origin with its avatar: clips are sampled on it and read in its own space.</summary>
         public sealed class Rig : IDisposable
@@ -41,6 +94,22 @@ namespace __PROJECT__.EditorTools.Characters
                 if (animator == null) animator = go.AddComponent<Animator>();
                 if (animator.avatar == null) animator.avatar = avatar;
                 animator.applyRootMotion = false;
+                Find(spec, go, animator, out feet, out hips, out ends);
+                height = CharacterImport.HeightOf(model);
+                soles = new Soles(go, go.transform, feet);
+                restSoles = soles.Now();   // the file's rest pose, before anything is sampled
+            }
+
+            /// <summary>The feet's soles, and where they are in the rest pose.</summary>
+            public readonly Soles soles;
+            public readonly float[] restSoles;
+
+            /// <summary>The bones the measurement reads on any instance of the character (the model, or its prefab):
+            /// the feet (the balls of the feet when the rig has them), the hips, and the hands and feet.</summary>
+            public static void Find(CharacterSpec spec, GameObject go, Animator animator, out Transform[] feet, out Transform hips, out Transform[] ends)
+            {
+                hips = null;
+                ends = Array.Empty<Transform>();
                 var found = new List<Transform>();
                 if (spec.Humanoid && animator.avatar != null && animator.isHuman)
                 {
@@ -77,7 +146,6 @@ namespace __PROJECT__.EditorTools.Characters
                         if (hips == null) hips = all.FirstOrDefault(t => t != go.transform && t.name.ToLowerInvariant().Contains(word) && t.GetComponent<Renderer>() == null);
                 }
                 feet = found.Where(t => t != null).Distinct().ToArray();
-                height = CharacterImport.HeightOf(model);
             }
 
             static bool Ball(string name)
@@ -90,7 +158,11 @@ namespace __PROJECT__.EditorTools.Characters
             public Vector3 Foot(int i) => go.transform.InverseTransformPoint(feet[i].position);
             public Vector3 Hips => hips != null ? go.transform.InverseTransformPoint(hips.position) : Vector3.zero;
             public Vector3 End(int i) => go.transform.InverseTransformPoint(ends[i].position);
-            public void Dispose() => UnityEngine.Object.DestroyImmediate(go);
+            public void Dispose()
+            {
+                soles.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
         }
 
         /// <summary>Fills each slot's report row from its clip.</summary>
@@ -154,7 +226,185 @@ namespace __PROJECT__.EditorTools.Characters
                     Events(spec, s, rig, clip, row);
                 }
                 Jump(spec, imported, rig, report);
+                ThroughTheAnimator(spec, imported, rig, report);
             }
+        }
+
+        /// <summary>The moving clips played the way the game plays them: each in a state of its own on this body, through
+        /// the Animator (Humanoid retargeting, the importer's body orientation, rotation offset and mirror, foot IK as the
+        /// trees have it). Their velocity over the ground there is the one the trees and gates use: AnimationClip.
+        /// SampleAnimation reads the clip as its file holds it, and the Animator can turn a gait off its facing (UAL's
+        /// jog ran 29 degrees to the right on a UBC body). Also each clip's own slide (Blender's C9 rule) and, for a
+        /// forward gait, its heading.</summary>
+        static void ThroughTheAnimator(CharacterSpec spec, CharacterImport.Result imported, Rig rig, CharacterReport report)
+        {
+            var animator = rig.go.GetComponent<Animator>();
+            if (animator == null || rig.feet.Length == 0) return;
+            var moving = spec.AllSlots().Where(s => (s.wire == "locomotion" || s.wire == "strafe" || s.wire == "crouch") && s.id != "idle" && s.id != "crouch_idle"
+                && imported.clips.ContainsKey(CharacterSpec.ClipKey(s)) && report.Row(s) != null).ToList();
+            if (moving.Count == 0) return;
+            var temp = new AnimatorController { name = "CharacterMeasure.Animator", hideFlags = HideFlags.DontSave };
+            temp.AddLayer("Clips");
+            var sm = temp.layers[0].stateMachine;
+            var states = new List<AnimatorState>();
+            var original = animator.runtimeAnimatorController;
+            var culling = animator.cullingMode;
+            try
+            {
+                foreach (var s in moving)
+                {
+                    var st = sm.AddState($"{s.variant}_{s.id}");
+                    st.motion = imported.clips[CharacterSpec.ClipKey(s)];
+                    st.iKOnFeet = spec.Humanoid;
+                    states.Add(st);
+                }
+                animator.runtimeAnimatorController = temp;
+                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                animator.fireEvents = false;   // the model has no receiver: its clips' events would log errors
+                animator.Rebind();
+                for (var k = 0; k < moving.Count; k++)
+                {
+                    var s = moving[k];
+                    var row = report.Row(s);
+                    var clip = imported.clips[CharacterSpec.ClipKey(s)];
+                    if (clip.length < 0.05f) continue;
+                    // at 60 samples a second, as gate C23 steps the game: the two read a contact alike
+                    var n = Mathf.Clamp(Mathf.RoundToInt(clip.length * 60f), 8, 4800);
+                    var feet = new Vector3[rig.feet.Length][];
+                    for (var f = 0; f < feet.Length; f++) feet[f] = new Vector3[n];
+                    for (var i = 0; i < n; i++)
+                    {
+                        animator.Play(states[k].nameHash, 0, (float)i / n);
+                        animator.Update(0f);
+                        for (var f = 0; f < feet.Length; f++) feet[f][i] = rig.Foot(f);
+                    }
+                    var ground = GroundStep(rig, feet, clip.length);
+                    if (ground.sqrMagnitude < 1e-8f) continue;
+                    var v = -ground;
+                    row.ownSlideCm = OwnSlide(rig, feet, ground, clip.length, out var planted);
+                    // the planted soles' height against the rest pose's, on a sample of the planted frames
+                    if (rig.soles.Any)
+                    {
+                        var lifts = new List<float>();
+                        for (var i = 0; i < n; i += 2)
+                            for (var f = 0; f < feet.Length; f++)
+                            {
+                                if (!planted[f][i] || float.IsNaN(rig.restSoles[f])) continue;
+                                animator.Play(states[k].nameHash, 0, (float)i / n);
+                                animator.Update(0f);
+                                lifts.Add(rig.soles.Now()[f] - rig.restSoles[f]);
+                            }
+                        if (lifts.Count > 0) row.soleLift = Median(lifts);
+                    }
+                    row.heightOffset = CharacterImport.HeightOffset(s.source, CharacterSpec.ImportedName(s));
+                    if (s.wire != "strafe") row.heading = Mathf.Atan2(v.x, v.y) * Mathf.Rad2Deg;
+                    row.rotationOffset = CharacterImport.RotationOffset(s.source, CharacterSpec.ImportedName(s));
+                    if (row.speedSource == "declared") { row.velocity = v.normalized * row.speed; continue; }
+                    row.velocity = v;
+                    row.speed = v.magnitude;
+                    row.speedSource = "measured";
+                }
+            }
+            finally
+            {
+                animator.runtimeAnimatorController = original;
+                animator.cullingMode = culling;
+                foreach (var o in states.Cast<UnityEngine.Object>().Append(sm).Append(temp)) UnityEngine.Object.DestroyImmediate(o);
+                animator.Rebind();
+            }
+        }
+
+        /// <summary>A forward gait turned off straight ahead by more than this many degrees gets a rotation offset.</summary>
+        public const float YawTolerance = 1f;
+        /// <summary>... unless it turns more than this: then it is not a forward gait (a clip in the wrong slot).</summary>
+        public const float YawLimit = 45f;
+
+        /// <summary>The rotation offsets that turn each forward gait (a locomotion or crouch slot) straight ahead in the
+        /// Animator, per clip of a file; empty when every one already runs within YawTolerance. An offset of +10 turns
+        /// the travel about 10 degrees to the left (measured on Unity 6000.5.1f1), so the new offset is the old one plus
+        /// the heading.</summary>
+        public static Dictionary<string, float> Yaws(CharacterSpec spec, CharacterReport report)
+        {
+            var yaws = new Dictionary<string, float>();
+            foreach (var s in spec.AllSlots().Where(s => s.wire == "locomotion" || s.wire == "crouch"))
+            {
+                var row = report.Row(s);
+                if (row == null || row.speed <= 0f || Mathf.Abs(row.heading) <= YawTolerance) continue;
+                if (Mathf.Abs(row.heading) > YawLimit)
+                {
+                    report.warnings.Add($"{s.id} ({s.clip}) travels {row.heading:0} degrees off straight ahead in the Animator: not turned (a clip in the wrong slot?)");
+                    continue;
+                }
+                yaws[CharacterImport.ClipId(s.source, CharacterSpec.ImportedName(s))] = row.rotationOffset + row.heading;
+            }
+            return yaws;
+        }
+
+        /// <summary>A moving loop whose planted soles stand more than this (m) above or below the rest pose's gets a
+        /// height offset.</summary>
+        public const float HeightTolerance = 0.003f;
+
+        /// <summary>The height offsets that put each moving loop's planted soles at the rest pose's sole height in the
+        /// Animator, per clip of a file. An offset of +0.05 lowers the body 5.07 cm (measured on Unity 6000.5.1f1), so the
+        /// new offset is the old one plus the lift. Blender's built clips stand where their sources do; Unity's
+        /// retargeting lifted the built backward walks 1.4 to 1.7 cm on UBC bodies (gate C23).</summary>
+        public static Dictionary<string, float> Heights(CharacterSpec spec, CharacterReport report)
+        {
+            var heights = new Dictionary<string, float>();
+            foreach (var s in spec.AllSlots().Where(s => s.wire == "locomotion" || s.wire == "strafe" || s.wire == "crouch"))
+            {
+                var row = report.Row(s);
+                if (row == null || row.speed <= 0f || float.IsNaN(row.soleLift) || Mathf.Abs(row.soleLift) <= HeightTolerance) continue;
+                heights[CharacterImport.ClipId(s.source, CharacterSpec.ImportedName(s))] = row.heightOffset + row.soleLift;
+            }
+            return heights;
+        }
+
+        /// <summary>Blender's C9 on the Animator's feet: in an in-place loop the ground runs backward at the clip's speed;
+        /// the largest distance of a planted ball from that track over one contact, cm, scaled to a 1.80 m body. A frame
+        /// is planted when the ball is low and moves against the ground slower than PlantedShare of the ground's speed
+        /// (gate C23's rule: CharacterGates.PlantedSpeed), so the clip alone and the clip in the game are read alike.</summary>
+        public const float PlantedShare = 0.2f;
+
+        static float OwnSlide(Rig rig, Vector3[][] feet, Vector2 ground, float length, out bool[][] plantedFrames)
+        {
+            plantedFrames = new bool[feet.Length][];
+            var n = feet[0].Length;
+            var dt = length / n;
+            var down = Down(feet, Tolerance(rig));
+            var size = rig.height >= 1.5f && rig.height <= 2.0f ? 1f : Mathf.Max(0.1f, rig.height) / 1.8f;
+            var speed = Mathf.Max(0.25f, ground.magnitude);
+            var worst = 0f;
+            for (var f = 0; f < feet.Length; f++)
+            {
+                var planted = new bool[n];
+                for (var i = 0; i < n; i++)
+                {
+                    var q = feet[f][(i + n - 1) % n];
+                    var p = feet[f][i];
+                    var rel = new Vector2(p.x - q.x, p.z - q.z) - ground * dt;   // the ball against the running ground
+                    planted[i] = down[f][i] && rel.magnitude <= Mathf.Max(PlantedShare * speed, 0.05f) * dt;
+                }
+                plantedFrames[f] = planted;
+                if (planted.All(x => x) || !planted.Any(x => x)) continue;
+                var start = Array.FindIndex(planted, x => !x);
+                for (var k = 1; k <= n; k++)
+                {
+                    var i = (start + k) % n;
+                    if (!planted[i] || planted[(i + n - 1) % n]) continue;   // a contact begins at i
+                    var run = 0;
+                    while (run < n && planted[(i + run) % n]) run++;
+                    if (run < 2) continue;
+                    var o = feet[f][i];
+                    for (var j = 0; j < run; j++)
+                    {
+                        var p = feet[f][(i + j) % n];
+                        var track = new Vector2(o.x, o.z) + ground * dt * j;
+                        worst = Mathf.Max(worst, (new Vector2(p.x, p.z) - track).magnitude);
+                    }
+                }
+            }
+            return worst * 100f / size;
         }
 
         static float[] HipsHeight(Rig rig, AnimationClip clip, int n)
@@ -252,7 +502,8 @@ namespace __PROJECT__.EditorTools.Characters
         /// <summary>A foot is down while it is within 1.5 cm of its own lowest height, on a 1.80 m body (the same rule
         /// as the kit's Blender measurement, tools/blender/char_measure.py; the two read the skeleton differently and differ
         /// by about 1 % on one body, so the blend tree takes this one).</summary>
-        static float Tolerance(Rig rig) => Mathf.Max(0.002f, 0.015f * rig.height / 1.8f);
+        static float Tolerance(Rig rig) => Tolerance(rig.height);
+        public static float Tolerance(float height) => Mathf.Max(0.002f, 0.015f * height / 1.8f);
 
         /// <summary>Per foot and frame: is it down? One frame alone is a foot passing by, not a contact.</summary>
         static bool[][] Down(Vector3[][] feet, float tol)
@@ -424,7 +675,7 @@ namespace __PROJECT__.EditorTools.Characters
             row.note = (row.note + " " + string.Join(", ", list.Select(e => $"{e.name} {e.time:0.00}"))).Trim();
         }
 
-        static float Median(IEnumerable<float> values)
+        public static float Median(IEnumerable<float> values)
         {
             var v = values.OrderBy(x => x).ToList();
             return v.Count % 2 == 1 ? v[v.Count / 2] : 0.5f * (v[v.Count / 2 - 1] + v[v.Count / 2]);

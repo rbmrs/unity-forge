@@ -16,6 +16,7 @@
   python characters.py override <game> --name <Override> --slot <id>=<clip> [...] [--character Player] [--prefab]
           [--animations <key or Assets/...> ...]
   python characters.py adapt <files ...> --recipe <recipes.json> --out <folder> [--character <file>] [--prefix <p>]
+  python characters.py gate-unity <game> [--character <Name>] [--class hero|npc|crowd] [--platform pc|mobile]
   python characters.py check <game>
   python characters.py measure <files or a folder ...> [--json <out>] [--rig auto|mixamo|ual|unity|mpfb]
           [--character <file>] [--height <m>] [--clips a,b] [--loop a,b] [--oneshot a,b]
@@ -39,6 +40,10 @@ restyle), then one Unity run that imports the model and clips, measures each loc
 the Animator Controller and the prefab, and renders a strip of poses to Logs/characters/<Name>_strip.png. A model or
 clip file under Assets/ must have a manifest entry (adopt it first), or be the game's own (--own).
 build runs that Unity step again after you edit a spec (restyle, events, a slot's clip).
+gate-unity runs the Unity gates (C2 to C4, C13 to C25; skills/forge-characters/references/gates.md) on the characters
+as they are, building nothing: the avatar and its sides, import warnings, import settings, speeds against the blend
+tree, transition pops and foot slide with the Animator stepped, footstep feet, event receivers, budgets. add and build
+run the same gates after they build.
 check fails (exit 1) when the game's GitHub remote is public and the manifest records a private-only pack, or git
 tracks a file of one: run it before every push.
 measure, gate and sheet run the kit's Blender scripts (tools/blender/char_*.py) in `blender -b --factory-startup`:
@@ -57,6 +62,7 @@ DATA = ('.fbx', '.glb', '.gltf', '.bin', '.png', '.jpg', '.jpeg', '.tga')   # wh
 MODELS = ('.fbx', '.glb', '.gltf')
 TOOLS = ('Assets/Editor/Tools/Characters', 'Assets/Scripts/Characters', 'Assets/Tests/PlayMode/Characters')   # the template's character tools and their PlayMode gate
 PIPELINE = 'EditorTools.Characters.CharacterPipeline.Run'
+GATES = 'EditorTools.Characters.CharacterGates.Run'
 
 # --- animation sets -------------------------------------------------------------------------------------------------
 # slot id: (wire, loops, Animator parameter, usual seconds, note). wire says how the Animator builder connects it:
@@ -159,8 +165,8 @@ GENRES = {
         'f': ['starts_stops', 'lean_additive', 'block', 'knockdown_getup', 'ladder_climb_vault', 'emote'],
         'upper': ['attack', 'attack_2', 'attack_3'],
         'rig': 'humanoid',
-        'profile': {'actionIn': 0.1, 'actionOut': 0.2, 'actionExit': 0.85, 'jumpIn': 0.08, 'jumpStart': 0.25, 'airIn': 0.12, 'landIn': 0.08,
-                    'landOut': 0.15, 'landExit': 0.7, 'hitIn': 0.08, 'deathIn': 0.12},
+        'profile': {'actionIn': 0.15, 'actionOut': 0.2, 'actionExit': 0.85, 'jumpIn': 0.13, 'jumpStart': 0.25, 'airIn': 0.12, 'landIn': 0.18,
+                    'landOut': 0.15, 'landExit': 0.7, 'hitIn': 0.08, 'deathIn': 0.12, 'layerIn': 0.15, 'layerOut': 0.28},
         'note': 'The character faces where it moves and the camera orbits; with a lock-on it strafes: Move(velocity) '
                 'feeds the 2D tree (8 ways; without side clips a side move turns the body onto a diagonal). A 3-hit '
                 'combo plays on the upper-body layer while the legs move, on the whole body while it stands.'},
@@ -169,9 +175,9 @@ GENRES = {
         's': ['sprint', 'fall', 'double_jump', 'dash', 'wall_slide', 'ledge_hang', 'crouch_idle', 'crouch_walk', 'victory'],
         'f': ['starts_stops', 'hit_back', 'death_2', 'ladder_climb_vault', 'emote'],
         'rig': 'humanoid',
-        'profile': {'actionIn': 0.05, 'actionOut': 0.1, 'actionExit': 0.9, 'jumpIn': 0.03, 'jumpStart': 0.12, 'airIn': 0.06, 'landIn': 0.04,
-                    'landOut': 0.08, 'landExit': 0.5, 'hitIn': 0.04, 'deathIn': 0.08},
-        'note': 'Snappy: blends of 0.03 to 0.1 s, so a press shows at once. The motor owns the jump arc. Double jump, '
+        'profile': {'actionIn': 0.15, 'actionOut': 0.15, 'actionExit': 0.9, 'jumpIn': 0.13, 'jumpStart': 0.12, 'airIn': 0.12, 'landIn': 0.18,
+                    'landOut': 0.09, 'landExit': 0.5, 'hitIn': 0.05, 'deathIn': 0.08, 'layerIn': 0.15, 'layerOut': 0.28},
+        'note': 'Snappy where the poses allow (hits 0.05 s); a crouch, roll, jump or landing takes its minimum (gate C21), so a press still shows at once. The motor owns the jump arc. Double jump, '
                 'wall slide and ledge grab are what a platformer adds first (tier s: few packs have them).'},
     'top-down': {
         'm': GROUND + ['roll'],
@@ -180,8 +186,8 @@ GENRES = {
         'f': ['aim_idle', 'aim_offsets'] + HITS_4 + ['knockdown_getup', 'emote'],
         'upper': ['shoot', 'reload', 'draw', 'attack', 'attack_2'],
         'rig': 'humanoid',
-        'profile': {'actionIn': 0.08, 'actionOut': 0.15, 'actionExit': 0.85, 'jumpIn': 0.06, 'jumpStart': 0.2, 'airIn': 0.1, 'landIn': 0.06,
-                    'landOut': 0.12, 'landExit': 0.6, 'hitIn': 0.06, 'deathIn': 0.1},
+        'profile': {'actionIn': 0.15, 'actionOut': 0.15, 'actionExit': 0.85, 'jumpIn': 0.13, 'jumpStart': 0.2, 'airIn': 0.12, 'landIn': 0.18,
+                    'landOut': 0.12, 'landExit': 0.6, 'hitIn': 0.06, 'deathIn': 0.1, 'layerIn': 0.15, 'layerOut': 0.28},
         'note': 'Twin-stick: the body faces the aim and the legs follow the move direction (Move(velocity), 8 ways); '
                 'shoot, reload and draw play on the upper-body layer. Feet are small on screen (the slide gate may take '
                 '--slide-cm 4). The dodge roll is part of the minimum; a jump is not (tier s).'},
@@ -189,9 +195,11 @@ GENRES = {
         'm': ['idle', 'walk', 'run', 'jump_start', 'jump_air', 'jump_land', 'attack', 'reload', 'draw', 'holster'],
         's': ['ads_in', 'ads_idle', 'ads_fire', 'ads_out', 'reload_empty', 'melee', 'inspect'],
         'f': ['aim_offsets', 'lean_additive', 'emote'],
+        # the default packs have no weapon draw or holster: the game plays without them until a pack brings them
+        'optional': ['draw', 'holster'],
         'rig': 'generic',
-        'profile': {'actionIn': 0.05, 'actionOut': 0.1, 'actionExit': 0.9, 'jumpIn': 0.05, 'jumpStart': 0.15, 'airIn': 0.1, 'landIn': 0.05,
-                    'landOut': 0.1, 'landExit': 0.6, 'hitIn': 0.05, 'deathIn': 0.1},
+        'profile': {'actionIn': 0.15, 'actionOut': 0.14, 'actionExit': 0.9, 'jumpIn': 0.13, 'jumpStart': 0.15, 'airIn': 0.12, 'landIn': 0.18,
+                    'landOut': 0.1, 'landExit': 0.6, 'hitIn': 0.05, 'deathIn': 0.1, 'layerIn': 0.15, 'layerOut': 0.28},
         'note': 'First-person arms: a Generic rig, no feet, so give each locomotion slot its speed (--speed walk=2.5). '
                 'attack is the fire clip. Bob, sway and recoil are code. The arms are the whole rig: no layer, no mask. '
                 'Enemies and a third-person body use the third-person set.'},
@@ -201,8 +209,8 @@ GENRES = {
         'f': ['starts_stops', 'death_2', 'hit_back'],
         'optional': ['defeat'],
         'rig': 'humanoid',
-        'profile': {'actionIn': 0.12, 'actionOut': 0.2, 'actionExit': 0.85, 'jumpIn': 0.08, 'jumpStart': 0.25, 'airIn': 0.12, 'landIn': 0.08,
-                    'landOut': 0.15, 'landExit': 0.7, 'hitIn': 0.08, 'deathIn': 0.12},
+        'profile': {'actionIn': 0.15, 'actionOut': 0.2, 'actionExit': 0.85, 'jumpIn': 0.13, 'jumpStart': 0.25, 'airIn': 0.12, 'landIn': 0.18,
+                    'landOut': 0.15, 'landExit': 0.7, 'hitIn': 0.08, 'deathIn': 0.12, 'layerIn': 0.15, 'layerOut': 0.28},
         'note': 'Mobile casual: at most 30 to 40 bones and 2 bone influences per vertex. Victory and defeat end a round '
                 '(the default pack has no defeat: name one, or the round ends on victory only); a jump comes at tier s.'},
 }
@@ -256,6 +264,11 @@ PACKS = {
             {'name': 'Jog_Left_Loop', 'op': 'strafe', 'clip': 'Jog_Fwd_Loop', 'yaw': 90, 'align': 'Jog_Fwd_Loop', 'side': True},
             {'name': 'Jog_Fwd_Left_Loop', 'op': 'strafe', 'clip': 'Jog_Fwd_Loop', 'yaw': 45, 'align': 'Jog_Fwd_Loop'},
             {'name': 'Jog_Back_Left_Loop', 'op': 'strafe', 'clip': 'Jog_Back_Loop', 'yaw': -45, 'align': 'Jog_Fwd_Loop'},
+            # --rebuild-gaits: the forward run and sprint played backward twice (facing +Z, foot-locked) replace the
+            # pack's. Not needed by default: the build turns a forward gait straight with a measured rotation offset
+            {'name': 'Jog_Fwd_Rebuilt_Loop', 'op': 'reverse', 'clip': 'Jog_Back_Loop', 'align': 'Jog_Fwd_Loop', 'replaces': 'run'},
+            {'name': 'Sprint_Back_Loop', 'op': 'reverse', 'clip': 'Sprint_Loop', 'align': 'Sprint_Loop', 'gaits': True},
+            {'name': 'Sprint_Rebuilt_Loop', 'op': 'reverse', 'clip': 'Sprint_Back_Loop', 'align': 'Sprint_Loop', 'replaces': 'sprint'},
             {'name': 'Turn_Left_90', 'op': 'turn', 'clip': 'Idle_Loop', 'yaw': 90, 'seconds': 0.8},
             {'name': 'Hit_Back', 'op': 'redirect', 'clip': 'Hit_Chest', 'yaw': 180},
             {'name': 'Hit_Left', 'op': 'redirect', 'clip': 'Hit_Chest', 'yaw': 90},
@@ -342,6 +355,14 @@ class Steps:
 
 
 # --- the game -------------------------------------------------------------------------------------------------------
+
+def spec_names(game):
+    """Every character spec of a game: Assets/Characters/<Name>/<Name>.character.json and nothing else (CharacterSpec.Names
+    in Unity uses the same rule)."""
+    folder = game / 'Assets' / 'Characters'
+    return sorted(d.name for d in folder.iterdir() if d.is_dir() and (d / f'{d.name}.character.json').is_file()) \
+        if folder.is_dir() else []
+
 
 def games_folder():
     return Path(os.environ.get('UNITY_FORGE_GAMES') or Path.home() / 'UnityGames')
@@ -964,41 +985,64 @@ def run_once(cmd, env, what):
     return code
 
 
-def run_unity(game, names, strip, steps):
+def code_hash(game):
+    """A hash of what a compile reads: every script and assembly definition under Assets/, and the package manifest."""
+    h = hashlib.sha256()
+    files = sorted(p for p in (game / 'Assets').rglob('*') if p.suffix in ('.cs', '.asmdef', '.asmref') and p.is_file())
+    for p in files + [game / 'Packages' / 'manifest.json']:
+        if p.is_file():
+            h.update(p.relative_to(game).as_posix().encode('utf-8'))
+            h.update(p.read_bytes())
+    return h.hexdigest()
+
+
+def run_unity(game, names, strip, steps, method=PIPELINE, kind='report', env=None, strict=False):
     """The character pipeline through the game's own runner, for one spec or for all of them; (exit code, {name: its
-    report or None}). Two editor runs: the compile, in the environment as it is, so Burst compiles what it must; then
-    the step with UNITY_BURST_DISABLE_COMPILATION=1. Importing models and building a controller use no Burst code,
+    report or None}). Two editor runs: the compile, in the environment as it is, so Burst compiles what it must (skipped
+    when no script, assembly definition or package changed since the last good one); then the step with
+    UNITY_BURST_DISABLE_COMPILATION=1. Importing models and building a controller use no Burst code,
     and on Unity 6000.5.1f1 the Burst compiler's thread crashed the editor (a segmentation fault in Mono) in runs that
     had just compiled scripts. An editor crash is run once more."""
     path = runner(game)
     project = project_name(game)
     folder = game / 'Logs' / 'characters'
     for name in names:
-        if (folder / f'{name}.report.json').exists():
-            (folder / f'{name}.report.json').unlink()
+        if (folder / f'{name}.{kind}.json').exists():
+            (folder / f'{name}.{kind}.json').unlink()
     t = time.time()
-    code = run_once([sys.executable, str(path), 'compile'], dict(os.environ), 'compile')
-    steps.add('unity: compile (Burst on)', time.time() - t)
-    if code != 0:
-        print(f'the compile failed (exit code {code}): read Logs/forge/compile.log, fix it, run this again')
-        return code, {name: None for name in names}, 0.0
+    stamp, sources = game / 'Logs' / 'forge' / 'compile.hash', code_hash(game)
+    if stamp.is_file() and stamp.read_text(encoding='utf-8').strip() == sources and (game / 'Library' / 'ScriptAssemblies').is_dir():
+        steps.add('unity: compile skipped (scripts, assembly definitions and packages as at the last good compile)', 0.0)
+    else:
+        code = run_once([sys.executable, str(path), 'compile'], dict(os.environ), 'compile')
+        steps.add('unity: compile (Burst on)', time.time() - t)
+        if code != 0:
+            print(f'the compile failed (exit code {code}): read Logs/forge/compile.log, fix it, run this again')
+            return code, {name: None for name in names}, 0.0
+        write_text(stamp, sources + '\n')
     env = dict(os.environ, FORGE_CHARACTER=names[0] if len(names) == 1 else '', FORGE_CHARACTER_STRIP='1' if strip else '0',
-               UNITY_BURST_DISABLE_COMPILATION='1')
-    cmd = [sys.executable, str(path), 'step', '--method', f'{project}.{PIPELINE}'] + (['--render'] if strip else [])
+               UNITY_BURST_DISABLE_COMPILATION='1', FORGE_STRICT='1' if strict else '0', **(env or {}))
+    cmd = [sys.executable, str(path), 'step', '--method', f'{project}.{method}'] + (['--render'] if strip else [])
     t = time.time()
-    code = run_once(cmd, env, 'character step')
+    code = run_once(cmd, env, 'character step' if method == PIPELINE else 'character gates')
     unity_seconds = time.time() - t
     reports = {}
     for name in names:
         try:
-            reports[name] = json.loads((folder / f'{name}.report.json').read_text(encoding='utf-8'))
+            reports[name] = json.loads((folder / f'{name}.{kind}.json').read_text(encoding='utf-8'))
         except (OSError, ValueError):
             reports[name] = None
     return code, reports, unity_seconds
 
 
-def show_reports(game, steps, code, reports, unity_seconds):
-    """Prints what Unity made of each spec and the timing table; exits 1 when a check failed or a report is missing."""
+def stops(c, strict):
+    """A failed check or fixed gate stops add and build; a failed [P] gate (a proposed threshold) only with --strict."""
+    return not c['ok'] and (strict or not c.get('proposal'))
+
+
+def show_reports(game, steps, code, reports, unity_seconds, strict=False):
+    """Prints what Unity made of each spec and the timing table; exits 1 when a check or a fixed gate failed (a [P]
+    gate too with strict), or a report is missing."""
     inside = sum(p['seconds'] for r in reports.values() if r for p in r.get('timings', []))
     steps.add('unity: open the project, import assets', max(0.0, unity_seconds - inside), quiet=True)
     bad = 0
@@ -1023,9 +1067,7 @@ def show_reports(game, steps, code, reports, unity_seconds):
             speed = f'{s["speed"]:.3f}' if s.get('speed', -1) >= 0 else '-'
             threshold = f'{s["threshold"]:.3f}' if s.get('threshold', -1) >= 0 else '-'
             print(f'{s["id"]}\t{s.get("clip") or "-"}\t{s.get("length", 0):.2f}\t{speed}\t{threshold}\t{s.get("note", "")}')
-        print('checks')
-        for c in report.get('checks', []):
-            print(f'  {"ok  " if c["ok"] else "FAIL"} {c["name"]}: {c["detail"]}')
+        print_checks(report, strict)
         mats = report.get('materials', [])
         if mats:
             print(f'  restyle: {sum(1 for m in mats if m.get("rule"))} of {len(mats)} materials matched a row of the spec\'s "restyle"')
@@ -1034,13 +1076,97 @@ def show_reports(game, steps, code, reports, unity_seconds):
         for key in ('controller', 'prefab', 'strip'):
             if report.get(key):
                 print(f'{key}: {game / report[key]}')
-        failed = [c for c in report.get('checks', []) if not c['ok']]
+        failed = [c for c in report.get('checks', []) if stops(c, strict)]
+        warned = [c for c in report.get('checks', []) if not c['ok'] and not stops(c, strict)]
+        if warned:
+            print(f'WARNING {name}: {len(warned)} [P] gate(s) failed: {", ".join(c["id"] for c in warned)}. Their limits are '
+                  f'proposals: the build goes on (--strict stops it). Read each row\'s fix; gate-unity fails on them.')
         if failed:
             print(f'{name}: FAILED, {len(failed)} check(s)')
             bad += 1
     steps.table()
     if bad or code != 0:
         sys.exit(code or 1)
+
+
+def gate_key(c):
+    """C2 < C13 < C17a < C17b: gates in their table's order."""
+    m = re.match(r'C(\d+)([a-z]?)', c.get('id', ''))
+    return (int(m.group(1)), m.group(2)) if m else (999, c.get('id', ''))
+
+
+def print_checks(report, strict=True):
+    """The build's checks (ok / FAIL), then the numbered gates (PASS / FAIL / SKIP, value, threshold; a failed [P]
+    gate is WARN where it does not stop the run)."""
+    checks = report.get('checks', [])
+    plain = [c for c in checks if not c.get('id')]
+    gates = sorted((c for c in checks if c.get('id')), key=gate_key)
+    if plain:
+        print('checks')
+        for c in plain:
+            print(f'  {"ok  " if c["ok"] else "FAIL"} {c["name"]}: {c["detail"]}')
+    if gates:
+        print('gates (references/gates.md; [P]: the threshold is a proposal)')
+        for c in gates:
+            status = 'SKIP' if c.get('skipped') else 'PASS' if c['ok'] else 'FAIL' if stops(c, strict) else 'WARN'
+            line = f'  {status} {c["id"]:<5} {c["name"]}' + (' [P]' if c.get('proposal') else '')
+            if c.get('value'):
+                line += f': {c["value"]}'
+            if c.get('threshold'):
+                line += f' (limit: {c["threshold"]})'
+            if c.get('detail') and (status != 'PASS' or not c.get('value')):
+                line += f' - {c["detail"]}'
+            print(line)
+
+
+# Mobile triangle budgets per class (gate C2; references/gates.md): a mobile game's body is built to 80 % of its class's.
+MOBILE_TRIS = {'hero': 15000, 'npc': 5000, 'crowd': 1500}
+
+
+def lite_body(game, key, model, cls, used_for):
+    """A mobile game's body: the pack's, less its finger bones (merged into the hands) and decimated to 80 % of the
+    class's triangle budget, built once per machine in Blender (tools/blender/char_lite.py, cache
+    <cache>/<pack>-lite/) and put beside the pack's textures. The repo-relative path, or None without Blender and
+    cache."""
+    base = split_key(key)[0]
+    pack, info = PACKS[base], cached(base)
+    src = info['folder'] / Path(model).name
+    tris = int(MOBILE_TRIS.get(cls, MOBILE_TRIS['hero']) * 0.8)
+    script = HERE.parent / 'blender' / 'char_lite.py'
+    h = hashlib.sha256(f'{tris}'.encode())
+    h.update(script.read_bytes())
+    h.update(info['files'][Path(model).name].encode('utf-8'))
+    folder = cache_root() / f'{base}-lite' / h.hexdigest()[:16]
+    name = Path(model).stem + '_Mobile.fbx'
+    if not (folder / name).is_file():
+        b = blender_path()
+        if not b:
+            return None
+        folder.mkdir(parents=True, exist_ok=True)
+        r = subprocess.run([b, '-b', '--factory-startup', '-P', str(script), '--', str(src), '--out', str(folder / name),
+                            '--tris', str(tris), '--json', str(folder / 'lite.json')], stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True)
+        if r.returncode != 0 or not (folder / name).is_file():
+            print(f'note: the mobile body could not be built (exit code {r.returncode}): {r.stdout.strip().splitlines()[-1:] or ""}')
+            return None
+    got = json.loads((folder / 'lite.json').read_text(encoding='utf-8'))
+    dest = game / Path(model).parent / name
+    if not dest.is_file() or sha256(dest) != sha256(folder / name):
+        shutil.copyfile(str(folder / name), str(dest))
+    rel = dest.relative_to(game).as_posix()
+    changes = (f'built from {Path(model).name} by unity-forge tools/blender/char_lite.py for a phone game: finger bones '
+               f'merged into the hands ({got["bones"][0]} -> {got["bones"][1]} weighted bones), decimated '
+               f'({got["tris"][0]} -> {got["tris"][1]} triangles), at most 4 weights a vertex')
+    entry = {'name': pack['name'] + ', mobile body', 'source': pack['source'], 'url': pack['page'], 'author': pack['author'],
+             'licence': CC0['licence'], 'licence_url': CC0['licence_url'], 'store': False,
+             'version': f'built from the cached {base}', 'files': [rel], 'used_for': used_for, 'changes': changes,
+             'kind': 'character', 'rig': pack['rig'], 'clips': 0, 'redistribution': 'public'}
+    record(game, entry, lambda files: (f"\n## {pack['name']}, mobile body\n\n{pack['author']}, {pack['page']}. "
+                                       f"{CC0['licence']} ({CC0['licence_url']}). Files: {', '.join('`' + r + '`' for r in files)}. "
+                                       f"Used for {used_for}. Changes: {changes}.\n"))
+    print(f'  mobile body: {name}, {got["tris"][1]} triangles, {got["bones"][1]} weighted bones (the {cls} budget: '
+          f'{MOBILE_TRIS.get(cls, 15000)} triangles); --full-body keeps the pack\'s')
+    return rel
 
 
 def cmd_add(a):
@@ -1082,6 +1208,13 @@ def cmd_add(a):
         return model, PACKS[split_key(ref)[0]].get('slots', {})
 
     model, _ = bring(a.character, 'character')
+    if (game / 'Platform.json').is_file() and not a.character.replace('\\', '/').startswith('Assets/') and not a.full_body:
+        lite = None if a.no_build else steps.run('a mobile body', lite_body, game, a.character, model, a.cls, used_for)
+        if lite:
+            model = lite
+        else:
+            print(f'note: {"--no-build" if a.no_build else "Blender was not found and nothing is cached"}: the mobile game '
+                  f'keeps the full body ({Path(model).name}); gates C2 and C3 say whether it fits the {a.cls} budget')
     sources, table = [], {}
     for ref in a.animations:
         rel, slots = bring(ref, 'animation')
@@ -1127,6 +1260,11 @@ def cmd_add(a):
         die(f'no clip for the tier m slot(s) {", ".join(missing_m)} in {", ".join(sources)}.\n  clips there: {have}\n'
             f'  name one (--slot {missing_m[0]}=<clip>), add a pack that has it (--animations), or leave the slot out '
             f'on purpose (--without {missing_m[0]}).')
+    lacking = [s for s, tier in wanted if tier == 'm' and s in found and not found[s] and s in optional]
+    if lacking:
+        print(f'note: no clip for {", ".join(lacking)}, optional for {a.genre}: the set goes on without '
+              f'{"them" if len(lacking) > 1 else "it"} (the bridge ignores the calls). Name one with --slot, or add a pack '
+              f'that has {"them" if len(lacking) > 1 else "it"} (--animations).')
     steps.add('choose the clips', time.time() - t)
     t = time.time()
     # what the packs lack: built in Blender from their own clips when a pack has a recipe for it (cached per machine)
@@ -1136,9 +1274,18 @@ def cmd_add(a):
             pack = PACKS.get(key, {})
             recipes = {r['name'] for r in pack.get('build', [])}
             makes = {slot: c for slot, clips in pack.get('slots', {}).items() for c in clips if c in recipes}
+            # --rebuild-gaits: a recipe that "replaces" a slot builds a clip for it even though the pack has one
+            swaps = {r['replaces']: r['name'] for r in pack.get('build', []) if r.get('replaces')} if a.rebuild_gaits else {}
+            makes.update(swaps)
+            own_file = PACKS[key]['folder'] + '/' + PACKS[key]['files'][0]
+
+            def replaces(s):
+                # only the pack's own clip (from its own file) is replaced, never one the person chose or brought
+                return (s in swaps and s not in chosen and found.get(s) and found[s][0] != swaps[s]
+                        and found[s][1].endswith(own_file))
 
             def needed(s):
-                return not found.get(s) and (s in makes or (mirror_of(s) in makes and not found.get(mirror_of(s))))
+                return (not found.get(s) or replaces(s)) and (s in makes or (mirror_of(s) in makes and not found.get(mirror_of(s))))
             need = [s for s in wired if needed(s)]
             sides = {r['name'] for r in pack.get('build', []) if r.get('side')}
             need = [s for s in need if a.build_side_strafes or makes.get(s, makes.get(mirror_of(s) or '', '')) not in sides]
@@ -1149,7 +1296,7 @@ def cmd_add(a):
                 print(f'WARNING: --build-side-strafes: {", ".join(side)} turn the legs 90 degrees under a body that faces '
                       f'forward (a hip twist): they read as a crab step, not a side step. A pack with real side steps is '
                       f'better (references/sources.md).')
-            got = built_clips(key, steps, a.build_side_strafes)
+            got = built_clips(key, steps, a.build_side_strafes, a.rebuild_gaits)
             if got is None:
                 built_notes.append(f'{key}: Blender was not found and nothing is cached, so {", ".join(need)} could not be built '
                                    f'(python3 {KIT / "tools" / "forge.py"} blender says how to install it)')
@@ -1167,6 +1314,9 @@ def cmd_add(a):
                     names.append((rel, clip_names(game / rel)))
                 for slot, c in makes.items():
                     table.setdefault(slot, []).append(c)
+                    if replaces(slot) and c in [u['name'] for u in usable]:
+                        print(f'note: {slot}: {found[slot][0]} replaced by {c}, built in Blender (--rebuild-gaits)')
+                        table[slot] = [c] + [x for x in table[slot] if x != c]
         found = resolve_slots(wired, names, table, chosen)
         t = time.time()
     slots = []
@@ -1185,7 +1335,10 @@ def cmd_add(a):
             # Any State transitions on one Attack would fire together)
             wire, layer, param = 'trigger', '', SLOTS[s][2]
         row = {'id': s, 'wire': wire, 'clip': clip, 'source': source, 'parameter': param, 'loop': SLOTS[s][1],
-               'speed': speeds.get(s, -1), 'orientation': 'original' if wire in ('strafe', 'turn') else 'body',
+               # a strafe, a turn and a forward gait built in Blender (facing +Z) play as authored; a pack's own clips
+               # are turned to the body's average facing
+               'speed': speeds.get(s, -1),
+               'orientation': 'original' if wire in ('strafe', 'turn') or (wire == 'locomotion' and '/Adapted/' in source) else 'body',
                'mirror': mirror, 'footsteps': wire in ('locomotion', 'strafe', 'crouch') and s not in ('idle', 'crouch_idle'),
                'events': []}
         slots.append(row)
@@ -1208,7 +1361,7 @@ def cmd_add(a):
             die(f'--restyle {a.restyle}: {e} (it holds {{"shader": "...", "materials": [{{"match": "...", "color": "#RRGGBB"}}]}})')
     restyle['materials'] = colours + restyle['materials']   # --color first: the first rule that matches a material applies
     spec = {
-        'schema': 'forge-character/v1', 'name': a.name, 'genre': a.genre, 'tier': a.tier, 'rig': rig, 'model': model,
+        'schema': 'forge-character/v1', 'name': a.name, 'genre': a.genre, 'tier': a.tier, 'class': a.cls, 'rig': rig, 'model': model,
         'scale': 1.0, 'height': a.height, 'clipSources': sources,
         'generic': {'root': a.root, 'hips': a.hips, 'feet': [f for f in a.feet.split(',') if f]},
         'profile': GENRES[a.genre]['profile'], 'slots': slots, 'restyle': restyle, 'layers': layers,
@@ -1249,15 +1402,14 @@ def cmd_add(a):
     if a.no_unity:
         steps.table()
         return
-    code, reports, seconds = run_unity(game, [a.name], not a.no_strip, steps)
-    show_reports(game, steps, code, reports, seconds)
+    code, reports, seconds = run_unity(game, [a.name], not a.no_strip, steps, strict=a.strict)
+    show_reports(game, steps, code, reports, seconds, a.strict)
 
 
 def cmd_build(a):
     steps = Steps()
     game = find_game(a.game)
-    specs = sorted((game / 'Assets' / 'Characters').glob('*/*.character.json'))
-    names = [p.name[:-len('.character.json')] for p in specs]
+    names = spec_names(game)
     if a.character and a.character not in names:
         die(f'no Assets/Characters/{a.character}/{a.character}.character.json (specs: {", ".join(names) or "none"})')
     if not names:
@@ -1268,8 +1420,8 @@ def cmd_build(a):
     installed = steps.run('install the character tools', install_tools, game, a.update_tools)
     if installed:
         print(f'  installed {len(installed)} tool files from the kit')
-    code, reports, seconds = run_unity(game, [a.character] if a.character else names, not a.no_strip, steps)   # one step for all
-    show_reports(game, steps, code, reports, seconds)
+    code, reports, seconds = run_unity(game, [a.character] if a.character else names, not a.no_strip, steps, strict=a.strict)   # one step for all
+    show_reports(game, steps, code, reports, seconds, a.strict)
 
 
 def cmd_override(a):
@@ -1348,6 +1500,19 @@ def cmd_check(a):
     """Before every push: no private-only pack may reach a public GitHub repo. Exit 1 when one would."""
     t = time.time()
     game = find_game(a.game)
+    problems = licences(game)
+    print(f'check: {"FAILED" if problems else "ok"} ({time.time() - t:.1f} s)')
+    if problems:
+        print('Fix before you push: make the repo private (gh repo edit <owner>/<repo> --visibility private), or drop '
+              'the private-only packs (their entries, notices, files and .meta) and take CC0 packs instead. Files '
+              'already pushed to a public repo stay in its history: make it private first, then ask the person.')
+        sys.exit(1)
+
+
+def licences(game, quiet=False):
+    """The licence gate (C25): what would put a private-only pack in a public repo. Prints its findings unless quiet;
+    returns the problems."""
+    out = (lambda *x: None) if quiet else print
     manifest = json.loads((game / 'assets.manifest.json').read_text(encoding='utf-8'))
     assets = manifest.get('assets', [])
     private = [x for x in assets if x.get('redistribution') == 'private-only']
@@ -1355,13 +1520,13 @@ def cmd_check(a):
     tracked = tracked_files(game)
     exposed = sorted({f for x in private for r in x.get('files', []) for f in (tracked or []) if under(f, r)})
     problems, notes = [], []
-    print(f'remote: {state} ({detail})')
-    print(f'packs: {len(assets)} recorded, {len(private)} private-only'
-          + (f' ({", ".join(x.get("name", "?") for x in private)})' if private else ''))
+    out(f'remote: {state} ({detail})')
+    out(f'packs: {len(assets)} recorded, {len(private)} private-only'
+        + (f' ({", ".join(x.get("name", "?") for x in private)})' if private else ''))
     if tracked is None:
         notes.append('not a git repo: nothing is tracked yet')
     else:
-        print(f'git tracks {len(exposed)} file(s) of private-only packs')
+        out(f'git tracks {len(exposed)} file(s) of private-only packs')
     if state == 'public':
         if private:
             problems.append(f'{detail} is PUBLIC and the manifest records private-only packs: '
@@ -1376,7 +1541,7 @@ def cmd_check(a):
     unsaid = [x.get('name', '?') for x in assets if x.get('kind') in ('character', 'animation') and 'redistribution' not in x]
     if unsaid:
         notes.append(f'character packs with no "redistribution" in the manifest: {", ".join(unsaid)}')
-    for spec in sorted((game / 'Assets' / 'Characters').glob('*/*.character.json')):
+    for spec in [game / 'Assets' / 'Characters' / n / f'{n}.character.json' for n in spec_names(game)]:
         try:
             data = json.loads(spec.read_text(encoding='utf-8'))
         except (OSError, ValueError):
@@ -1385,14 +1550,69 @@ def cmd_check(a):
             if rel and manifest_entry_for(game, rel) is None:
                 notes.append(f'{spec.name}: {rel} has no manifest entry (the game\'s own, or adopt it)')
     for n in notes:
-        print(f'note: {n}')
+        out(f'note: {n}')
     for p in problems:
-        print(f'FAIL {p}')
-    print(f'check: {"FAILED" if problems else "ok"} ({time.time() - t:.1f} s)')
-    if problems:
-        print('Fix before you push: make the repo private (gh repo edit <owner>/<repo> --visibility private), or drop '
-              'the private-only packs (their entries, notices, files and .meta) and take CC0 packs instead. Files '
-              'already pushed to a public repo stay in its history: make it private first, then ask the person.')
+        out(f'FAIL {p}')
+    return problems
+
+
+def cmd_gate_unity(a):
+    """The Unity gates on a game's characters as they are: one editor run that builds nothing (CharacterGates.cs), the
+    same checks and gates add and build run, plus the licence gate. Exit 1 when a check or gate fails, 2 when Unity
+    gave no report."""
+    steps = Steps()
+    game = find_game(a.game)
+    names = spec_names(game)
+    if a.character and a.character not in names:
+        die(f'no Assets/Characters/{a.character}/{a.character}.character.json (specs: {", ".join(names) or "none"})', 2)
+    if not names:
+        die('no character spec in Assets/Characters: run `characters.py add` first', 2)
+    runner(game)
+    installed = steps.run('install the character tools', install_tools, game, False)
+    if installed:
+        print(f'  installed {len(installed)} tool files from the kit (the gates run the kit\'s code)')
+    platform = a.platform or ('mobile' if (game / 'Platform.json').is_file() else 'pc')
+    names = [a.character] if a.character else names
+    # the class is each spec's own ("class"); --class overrides it for this run
+    code, reports, seconds = run_unity(game, names, False, steps, method=GATES, kind='gates',
+                                       env={'FORGE_GATE_CLASS': a.cls or '', 'FORGE_GATE_PLATFORM': platform})
+    t = time.time()
+    problems = licences(game, quiet=True)
+    steps.add('licences (C25)', time.time() - t, quiet=True)
+    inside = sum(p['seconds'] for r in reports.values() if r for p in r.get('timings', []))
+    steps.add('unity: open the project, import assets', max(0.0, seconds - inside), quiet=True)
+    bad, missing = 0, 0
+    for name, report in reports.items():
+        if report is None:
+            print(f'{name}: no gate report from Unity (exit code {code}): read Logs/forge/compile.log and '
+                  f'Logs/forge/step_CharacterGates.Run.log')
+            missing += 1
+            continue
+        for p in report.get('timings', []):
+            steps.add(f'unity{" " + name if len(reports) > 1 else ""}: {p["phase"]}', p['seconds'], quiet=True)
+        report['checks'].append({'id': 'C25', 'name': 'licences', 'ok': not problems, 'value': f'{len(problems)} problem(s)',
+                                 'threshold': 'no private-only pack in a public repo (characters.py check)',
+                                 'detail': ' | '.join(problems)})
+        report['checks'].append({'id': 'C20', 'name': 'compression error', 'ok': True, 'skipped': True,
+                                 'detail': 'not built: it needs a second import without compression'})
+        strip = game / 'Logs' / 'characters' / f'{name}_strip.png'
+        report['checks'].append({'id': 'C26', 'name': 'visual review', 'ok': True, 'skipped': True,
+                                 'detail': f'a person or an agent looks: {strip}' if strip.is_file() else 'build makes the strips to look at'})
+        cls = a.cls or json.loads((game / 'Assets' / 'Characters' / name / f'{name}.character.json').read_text(encoding='utf-8')).get('class') or 'hero'
+        print(f'{name}: {cls} on {platform}, rig {report.get("rig")}, height {report.get("height", 0):.2f} m')
+        print_checks(report)
+        for w in report.get('warnings', []):
+            print(f'  note: {w}')
+        failed = [c for c in report['checks'] if not c['ok']]
+        counts = (sum(1 for c in report['checks'] if c.get('id') and c['ok'] and not c.get('skipped')),
+                  sum(1 for c in report['checks'] if not c['ok']), sum(1 for c in report['checks'] if c.get('skipped')))
+        print(f'{name}: {"FAILED" if failed else "passed"}: {counts[0]} gates passed, {counts[1]} failed, {counts[2]} skipped; '
+              f'details in Logs/characters/{name}.gates.json')
+        bad += bool(failed)
+    steps.table()
+    if missing:
+        sys.exit(2)
+    if bad or code != 0:
         sys.exit(1)
 
 
@@ -1554,14 +1774,14 @@ def print_adapted(report):
             print(f'  warning: {c["name"]}: {w}')
 
 
-def built_clips(key, steps, side=False):
+def built_clips(key, steps, side=False, gaits=False):
     """The clips a pack's recipes build, from the cache or built now: {'folder', 'clips': [...]}, or None when nothing
     is cached and Blender is missing. side: the 90-degree side strafes too. The cache key is the recipes built, the
     kit's Blender scripts and the pack's model file: a kit that changes any of them builds again."""
     pack, info = PACKS[key], cached(key)
     if not info:
         die(how_to_seed(key))
-    recipes = [r for r in pack['build'] if side or not r.get('side')]
+    recipes = [r for r in pack['build'] if (side or not r.get('side')) and (gaits or not (r.get('replaces') or r.get('gaits')))]
     names = {r['name'] for r in recipes}
     for r in recipes:       # a recipe that starts from a side strafe needs it built too
         if r['clip'] not in names and any(x['name'] == r['clip'] for x in pack['build']):
@@ -1620,7 +1840,7 @@ def fetch_built(game, key, got, wanted, used_for, rewriting=None):
         rels.append((dest / c['file']).relative_to(game).as_posix())
     # built files this build no longer gives and no character spec uses: out of the game and the manifest
     used = set()
-    for sp in (game / 'Assets' / 'Characters').glob('*/*.character.json'):
+    for sp in [game / 'Assets' / 'Characters' / n / f'{n}.character.json' for n in spec_names(game)]:
         if rewriting is not None and sp.resolve() == Path(rewriting).resolve():
             continue      # the spec `add` is writing again
         try:
@@ -1774,12 +1994,19 @@ def main():
                    'they read as a crab step); without them a side move turns the body 45 degrees onto a diagonal')
     c.add_argument('--force', action='store_true', help='write an existing spec again')
     c.add_argument('--update-tools', action='store_true', help="copy the kit's character tools over the game's")
+    c.add_argument('--class', dest='cls', choices=['hero', 'npc', 'crowd'], default='hero',
+                   help='the budget class of gates C2 to C4, written to the spec (a mobile body is built to it)')
+    c.add_argument('--full-body', action='store_true', help='a mobile game keeps the pack\'s full body (no lighter copy)')
+    c.add_argument('--rebuild-gaits', action='store_true', help='the pack\'s forward run and sprint rebuilt in Blender '
+                   '(played backward twice: facing +Z, foot-locked) instead of turned straight by a rotation offset')
+    c.add_argument('--strict', action='store_true', help='a failed [P] gate stops the run too (else it warns)')
     c.set_defaults(fn=cmd_add)
     c = sub.add_parser('build', help='run the Unity step again for the specs in Assets/Characters')
     c.add_argument('game')
     c.add_argument('--character', help='one spec by name (default: all)')
     c.add_argument('--no-strip', action='store_true')
     c.add_argument('--update-tools', action='store_true', help="copy the kit's character tools over the game's")
+    c.add_argument('--strict', action='store_true', help='a failed [P] gate stops the run too (else it warns)')
     c.set_defaults(fn=cmd_build)
     c = sub.add_parser('override', help='an AnimatorOverrideController of a character: other clips in some slots')
     c.add_argument('game')
@@ -1793,6 +2020,13 @@ def main():
     c.add_argument('--no-strip', action='store_true')
     c.add_argument('--no-unity', action='store_true', help='stop after the override file')
     c.set_defaults(fn=cmd_override)
+    c = sub.add_parser('gate-unity', help='the Unity gates on the characters as they are (builds nothing); exit 1 on a fail')
+    c.add_argument('game')
+    c.add_argument('--character', help='one spec by name (default: all)')
+    c.add_argument('--class', dest='cls', choices=['hero', 'npc', 'crowd'], help='the budget class (C2 to C4) for this run; '
+                   'default: each spec\'s "class" (hero when it has none)')
+    c.add_argument('--platform', choices=['pc', 'mobile'], help='the budget platform (default: mobile when the game has Platform.json)')
+    c.set_defaults(fn=cmd_gate_unity)
     c = sub.add_parser('check', help='before every push: exit 1 when a private-only pack would reach a public repo')
     c.add_argument('game')
     c.set_defaults(fn=cmd_check)

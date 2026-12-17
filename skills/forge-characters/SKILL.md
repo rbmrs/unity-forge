@@ -14,10 +14,11 @@ C="${CLAUDE_PLUGIN_ROOT}/tools/characters.py"
 python3 "$C" sets --genre third-person|platformer|top-down|fps|casual --tier m|s|f   # the animation slots
 python3 "$C" packs                                   # CC0 packs by key, and which are on this machine
 python3 "$C" seed <key> <zip or folder>              # a pack the person downloaded, into the cache, once per machine
-python3 "$C" add <game> --genre <g> --tier m|s [--name Player] [--color <material>=#RRGGBB] [--restyle <file.json>]
+python3 "$C" add <game> --genre <g> --tier m|s [--name Player] [--class hero|npc|crowd] [--color <material>=#RRGGBB] [--restyle <file.json>] [--strict]
 python3 "$C" build <game> [--character <Name>]       # run Unity again after you edit a spec
 python3 "$C" override <game> --name Sword --slot attack=Sword_Attack [--prefab]   # an override controller (a weapon)
 python3 "$C" adapt <files> --recipe <recipes.json> --out <folder> [--character <file>] [--prefix p] [--fps 30]   # Blender: build or fix clips
+python3 "$C" gate-unity <game> [--character <Name>] [--class hero|npc|crowd] [--platform pc|mobile]   # the Unity gates as the game is; exit 1 on a fail
 python3 "$C" check <game>                            # before EVERY push: exit 1 if a private-only pack would go public
 python3 "$C" get <game> --used-for "<role>" <key>... # only the pack: files, manifest, credits
 python3 "$C" adopt <game> <path> --source mixamo|assetstore|other --licence "<text>"   # a pack that is not CC0 by key
@@ -104,8 +105,17 @@ Every clip is **in place** and locomotion clips loop: the game's motor moves the
   directions" says each goes the way its name says. Move the body at those speeds
   (`CharacterAnimator.SpeedOf("run")`) and the feet hold the ground. A pack's "jog" can be a 5 m/s run: trust the
   number, not the clip's name.
-- **Every check must say ok**: avatar, clips, in place, fixed-duration transitions, footstep events, materials, no
-  console errors. A failed check names its fix. Never loosen a check to pass.
+- **Every check must say ok and every gate PASS**: avatar, clips, fixed-duration transitions, materials, no console
+  errors, then the Unity gates C2 to C4 and C13 to C25 (references/gates.md): speeds against thresholds, directions,
+  import settings, footstep feet and timing, event receivers, transition pops and foot slide with the Animator
+  stepped. A failed row names its fix. A failed gate marked [P] (a proposed threshold) is a WARN in `add` and `build`,
+  which go on (`--strict` stops them); a fixed one stops them. Never loosen a check or a gate to pass.
+- **After any change to a character** (a hand edit of the controller, an import setting, the prefab, a merge),
+  run `gate-unity <game>`: the same gates on the game as it is, building nothing (it may bring the kit-owned tool
+  files up to the kit's, as `build` does). It exits 1 on any FAIL, [P] or not.
+- **The budget class** (`--class hero|npc|crowd`) goes in the spec and sets gates C2 to C4. A mobile game gets a
+  lighter copy of a pack's body, built in Blender (fingers merged into the hands, decimated to the class's budget);
+  `--full-body` keeps the pack's.
 - **Open every strip** (the report lists them): `<Name>_strip.png` (base layer states), `<Name>_strip_move.png`
   (each direction of the 2D tree), `<Name>_strip_upperbody.png` (each action played while walking). One column per
   state, three moments each, reached by stepping the real Animator through its parameters. Look for: a T-pose or

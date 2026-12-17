@@ -438,6 +438,30 @@ def floor_pass(sk, Bm, info, iters=4):
     return Bm
 
 
+def ground_pass(sk, Bm, src, info):
+    """Built loops stand where their source stands: the hips moved up or down, the same on every frame, so that the
+    output's sole (its lowest skinned vertex, median over the loop: a foot is down on nearly every frame of a gait)
+    sits at the source's. A reversed walk with its foot lock came out 1.1 cm high on a UBC body in Unity (gate C23)."""
+    if not sk.char.skins:
+        return Bm
+
+    def sole(B):
+        clip = write_action(sk, B, '_ground')
+        clip['fps'] = 30.0
+        S = cm.sample(sk.char, clip)
+        bpy.data.actions.remove(clip['action'])
+        return float(np.median(S['low']))
+    d = sole(Bm) - sole(sk.ik(sk.read(src, np.arange(src['frames'] + 1))))   # metres the output stands higher
+    info['ground_cm'] = round(-d * 100, 2)
+    if abs(d) < 0.001:
+        return Bm
+    hips = sk.bone('hips')
+    A = sk.fk(Bm)
+    M = A[:, hips].copy()
+    M[:, :3, 3] -= np.outer(np.full(len(Bm), d / sk.unit), sk.up)
+    return rebuild_carrier(sk, Bm, hips, M)
+
+
 def op_loop(sk, src, r, info):
     """One gait cycle of raw mocap, from a mid-stance of a foot to the next. A take that is one cycle already (its
     last pose is its first, moved on: a Mixamo loop) is read twice in a row, so the cut can cross its seam."""
@@ -897,6 +921,8 @@ def _main(argv):
             Bm = OP_FN[r['op']](sk, src, r, info)
             if r['op'] in LOOP_OPS and r.get('footlock', True) and char.has_feet:
                 Bm = foot_lock(sk, Bm, src['fps'], info)
+            if r['op'] == 'reverse':
+                Bm = ground_pass(sk, Bm, src, info)
             if r.get('align'):
                 ref = by_name.get(r['align'].lower())
                 if ref is None:

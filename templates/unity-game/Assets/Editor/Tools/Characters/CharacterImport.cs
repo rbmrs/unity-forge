@@ -127,10 +127,12 @@ namespace __PROJECT__.EditorTools.Characters
         }
 
         /// <summary>Applies the specs to the importers of this character's files and loads the results. measured: per
-        /// clip, the events the measurement found (footsteps, hit windows, contacts); null on the first pass.</summary>
-        public static Result Apply(CharacterSpec spec, CharacterReport report, Dictionary<string, List<AnimationEvent>> measured = null)
+        /// clip, the events the measurement found (footsteps, hit windows, contacts); null on the first pass.
+        /// yaws: per clip, the rotation offset (degrees) that turns a forward gait's travel straight ahead in the
+        /// Animator (CharacterMeasure: heading); null keeps the file's.</summary>
+        public static Result Apply(CharacterSpec spec, CharacterReport report, Dictionary<string, List<AnimationEvent>> measured = null,
+            Dictionary<string, float> yaws = null, Dictionary<string, float> heights = null)
         {
-            var result = new Result();
             var files = new[] { spec.model }.Concat(spec.AllSources()).Distinct().ToList();
             foreach (var path in files)
                 if (!(AssetImporter.GetAtPath(path) is ModelImporter))
@@ -144,21 +146,22 @@ namespace __PROJECT__.EditorTools.Characters
                 if (plan.scaled && !Mathf.Approximately(mi.globalScale, plan.scale)) { mi.globalScale = plan.scale; changed = true; }
                 if (!plan.isModel && mi.materialImportMode != ModelImporterMaterialImportMode.None) { mi.materialImportMode = ModelImporterMaterialImportMode.None; changed = true; }
                 if (!plan.hasClips && mi.importAnimation) { mi.importAnimation = false; changed = true; }
-                if (plan.hasClips) changed |= SetClips(mi, plan, measured, report);
+                if (plan.hasClips) changed |= SetClips(mi, plan, measured, yaws, heights, report);
                 if (changed) mi.SaveAndReimport();
             }
 
-            // a Humanoid clip file needs its own valid avatar, or its clips are not Humanoid motion
-            foreach (var path in files.Where(f => f != spec.model && spec.Humanoid))
-            {
-                var avatar = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Avatar>().FirstOrDefault();
-                if (avatar == null || !avatar.isValid || !avatar.isHuman)
-                    report.Check($"avatar {Path.GetFileName(path)}", false, "Unity could not map this clip file's skeleton to a Humanoid: its clips cannot be retargeted");
-            }
             NormalMaps(spec.model, report);
+            return Load(spec, report);
+        }
+
+        /// <summary>The model, its avatar and the clip of every slot as they are imported now, changing nothing: what
+        /// a build made, for the gates (characters.py gate-unity).</summary>
+        public static Result Load(CharacterSpec spec, CharacterReport report)
+        {
+            var result = new Result();
             result.model = AssetDatabase.LoadAssetAtPath<GameObject>(spec.model);
             result.avatar = AssetDatabase.LoadAllAssetsAtPath(spec.model).OfType<Avatar>().FirstOrDefault();
-            report.modelScale = ((ModelImporter)AssetImporter.GetAtPath(spec.model)).globalScale;
+            report.modelScale = AssetImporter.GetAtPath(spec.model) is ModelImporter mi ? mi.globalScale : 1f;
             foreach (var path in spec.AllSources())
             {
                 var clips = AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>()
@@ -174,14 +177,15 @@ namespace __PROJECT__.EditorTools.Characters
             return result;
         }
 
-        static bool SetRig(ModelImporter mi, FilePlan plan)
+        /// <summary>Sets the file's rig as the plan asks; with diffs, only lists what differs (the gates).</summary>
+        static bool SetRig(ModelImporter mi, FilePlan plan, List<string> diffs = null)
         {
             var changed = false;
             var type = plan.humanoid ? ModelImporterAnimationType.Human : ModelImporterAnimationType.Generic;
-            if (mi.animationType != type) { mi.animationType = type; changed = true; }
+            if (mi.animationType != type) { if (diffs != null) diffs.Add($"rig {mi.animationType}, the spec asks {type}"); else mi.animationType = type; changed = true; }
             // each file makes its own avatar: a Humanoid clip then plays on any Humanoid body, whatever its skeleton
-            if (mi.avatarSetup != ModelImporterAvatarSetup.CreateFromThisModel) { mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel; changed = true; }
-            if (!mi.useFileScale) { mi.useFileScale = true; changed = true; }
+            if (mi.avatarSetup != ModelImporterAvatarSetup.CreateFromThisModel) { if (diffs != null) diffs.Add($"avatar {mi.avatarSetup}, the build sets CreateFromThisModel"); else mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel; changed = true; }
+            if (!mi.useFileScale) { if (diffs != null) diffs.Add("useFileScale off"); else mi.useFileScale = true; changed = true; }
             if (!plan.humanoid)
             {
                 var root = "";
@@ -190,22 +194,36 @@ namespace __PROJECT__.EditorTools.Characters
                     root = mi.transformPaths.FirstOrDefault(p => p == plan.root || p.EndsWith("/" + plan.root, StringComparison.Ordinal));
                     if (root == null) throw new Exception($"{mi.assetPath}: no bone named \"{plan.root}\" (generic.root)");
                 }
-                if ((mi.motionNodeName ?? "") != root) { mi.motionNodeName = root; changed = true; }
+                if ((mi.motionNodeName ?? "") != root) { if (diffs != null) diffs.Add($"motion node \"{mi.motionNodeName}\", the spec asks \"{root}\""); else mi.motionNodeName = root; changed = true; }
             }
             return changed;
         }
 
         /// <summary>The file keeps the takes its slots name, in every spec. True when the clip list changed.</summary>
-        static bool SetClips(ModelImporter mi, FilePlan plan, Dictionary<string, List<AnimationEvent>> measured, CharacterReport report)
+        static bool SetClips(ModelImporter mi, FilePlan plan, Dictionary<string, List<AnimationEvent>> measured, Dictionary<string, float> yaws, Dictionary<string, float> heights, CharacterReport report)
         {
             var changed = false;
             if (!mi.importAnimation) { mi.importAnimation = true; changed = true; mi.SaveAndReimport(); }   // the takes are unknown until animation is imported
+            var now = mi.clipAnimations ?? new ModelImporterClipAnimation[0];
+            var wanted = Wanted(mi, plan, measured, yaws, heights, report);
+            if (wanted != null && Signature(now) != Signature(wanted))
+            {
+                mi.clipAnimations = wanted;
+                changed = true;
+            }
+            return changed;
+        }
+
+        /// <summary>The clip list the specs ask of a file (each clip's range, loop, mirror, root and events); null when
+        /// the file has no takes. Changes nothing.</summary>
+        static ModelImporterClipAnimation[] Wanted(ModelImporter mi, FilePlan plan, Dictionary<string, List<AnimationEvent>> measured, Dictionary<string, float> yaws, Dictionary<string, float> heights, CharacterReport report)
+        {
             var takes = mi.defaultClipAnimations;   // every take with its full range; clipAnimations is empty on a first import
             var now = mi.clipAnimations ?? new ModelImporterClipAnimation[0];
             if (takes.Length == 0)
             {
                 report.Check($"clips {Path.GetFileName(plan.path)}", false, "no animation takes: the file holds none, or its rig did not import (see the avatar and import checks)");
-                return changed;
+                return null;
             }
             var fileClip = FileClip(plan.path);
             var wanted = new List<ModelImporterClipAnimation>();
@@ -237,6 +255,13 @@ namespace __PROJECT__.EditorTools.Characters
                     lockRootHeightY = !clip.air,
                     keepOriginalPositionY = !clip.air,
                     heightFromFeet = clip.air,
+                    // a measured yaw (a forward gait the Animator plays off its facing); else the file's stays, so two
+                    // bodies sharing the clip do not undo each other
+                    rotationOffset = yaws != null && yaws.TryGetValue(Key(plan.path, clip.name), out var yaw) ? yaw
+                        : now.FirstOrDefault(x => x.name == clip.name)?.rotationOffset ?? 0f,
+                    // a measured height: a loop whose planted soles the Animator lifts or sinks (CharacterMeasure.Heights)
+                    heightOffset = heights != null && heights.TryGetValue(Key(plan.path, clip.name), out var height) ? height
+                        : now.FirstOrDefault(x => x.name == clip.name)?.heightOffset ?? 0f,
                 };
                 // measured events (footsteps, hit windows, contacts): the ones on the file stay unless this build measured
                 // the clip and found them elsewhere (two bodies that share a clip measure nearly the same moments:
@@ -251,12 +276,59 @@ namespace __PROJECT__.EditorTools.Characters
                 c.events = list.OrderBy(e => e.time).ToArray();
                 wanted.Add(c);
             }
-            if (Signature(now) != Signature(wanted.ToArray()))
+            return wanted.ToArray();
+        }
+
+        /// <summary>The rotation offset (degrees) a file's clip is imported with now.</summary>
+        public static float RotationOffset(string path, string clipName) =>
+            AssetImporter.GetAtPath(path) is ModelImporter mi ? (mi.clipAnimations ?? new ModelImporterClipAnimation[0]).FirstOrDefault(c => c.name == clipName)?.rotationOffset ?? 0f : 0f;
+
+        /// <summary>The height offset (m) a file's clip is imported with now.</summary>
+        public static float HeightOffset(string path, string clipName) =>
+            AssetImporter.GetAtPath(path) is ModelImporter mi ? (mi.clipAnimations ?? new ModelImporterClipAnimation[0]).FirstOrDefault(c => c.name == clipName)?.heightOffset ?? 0f : 0f;
+
+        /// <summary>The key of a clip of a file in the measured dictionaries (events, yaws, heights).</summary>
+        public static string ClipId(string path, string clipName) => Key(path, clipName);
+
+        /// <summary>Gate C18: what differs between each file's import settings now and what the specs ask (rig, scale,
+        /// each clip's loop, mirror, root and range), per file. Empty: the files are as a build leaves them. Changes
+        /// nothing: run build to set them again.</summary>
+        public static List<string> Drift(CharacterSpec spec, CharacterReport report)
+        {
+            var found = new List<string>();
+            var plans = Plan(spec, report);
+            foreach (var path in new[] { spec.model }.Concat(spec.AllSources()).Distinct())
             {
-                mi.clipAnimations = wanted.ToArray();
-                changed = true;
+                if (!(AssetImporter.GetAtPath(path) is ModelImporter mi)) { found.Add($"{Path.GetFileName(path)}: not a model file"); continue; }
+                var plan = plans[path];
+                var diffs = new List<string>();
+                SetRig(mi, plan, diffs);
+                if (plan.scaled && !Mathf.Approximately(mi.globalScale, plan.scale)) diffs.Add($"scale {mi.globalScale}, the spec asks {plan.scale}");
+                if (plan.hasClips && !mi.importAnimation) diffs.Add("animation is not imported");
+                else if (plan.hasClips)
+                {
+                    var now = mi.clipAnimations ?? new ModelImporterClipAnimation[0];
+                    foreach (var want in Wanted(mi, plan, null, null, null, report) ?? new ModelImporterClipAnimation[0])
+                    {
+                        var c = now.FirstOrDefault(x => x.name == want.name);
+                        if (c == null) { diffs.Add($"{want.name}: not imported"); continue; }
+                        void Same(string field, object a, object b) { if (!Equals(a, b)) diffs.Add($"{want.name}: {field} {a}, the spec asks {b}"); }
+                        Same("take", c.takeName, want.takeName);
+                        Same("loopTime", c.loopTime, want.loopTime);
+                        Same("loopPose", c.loopPose, want.loopPose);
+                        Same("mirror", c.mirror, want.mirror);
+                        Same("lockRootRotation", c.lockRootRotation, want.lockRootRotation);
+                        Same("keepOriginalOrientation", c.keepOriginalOrientation, want.keepOriginalOrientation);
+                        Same("lockRootPositionXZ", c.lockRootPositionXZ, want.lockRootPositionXZ);
+                        Same("lockRootHeightY", c.lockRootHeightY, want.lockRootHeightY);
+                        Same("heightFromFeet", c.heightFromFeet, want.heightFromFeet);
+                        if (Mathf.Abs(c.firstFrame - want.firstFrame) > 0.01f || Mathf.Abs(c.lastFrame - want.lastFrame) > 0.01f)
+                            diffs.Add($"{want.name}: frames {c.firstFrame:0.#}-{c.lastFrame:0.#}, the take has {want.firstFrame:0.#}-{want.lastFrame:0.#}");
+                    }
+                }
+                found.AddRange(diffs.Select(d => $"{Path.GetFileName(path)} {d}"));
             }
-            return changed;
+            return found;
         }
 
         static bool IsMeasured(AnimationEvent e) => e.functionName == "OnFootstep" || (e.functionName == "OnAnimEvent" && MeasuredEventNames.Contains(e.stringParameter));
@@ -267,7 +339,7 @@ namespace __PROJECT__.EditorTools.Characters
 
         /// <summary>The fields this tool sets, as text: equal text means the file needs no new import.</summary>
         static string Signature(ModelImporterClipAnimation[] clips) => string.Join("\n", (clips ?? new ModelImporterClipAnimation[0]).Select(c =>
-            $"{c.name}|{c.takeName}|{c.firstFrame:0.###}|{c.lastFrame:0.###}|{c.loopTime}|{c.loopPose}|{c.mirror}|{c.lockRootRotation}|{c.keepOriginalOrientation}|" +
+            $"{c.name}|{c.takeName}|{c.firstFrame:0.###}|{c.lastFrame:0.###}|{c.loopTime}|{c.loopPose}|{c.mirror}|{c.lockRootRotation}|{c.keepOriginalOrientation}|{c.rotationOffset:0.##}|{c.heightOffset:0.####}|" +
             $"{c.lockRootPositionXZ}|{c.keepOriginalPositionXZ}|{c.lockRootHeightY}|{c.keepOriginalPositionY}|{c.heightFromFeet}|" +
             string.Join(";", (c.events ?? new AnimationEvent[0]).Select(e => $"{e.functionName}:{e.stringParameter}:{e.intParameter}:{e.time:0.####}"))));
 
@@ -329,26 +401,50 @@ namespace __PROJECT__.EditorTools.Characters
             }
         }
 
-        /// <summary>The errors and warnings Unity wrote while importing a file.</summary>
-        public static void ImportLog(string path, CharacterReport report)
+        /// <summary>Gate C17c: the errors and warnings Unity wrote while importing a file, in Unity's own words, per
+        /// clip where Unity names one. An error, or an animation import warning on a clip this character plays, fails;
+        /// the retargeting report (only filled when the importer is asked for it) and other warnings are listed.</summary>
+        public static void ImportLog(string path, CharacterReport report, IEnumerable<string> clips = null)
         {
+            var file = Path.GetFileName(path);
             var log = AssetImporter.GetImportLog(path);
-            if (log == null || log.logEntries == null) return;
-            var errors = log.logEntries.Where(e => (e.flags & UnityEditor.AssetImporters.ImportLogFlags.Error) != 0).Select(e => e.message).ToList();
-            foreach (var w in log.logEntries.Where(e => (e.flags & UnityEditor.AssetImporters.ImportLogFlags.Warning) != 0).Take(5))
-                report.warnings.Add($"{Path.GetFileName(path)}: {w.message.Split('\n')[0]}");
+            var errors = new List<string>();
+            var other = new List<string>();
+            if (log != null && log.logEntries != null)
+                foreach (var e in log.logEntries)
+                {
+                    if ((e.flags & UnityEditor.AssetImporters.ImportLogFlags.Error) != 0) errors.Add(e.message.Split('\n')[0]);
+                    else if ((e.flags & UnityEditor.AssetImporters.ImportLogFlags.Warning) != 0) other.Add(e.message.Split('\n')[0]);
+                }
             // the animation warnings themselves sit in the importer's serialized fields (no API returns them)
+            var own = new List<string>();      // animation import warnings on this character's clips: they fail
+            var listed = new List<string>();   // everything else Unity said: listed
+            var names = new HashSet<string>(clips ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
             if (AssetImporter.GetAtPath(path) is ModelImporter mi)
             {
                 var so = new SerializedObject(mi);
                 foreach (var field in new[] { "m_AnimationImportWarnings", "m_AnimationRetargetingWarnings" })
                 {
                     var text = so.FindProperty(field)?.stringValue;
-                    if (!string.IsNullOrWhiteSpace(text))
-                        report.warnings.Add($"{Path.GetFileName(path)} ({field.Substring(2)}): {string.Join(" | ", text.Split('\n').Where(x => x.Trim().Length > 0).Take(3))}");
+                    if (string.IsNullOrWhiteSpace(text)) continue;
+                    // "Clip 'Walk' has import animation warnings ...:" then a line per problem, until the next clip
+                    var clip = "";
+                    foreach (var line in text.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0))
+                    {
+                        var m = System.Text.RegularExpressions.Regex.Match(line, "^Clip '([^']+)'");
+                        if (m.Success) { clip = m.Groups[1].Value; continue; }
+                        var row = (clip.Length > 0 ? clip + ": " : "") + line;
+                        if (field == "m_AnimationImportWarnings" && (clip.Length == 0 || names.Count == 0 || names.Contains(clip))) own.Add(row);
+                        else listed.Add(row + (field == "m_AnimationRetargetingWarnings" ? " (retargeting)" : ""));
+                    }
                 }
             }
-            report.Check($"import {Path.GetFileName(path)}", errors.Count == 0, errors.Count == 0 ? "no import errors" : string.Join(" | ", errors.Take(3)));
+            foreach (var w in other.Take(5)) report.warnings.Add($"{file}: {w}");
+            foreach (var w in listed.Take(8)) report.warnings.Add($"{file}: {w}");
+            var bad = errors.Concat(own).ToList();
+            report.Fixed("C17c", $"import {file}", bad.Count == 0, $"{errors.Count} error(s), {own.Count} clip warning(s), {other.Count + listed.Count} other",
+                "0 errors, 0 animation import warnings on the clips played",
+                bad.Count == 0 ? (other.Count + listed.Count == 0 ? "Unity said nothing" : "other warnings are in the notes") : string.Join(" | ", bad.Take(4)));
         }
 
         // --- restyle: the character's materials brought to the game's art style -----------------------------------------

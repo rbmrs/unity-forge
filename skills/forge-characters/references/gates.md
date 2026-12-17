@@ -1,4 +1,4 @@
-# Blender gates for characters and clips (C1 to C12)
+# Gates for characters and clips: Blender (C1 to C12), Unity (C13 to C26)
 
 `blender -b --factory-startup -P tools/blender/char_gates.py -- <file> --class hero|npc|crowd --platform pc|mobile`
 prints this table as PASS / FAIL / SKIP. Exit code 1 = a gate failed, 2 = bad input or a crash (one line, or a
@@ -89,3 +89,97 @@ from, in one `char_gates.py` run (its clip rows and gates):
 Worse in any of these: `adapt` exits 1, and `add` leaves the clip out with a note. The character gates (C1 to C7) are
 the body's, not the clip's: they run but are not judged here. Built in-place loops get a foot lock (each planted ball
 held on the ground's line by leg IK), so they slide less than their source.
+
+# Unity gates (C13 to C26, with the budgets C2 to C4 on the prefab)
+
+`python3 "<forge>/tools/characters.py" gate-unity <game> [--character <Name>] [--class hero|npc|crowd] [--platform pc|mobile]`
+runs them on a game's characters as they are, building nothing: the model, clips, controller and prefab after a hand
+edit, a merge or an upgrade. It may update the kit-owned tool files (`Assets/Editor/Tools/Characters`,
+`Assets/Scripts/Characters`, `Assets/Tests/PlayMode/Characters`) to the kit's, as `build` does, so the gates run the
+kit's code; it skips the Burst compile pass when no script, assembly definition or package changed since the last good
+one. `add` and `build` run the same code (`Assets/Editor/Tools/Characters/CharacterGates.cs`) after they build, so
+the three print the same rows: PASS, FAIL, SKIP, or WARN, with the value found and the limit. The rows go to
+`Logs/characters/<Name>.gates.json` (gate-unity) or `<Name>.report.json` (a build), with every transition stepped
+(`pops`) and every velocity driven (`slides`).
+
+**Exit codes.** A gate marked **[P]** has a proposed threshold, not a tuned one. A failed [P] gate is a WARN row in
+`add` and `build`, which go on; `--strict` makes them stop. A gate with a fixed rule (an unmapped bone, an import
+setting the spec does not ask, a footstep on the wrong foot, a missing receiver, a private-only pack) stops them.
+`gate-unity` exits 1 on any FAIL, [P] or not, and 2 when Unity gave no report.
+
+**Class and platform.** The budget class is the spec's `"class"` (`add --class hero|npc|crowd`, hero when empty);
+`gate-unity --class` overrides it for one run. The platform is mobile when the game has `Platform.json`.
+
+The Animator is stepped in edit mode at 60 frames a second on an instance of the prefab. On the default character this
+matched Play Mode: walk 7 degrees off, sprint 21 degrees, run back 0 degrees, measured both ways (before the heading
+fix below).
+
+| ID | Checks | Threshold | How it is computed | Status |
+|---|---|---|---|---|
+| C2 | Triangles on the prefab | the Blender budget (C2) for the class and platform | skinned meshes, `_LODn` left out | P |
+| C3 | Bones that hold weight | the Blender budget (C3) | bone weights above 0 of every skinned mesh | P |
+| C4 | Influences | <= 4 per vertex (2 for a mobile crowd), 0 unweighted | `Mesh.GetBonesPerVertex`, `GetAllBoneWeights`; prints the quality's skin weights | P |
+| C13 | Speed against threshold | each child within 5 % of its measured speed (2D: velocity); forward clips rise in speed | the threshold read back from the saved controller, against the planted-foot velocity measured **through the Animator** on this body | P |
+| C14 | Direction | every moving clip within 10 degrees of its slot's direction (a gait and a crouch walk: straight ahead) | the angle of the velocity measured through the Animator | P |
+| C15 | Root drift in place | <= 1 cm per loop, idle <= 0.01 m/s (1.80 m body) | the hips from the first to the last frame of each moving loop | P |
+| C16 | Cycle sync | neighbouring children: longer cycle <= 2x the shorter; every child's left foot lands within 0.1 of a cycle of the reference gait's (the same foot leads at time 0) | 1D: consecutive speeds; 2D: the same direction at consecutive speeds, or the same gait at consecutive angles; the landing minus the child's cycle offset | P |
+| C17a | Avatar | valid Humanoid, all 15 required human bones mapped; every Humanoid clip file valid too | `HumanTrait.RequiredBone`, `Animator.GetBoneTransform` | fixed |
+| C17b | Left and right | every Left bone (leg, foot, arm, hand) on the character's left | the front from the toes ahead of the ankles; without toe bones, from the way the knees bend | fixed |
+| C17c | Import log | 0 errors, 0 animation import warnings on the clips played; other warnings listed in Unity's words | `AssetImporter.GetImportLog`, the importer's `m_AnimationImportWarnings` per clip | fixed |
+| C18 | Import settings | each clip's loop, mirror, root and range as the spec asks; each slot's loop as its class | the importers compared with what a build sets, read only | fixed |
+| C19a | Footstep feet | each `OnFootstep` names the foot that came down (the lower one, or the one that fell most in the 0.1 s before) | each clip in a state of its own, played through the Animator: its mirror applies | fixed |
+| C19b | Event receivers | a method for every event of every clip, on the Animator's object | reflection on the components of the prefab's Animator object | fixed |
+| C19c | Action event order | HitStart < HitEnd, Contact between them | the measured events | fixed |
+| C19d | Footstep timing | each `OnFootstep` within one frame of the landing measured on this body | the events on the imported clips | fixed |
+| C20 | Compression error | - | not built: it needs a second import without compression | SKIP |
+| C21 | Controller lint | every transition fixed, <= 0.3 s, and >= its two poses' largest gap / 6 m/s (0.03 s at least, 1.80 m body); every state reachable | the saved controller; the pose gaps from C22's stepping | P |
+| C22 | Transition pops | no frame in which a blend moves a bone both > 10 cm further than either state alone (1.80 m body; 6 m/s at 60 fps) and > 8x its median step (floor 0.2 cm hips and head, 0.5 cm hands and feet). An action entering its layer (`Empty -> Attack`): the cap is the action's own fastest step (its fastest bone, over the whole clip) or 30 % of the bone's gap, when either is more: Unity front-loads a blend out of `Empty` (about 22 % of the gap in the first frame of a 0.15 s entry; 70 % or more for a 0 to 0.03 s snap) | every transition the controller defines is taken from its source the way a game takes it (its conditions set, its exit time reached); each frame's step is compared with each state played alone at the same moment, so a clip's own jerk is not the blend's | P |
+| C23 | Foot slide in Unity | the planted feet carry the body within 20 degrees and 15 % of the velocity at each child's place, 25 degrees and 40 % between neighbours (and idle to the first gait); at a child, drift per contact <= the clip's own + 0.5 cm, and a planted foot's lowest vertex <= 1 cm above its rest height | `CharacterAnimator.Move` drives the trees (the crouch tree too) while the body moves at that velocity. Low frames slower than the body give the velocity the feet carry; planted frames (low, slower than 0.2 of the body's speed) make the contacts. The clip's own drift is Blender's C9 rule on the clip alone through the Animator, read the same way | P |
+| C24 | Renderers | 1 to 3 skinned meshes, <= 3 materials (the research says 1, 2 with a separate head: the default body has 3) | the prefab | P |
+| C25 | Licences | no private-only pack in a public repo | `characters.py check` | fixed |
+| C26 | Visual review | - | a person or an agent looks at the strips | SKIP |
+
+The build's own checks (ground speed found, every state has a motion, layers and masks, humanoid clips, action events
+on the clips, the prefab's Animator and bridge, materials, the strip, no console error) run in the same pass and print
+as ok / FAIL rows above the gates. Every failed row names its fix.
+
+## The heading of a forward gait
+
+The Animator turns a clip imported with "body" orientation so that Unity's estimate of the body faces forward. For
+some clips that estimate is not where the clip travels: through the Animator, UAL's `Jog_Fwd_Loop` ran 28.5 degrees,
+`Sprint_Loop` 20.3, `Walk_Loop` 6.6 to the right on the UBC female body, and the planted feet slid about 30 cm
+sideways per contact (Play Mode agreed). The clip measurement now plays every moving clip through the Animator
+(`CharacterMeasure.ThroughTheAnimator`), and the build gives each forward gait (a locomotion or crouch slot) a
+rotation offset on its importer (`rotationOffset`, +10 turns the travel about 10 degrees left) that turns it straight,
+then measures again. Every child then runs within 0.2 degrees of its slot's way. `add --rebuild-gaits` instead
+rebuilds the run and sprint in Blender (a double `reverse`, facing +Z, foot-locked): not needed by default.
+
+## Where a loop's feet stand
+
+Unity's Humanoid retargeting can also lift or sink a loop: the Blender-built backward walks stood 1.4 to 1.7 cm above
+the rest pose's sole on the UBC bodies, the built diagonals 0.7 below, although in Blender every one stands where its
+source does (char_adapt's `reverse` ground pass measures 0.0 cm there). The clip measurement reads each moving loop's
+planted soles through the Animator (the lowest vertex each foot carries, against the rest pose's), and the build sets
+the importer's `heightOffset` (+0.05 lowers the body 5.07 cm) to put them on the ground, with the heading in the same
+pass. Every child then stands within 0.3 cm (the crouch walk 0.8).
+
+## The mobile body
+
+A mobile game (with `Platform.json`) gets a lighter copy of a pack's body: `tools/blender/char_lite.py` merges the
+finger bones into the hands and decimates the meshes to 80 % of the class's triangle budget (the UBC female: 15060 to
+11996 triangles, 62 to 22 weighted bones), once per machine (cache `<pack>-lite/`). `--full-body` keeps the pack's.
+Without Blender and cache the full body stays and C2 and C3 warn, naming this fix.
+
+## Known limits
+
+- **Upper-body layers blend unevenly.** Unity's blend from an `Empty` state into an action moves the hand most in the
+  first frame (23.6 cm of a 56 cm gap at 0.1 s), and an action back to `Empty` most in the last (12.7 cm at 0.2 s).
+  Hence the entry rule of C22 and the profile's own `layerIn` and `layerOut` times.
+- **Blend times.** C21's minimum is the linear one (gap / 6 m/s); Unity's blends peak about 1.2 times the linear rate,
+  so the default profiles take about 1.2 times C21's minimum for the gaps of the default clips (references/unity-wiring.md).
+- C23 does not judge the drift between two children (two strides blended drift by themselves, up to 13 cm on the
+  default run and its diagonal): it is printed.
+- The edit-mode Animator gets no `Update` from the bridge: the gates fade the full-body layer's weight from Speed as
+  the bridge does (`stillFade`). Without the bridge (C19b fails), the parameters are set directly, without its damping
+  and without its turn onto a diagonal.
+- Not built: C20, C22's "hips never below half height".

@@ -21,6 +21,8 @@ namespace __PROJECT__.EditorTools.Characters
         public string name = "";
         public string genre = "";
         public string tier = "m";
+        /// <summary>The budget class of gates C2 to C4: hero, npc or crowd (empty: hero). `add --class` writes it.</summary>
+        public string @class = "";
         /// <summary>"humanoid" (Unity retargets the clips through a Humanoid avatar) or "generic" (clips play on the
         /// bones they were made for: creatures, robots, arms, anything with fewer than 15 human bones).</summary>
         public string rig = "humanoid";
@@ -75,12 +77,12 @@ namespace __PROJECT__.EditorTools.Characters
 
         public static string PathOf(string name) => $"{Folder}/{name}/{name}.character.json";
 
-        /// <summary>Every spec in the project, by name.</summary>
+        /// <summary>Every spec in the project, by name: Assets/Characters/<Name>/<Name>.character.json, and nothing
+        /// else (tools/characters.py finds specs by the same rule).</summary>
         public static List<string> Names()
         {
             if (!Directory.Exists(Folder)) return new List<string>();
-            return Directory.GetFiles(Folder, "*.character.json", SearchOption.AllDirectories)
-                .Select(p => Path.GetFileName(p)).Select(f => f.Substring(0, f.Length - ".character.json".Length))
+            return Directory.GetDirectories(Folder).Select(Path.GetFileName).Where(n => File.Exists(PathOf(n)))
                 .OrderBy(n => n, StringComparer.Ordinal).ToList();
         }
 
@@ -199,6 +201,13 @@ namespace __PROJECT__.EditorTools.Characters
         public float landExit = 0.7f;
         public float hitIn = 0.08f;
         public float deathIn = 0.12f;
+        /// <summary>An action entering and leaving its layer (Empty -> Attack, Attack -> Empty); below 0: actionIn and
+        /// actionOut. A layer blend out of Empty moves most in its first frames, so it may want other times than a
+        /// base-layer one-shot.</summary>
+        public float layerIn = -1f;
+        public float layerOut = -1f;
+        public float LayerIn => layerIn >= 0f ? layerIn : actionIn;
+        public float LayerOut => layerOut >= 0f ? layerOut : actionOut;
     }
 
     [Serializable]
@@ -346,6 +355,10 @@ namespace __PROJECT__.EditorTools.Characters
         public List<MaterialReport> materials = new List<MaterialReport>();
         public List<PoseReport> poses = new List<PoseReport>();
         public List<Check> checks = new List<Check>();
+        /// <summary>Gate C22: every transition stepped, with its largest bone step against the bone's median step.</summary>
+        public List<CharacterGates.PopRow> pops = new List<CharacterGates.PopRow>();
+        /// <summary>Gate C23: each velocity the trees were driven at, with the worst planted-foot drift.</summary>
+        public List<CharacterGates.SlideRow> slides = new List<CharacterGates.SlideRow>();
         public List<string> warnings = new List<string>();
         public List<Timing> timings = new List<Timing>();
 
@@ -353,14 +366,34 @@ namespace __PROJECT__.EditorTools.Characters
 
         public void Check(string name, bool ok, string detail) => checks.Add(new Check { name = name, ok = ok, detail = detail });
 
+        /// <summary>A numbered gate (references/gates.md, C13 on): PASS or FAIL against a stated threshold, with the
+        /// value found. The same row in add, build and gate-unity. proposal: the threshold is a proposal ([P]): add and
+        /// build warn on its failure (exit 1 only with --strict); gate-unity fails.</summary>
+        public void Gate(string id, string name, bool ok, string value, string threshold, string detail = "", bool proposal = true) =>
+            checks.Add(new Check { id = id, name = name, ok = ok, value = value, threshold = threshold, detail = detail, proposal = proposal });
+
+        /// <summary>A gate whose rule is fixed, not a tuned number (an unmapped bone, a missing receiver): its failure
+        /// stops add and build too.</summary>
+        public void Fixed(string id, string name, bool ok, string value, string threshold, string detail = "") =>
+            Gate(id, name, ok, value, threshold, detail, proposal: false);
+
+        /// <summary>Whether a check stops a build: every failed check, except a failed [P] gate unless strict.</summary>
+        public static bool Stops(Check c, bool strict) => !c.ok && (strict || !c.proposal);
+        public static bool Strict => Environment.GetEnvironmentVariable("FORGE_STRICT") == "1";
+
+        /// <summary>A gate that does not apply here, or cannot be measured: it neither passes nor fails.</summary>
+        public void Skip(string id, string name, string why) =>
+            checks.Add(new Check { id = id, name = name, ok = true, skipped = true, detail = why });
+
         public SlotReport Slot(string id) => slots.FirstOrDefault(s => s.id == id);
         public SlotReport Row(Slot s) => string.IsNullOrEmpty(s.variant) ? Slot(s.id) : overrides.FirstOrDefault(r => r.id == s.id && r.variant == s.variant);
 
-        public void Save()
+        /// <summary>Logs/characters/<Name>.report.json (a build), or <Name>.gates.json (characters.py gate-unity).</summary>
+        public void Save(string kind = "report")
         {
             var dir = Path.Combine(ForgeLog.ProjectRoot, "Logs", "characters");
             Directory.CreateDirectory(dir);
-            File.WriteAllText(Path.Combine(dir, name + ".report.json"), JsonUtility.ToJson(this, true));
+            File.WriteAllText(Path.Combine(dir, $"{name}.{kind}.json"), JsonUtility.ToJson(this, true));
         }
     }
 
@@ -407,6 +440,17 @@ namespace __PROJECT__.EditorTools.Characters
         public int events;
         /// <summary>A turn's root rotation over the clip, degrees, Unity yaw (positive = right).</summary>
         public float turnDegrees;
+        /// <summary>Moving loops: how far the Animator's travel turns from straight ahead, degrees (positive = right),
+        /// before the build's yaw correction, and the importer's rotation offset that corrects it.</summary>
+        public float heading;
+        public float rotationOffset;
+        /// <summary>Moving loops: how high the planted soles stand above the rest pose's (m), as played through the
+        /// Animator, and the importer's height offset that corrects it.</summary>
+        public float soleLift = float.NaN;
+        public float heightOffset;
+        /// <summary>The clip's own foot slide at its own speed (Blender's C9 rule, on this body through the Animator):
+        /// the largest drift of a planted ball from the ground's track over one contact, cm on a 1.80 m body.</summary>
+        public float ownSlideCm = -1f;
         /// <summary>Events found from the motion (HitStart, Contact, HitEnd, ComboOpen, ComboClose), 0..1 along the clip.</summary>
         public List<ClipEvent> measuredEvents = new List<ClipEvent>();
         public string note = "";
@@ -439,8 +483,16 @@ namespace __PROJECT__.EditorTools.Characters
     [Serializable]
     public class Check
     {
+        /// <summary>The gate's number in references/gates.md (C13 ...); empty for a build check.</summary>
+        public string id = "";
         public string name = "";
         public bool ok;
+        public bool skipped;
+        /// <summary>The threshold is a proposal ([P]): its failure is a warning in add and build.</summary>
+        public bool proposal;
+        /// <summary>The number found, and the limit it is held to.</summary>
+        public string value = "";
+        public string threshold = "";
         public string detail = "";
     }
 

@@ -47,7 +47,7 @@ Commit the spec, controller, prefab, materials, the pack files and every `.meta`
 | `scale` | multiplies the model file's own scale (a file in the wrong unit). One value per file |
 | `height` | this character's height in metres: set as the **prefab's** scale, so characters can share a file |
 | `generic.root`, `.hips`, `.feet` | a Generic rig's root motion bone, body bone and ground-contact bones; empty = found by name |
-| `profile` | transition times in seconds and exit times as a share of the clip |
+| `profile` | transition times in seconds and exit times as a share of the clip; `layerIn`, `layerOut`: an action entering and leaving its layer (default: `actionIn`, `actionOut`) |
 | `slots[]` | `id`, `wire`, `clip`, `source`, `parameter`, `loop`, `speed` (-1 = measure), `orientation` (`body`; `original` for strafes and turns: Unity's body orientation turns a strafe), `mirror` (play the clip mirrored: a right side), `footsteps`, `events[] {name, time 0..1}` (win over measured events of the same name) |
 | `restyle` | `shader` and the `materials[]` override table |
 | `layers[]` | `name`, `blending` (`override` or `additive`), `weight`, `mask` (AvatarMaskBodyPart names it plays on), `slots` (its `action` slots). Humanoid only |
@@ -62,6 +62,8 @@ Commit the spec, controller, prefab, materials, the pack files and every `.meta`
 | `lockRootRotation`, `lockRootPositionXZ` + `keepOriginalPositionXZ` | true (a `turn`: rotation false) | in place: the motor moves the body; a turn's rotation goes to the motor |
 | `keepOriginalOrientation` | false (`body`) | packs face different ways in their files |
 | `lockRootHeightY` + `keepOriginalPositionY` | true; false with `heightFromFeet` for `jump_air` | the air loop keeps its lowest foot at the body's origin |
+| `heightOffset` | measured, moving loops | Humanoid retargeting can lift or sink a loop's planted soles (1.6 cm on built backward walks); the build measures them through the Animator and puts them at the rest pose's sole height |
+| `rotationOffset` | measured, forward gaits only | the Animator can turn a "body"-oriented gait off its facing (UAL's jog ran 28.5° right); the build measures the travel through the Animator and turns it straight, then measures again |
 | `events` | `OnFootstep` (int: which foot) at each measured landing; `OnAnimEvent` (string): the measured `HitStart`, `Contact`, `HitEnd`, `ComboOpen`, `ComboClose`, and each spec event | times are 0..1 on the importer, seconds on the clip; a clip two slots share carries both slots' events |
 | `materialImportMode` | `None` on files that only give clips | |
 | `motionNodeName` | the Generic rig's `generic.root`, when given | |
@@ -80,10 +82,11 @@ disagree about a file's rig, root or scale stop the build. A file that already m
   (animation-sets.md has the numbers). The blend tree takes this one. A longer-legged body measures faster with the
   same clip: that is why it is measured after import.
 - **Velocity**: the same planted-foot rule gives a direction too: the body's velocity in its own axes, a strafe's
-  place in the 2D tree. `SampleAnimation` plays a clip as its file faces, while the Animator turns a `body` clip so
-  the body faces forward: a `body` clip is measured in the frame of the body's mean facing (hips and shoulders). A
-  mirrored slot is its clip's numbers with x and the feet swapped. Check "strafe directions" fails a clip that goes
-  another way than its slot's name.
+  place in the 2D tree. Every moving clip is measured **through the Animator** (a state of its own on this body: the
+  importer's orientation, rotation offset and mirror, foot IK): that velocity places it in the tree. A forward gait
+  that travels more than 1° off straight gets a rotation offset and is measured again. (`SampleAnimation` plays a
+  clip as its file faces and does not mirror: without an avatar's Animator the measurement falls back to it, in the
+  frame of the body's mean facing.) Gate C14 fails a clip that goes another way than its slot's name.
 - **Footsteps**: where each foot comes down, per foot.
 - **Action events** (Humanoid): an attack's fastest hand or foot gives `HitStart` and `HitEnd` (where it passes half
   its top speed) and `Contact` (its farthest reach); an attack that another attack follows on the same parameter gets
@@ -125,6 +128,8 @@ Base layer, one state per slot (`jump_start` is `JumpStart`), every transition w
   `TurnLeft`, `TurnRight`: from `Locomotion` when `Speed` is under 0.1, back by exit time.
 - A mirrored slot (a right side) has its own imported clip, `<clip>_Mirror` (`mirror` on the importer), so its
   footsteps name the right foot.
+- Every base-layer state has foot IK (Humanoid), the air loop too: a blend between a state with it and one without
+  snaps the feet when it ends.
 - `Locomotion → JumpStart` on `Jump`; `→ JumpAir` at the end of the start, or from `Locomotion` when `Grounded`
   turns false (a ledge); `JumpAir → JumpLand` when `Grounded` turns true; `JumpLand → Locomotion` at once when
   `Speed` is above 0.1, else at its exit time.
@@ -279,11 +284,14 @@ table is empty. Textures the model's materials use as normal maps are imported a
 
 ## Checks a build runs
 
-avatar valid · every slot has its clip · import log without errors · ground speed found · **thresholds equal the
-measured speeds** (read back from the saved controller) · every transition fixed-duration · every state has a
-motion · clips are Humanoid motion, or bind to this model's bones (Generic) · in place · footstep events on the
-clips · the saved prefab has Animator, controller, avatar, bridge · no error shader · the strip: every state
-reached and its picture differs from the rest pose · no errors in the console. The run exits 1 on a failed check.
+every slot has its clip · ground speed found · every transition fixed-duration · every state has a motion · clips
+are Humanoid motion, or bind to this model's bones (Generic) · footstep events on the clips · the saved prefab has
+Animator, controller, avatar, bridge · no error shader · the strip: every state reached and its picture differs from
+the rest pose · no errors in the console; then the Unity gates (`CharacterGates.cs`, references/gates.md): avatar
+and its sides, import log, import settings, **thresholds within 5 % of the measured speeds**, strafe directions,
+root drift, cycle sync, footstep feet and event receivers, controller lint, transition pops and foot slide with the
+Animator stepped, budgets. The run exits 1 on a failed check or gate. `characters.py gate-unity <game>` runs the same
+checks and gates without building (`CharacterGates.Run`, report `Logs/characters/<Name>.gates.json`).
 
 ## Traps
 

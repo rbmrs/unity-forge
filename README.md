@@ -114,7 +114,7 @@ skills/forge-mobile          Android phone games: rendering budgets, touch, APK
 tools/art-style.py           pick / adopt one of 100 art styles (docs/art-styles/)
 tools/sfx.py                 Freesound search, download, measure, credit (no API key)
 tools/tracer.py              the tracer build behind forge.py tracer (lanes, staging, preflight, resume, Timing.md)
-tools/characters.py          characters: sets, seed, get, adopt, add, build, override, adapt, measure, gate, sheet, check
+tools/characters.py          characters: sets, seed, get, adopt, add, build, gate-unity, override, adapt, measure, gate, sheet, check
 tools/models.py              models: style, search, get, build, restyle, import, measure, gate, sheet, parts, adopt
 tools/blender/               Blender-side scripts (run in blender -b): char_*.py for clips, model_*.py for models
 ```
