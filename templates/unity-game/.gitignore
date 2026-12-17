@@ -35,3 +35,5 @@ __pycache__/
 # secrets and Unity licence files, anywhere
 .env
 *.ulf
+# Unity crash dumps
+/mono_crash.*

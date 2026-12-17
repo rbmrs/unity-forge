@@ -1,0 +1,255 @@
+# Unity wiring: spec, import, Animator, bridge
+
+The editor tools live in `Assets/Editor/Tools/Characters/` (assembly `<Project>.EditorTools.Characters`), the runtime
+bridge in `Assets/Scripts/Characters/` (assembly `<Project>.Characters`). A game made before the kit had them gets
+them on its first `add`; `--update-tools` copies the kit's newer ones.
+
+```
+python3 "<forge>/tools/characters.py" build <game> [--character <Name>] [--no-strip]
+python3 Scripts/forge.py test --platform PlayMode            # the PlayMode gate: every character through the bridge
+```
+
+`build` (and `add`) makes two editor runs through the game's runner, `Scripts/forge.py`: `compile` in the
+environment as it is, so Burst compiles what it needs, then the character step with
+`UNITY_BURST_DISABLE_COMPILATION=1` (the step imports models and builds a controller, which use no Burst code, and on
+Unity 6000.5.1f1 the Burst compiler's thread crashed the editor in runs that had just compiled scripts). An editor
+crash (a negative exit code, or 134 or 139, on macOS and Linux; `0xC0000005` on Windows) runs once more. To run the
+step yourself, make the same two runs:
+
+```
+python3 Scripts/forge.py compile
+UNITY_BURST_DISABLE_COMPILATION=1 FORGE_CHARACTER=<Name> python3 Scripts/forge.py step --method <Project>.EditorTools.Characters.CharacterPipeline.Run --render
+```
+
+Windows (PowerShell): `$env:UNITY_BURST_DISABLE_COMPILATION=1; $env:FORGE_CHARACTER="<Name>"; python Scripts\forge.py step ...`.
+Leave `FORGE_CHARACTER` out (or empty) to build every spec; `FORGE_CHARACTER_STRIP=0` skips the strip.
+
+A game made before the kit had `Scripts/forge.py` (it has `Scripts/*.ps1`), or with an older one that has no
+`step`, is stopped with the two commands that update it: copy `<forge>/tools/forge.py` to `Scripts/forge.py`, commit.
+
+| Made by a build | What |
+|---|---|
+| `Assets/Characters/<Name>/<Name>.character.json` | the spec: written by `add`, edited by you, read by everything |
+| `Assets/Characters/<Name>/<Name>.controller` | the Animator Controller, built again in the same asset (its GUID stays) |
+| `Assets/Characters/<Name>/<Name>.prefab` | the model (a prefab variant of it) + Animator + `CharacterAnimator` + restyled materials |
+| `Assets/Characters/<Name>/Materials/*.mat` | one material per material of the model |
+| `Logs/characters/<Name>.report.json`, `<Name>_strip.png` | the report and the strip (not committed) |
+
+Commit the spec, controller, prefab, materials, the pack files and every `.meta` together.
+
+## The spec
+
+| Field | Meaning |
+|---|---|
+| `rig` | `humanoid`: each file gets its own Humanoid avatar and Unity retargets the clips. `generic`: clips play on the bones they were made for |
+| `model`, `clipSources` | files inside the project. The model may be its own clip source |
+| `scale` | multiplies the model file's own scale (a file in the wrong unit). One value per file |
+| `height` | this character's height in metres: set as the **prefab's** scale, so characters can share a file |
+| `generic.root`, `.hips`, `.feet` | a Generic rig's root motion bone, body bone and ground-contact bones; empty = found by name |
+| `profile` | transition times in seconds and exit times as a share of the clip |
+| `slots[]` | `id`, `wire`, `clip`, `source`, `parameter`, `loop`, `speed` (-1 = measure), `orientation` (`body` or `original`), `footsteps`, `events[] {name, time 0..1}` |
+| `restyle` | `shader` and the `materials[]` override table |
+| `layers` | reserved for masked layers; unused in v1 |
+
+## What the import step sets (`CharacterImport.cs`)
+
+| Setting | Value | Why |
+|---|---|---|
+| `animationType`, `avatarSetup` | `Human` or `Generic`, `CreateFromThisModel` on every file | a Humanoid clip plays on any Humanoid body |
+| `clipAnimations` | only the takes the slots use, from `defaultClipAnimations` | `clipAnimations` is empty on a first import |
+| `loopTime` | the slot's `loop` | |
+| `lockRootRotation`, `lockRootPositionXZ` + `keepOriginalPositionXZ` | true | in place: the motor moves the body |
+| `keepOriginalOrientation` | false (`body`) | packs face different ways in their files |
+| `lockRootHeightY` + `keepOriginalPositionY` | true; false with `heightFromFeet` for `jump_air` | the air loop keeps its lowest foot at the body's origin |
+| `events` | `OnFootstep` (int: which foot) at each measured landing; `OnAnimEvent` (string) per spec event | times are 0..1 on the importer, seconds on the clip |
+| `materialImportMode` | `None` on files that only give clips | |
+| `motionNodeName` | the Generic rig's `generic.root`, when given | |
+
+**Import settings belong to a file, and characters share files.** A file's clip list and events come from every spec
+that uses it, in the specs' name order, so building one character never removes another's clips. Two specs that
+disagree about a file's rig, root or scale stop the build. A file that already matches is not imported again.
+
+## Measured, on this body (`CharacterMeasure.cs`)
+
+- **Ground speed.** Each locomotion clip is sampled on the model at its own frames. A foot is down while it is within
+  1.5 cm (on a 1.80 m body) of its lowest height. The speed is the median step of a foot between two frames at which
+  it is down: the ground an in-place gait implies. Humanoid rigs are measured at the ball of the foot (the toes
+  bone), else at the foot bone. `tools/blender/char_measure.py` uses the same rule on its own reading of the
+  skeleton: on one body the two differed by up to 1.3 %, and Blender found no contact in one gait Unity measured
+  (animation-sets.md has the numbers). The blend tree takes this one. A longer-legged body measures faster with the
+  same clip: that is why it is measured after import.
+- **Footsteps**: where each foot comes down, per foot.
+- **Jump timing**, from the hips: the start state begins halfway up from the clip's crouch (the wind-up is skipped)
+  and takes `profile.jumpStart` seconds; the landing begins just before its deepest squash and leaves when the hips
+  are back near standing height.
+- **In place** (hips travel) and **loop seam**, as checks; a trigger slot (roll, dash, attack) whose hips travel more
+  than 10 cm (on a 1.80 m body) gets a root-motion warning.
+- A rig with no feet cannot be measured: give `"speed"` on each locomotion slot (`add --speed walk=2.5`).
+
+## The parameter contract
+
+The same in every genre. A controller holds only the parameters its set needs.
+
+| Parameter | Type | Meaning | Set by |
+|---|---|---|---|
+| `Speed` | float | speed over the ground, m/s at prefab scale 1 | motor, through `Move` |
+| `MotionSpeed` | float, default 1 | playback rate of the locomotion state | `Move` (above the fastest clip) |
+| `Grounded` | bool, default true | on the ground | motor, through `SetGrounded` |
+| `VerticalSpeed` | float | m/s, up is positive | motor, through `SetGrounded` |
+| `Jump` | trigger | start a jump | motor, `Jump()` |
+| `Attack`, `Hit`, one per `trigger` slot | trigger | play the one-shot | game |
+| one per `hold` slot (`Victory`, `Sit`) | bool | play while true | game |
+| `Dead` | bool | play the death, hold its end; false stands up | game |
+
+Base layer, one state per slot (`jump_start` is `JumpStart`), every transition with a fixed duration:
+
+- `Locomotion`: a 1D blend tree on `Speed`, idle at 0, each other clip at its measured speed. Foot IK on (Humanoid).
+- `Locomotion → JumpStart` on `Jump`; `→ JumpAir` at the end of the start, or from `Locomotion` when `Grounded`
+  turns false (a ledge); `JumpAir → JumpLand` when `Grounded` turns true; `JumpLand → Locomotion` at once when
+  `Speed` is above 0.1, else at its exit time.
+- Any State → each one-shot on its trigger, never while `Dead`; back to `Locomotion` at `actionExit`. A hit may
+  restart itself; an attack may not.
+- Any State → `Death` while `Dead`; `Death → Locomotion` when `Dead` turns false.
+
+## The bridge (`CharacterAnimator.cs`)
+
+```csharp
+character.Move(metresPerSecond, Time.deltaTime);       // every frame: sets Speed (damped) and MotionSpeed
+character.SetGrounded(grounded, verticalSpeed);
+character.Jump(); character.Attack(); character.Hit(); character.Dead = true;
+character.Trigger("Roll"); character.Hold("Victory", true); character.Has("Roll");
+float run = character.SpeedOf("run");                  // the clip's measured speed at this object's scale
+character.Footstep += foot => ...;                     // 0 = first foot of the rig, 1 = second ...
+character.AnimEvent += name => ...;                    // "Hit" from the attack's event
+```
+
+- It holds the measured speeds, so the motor can move at exactly the speed a clip walks. Speeds and thresholds are
+  at prefab scale 1; `SpeedOf` and `Move` convert by the object's scale.
+- A call for a parameter the controller lacks does nothing (no warning spam).
+- It receives the clips' events. An event with no receiver is an error in play: keep the bridge on the object with
+  the Animator.
+- **Triggers never fire late.** A trigger fired while `Dead` is ignored, `Dead = true` clears every trigger, and a
+  `Jump` the Animator does not take on its next update (in the air, during an attack or a hit) is dropped: else it
+  would fire on landing or when the attack ends. An input buffer belongs in the motor, with its own time-out. Call
+  `Jump()` from `Update` or `FixedUpdate`.
+- A gameplay assembly definition adds `<Project>.Characters` to its references.
+
+## A sample motor (third person; the game writes its own)
+
+```csharp
+using UnityEngine;
+using UnityEngine.InputSystem;
+using MyGame.Characters;                               // <Project>.Characters
+
+[RequireComponent(typeof(CharacterController))]
+public class SampleMotor : MonoBehaviour               // on the player object; the character prefab is a child
+{
+    [SerializeField] CharacterAnimator character;
+    [SerializeField] Transform view;                   // the camera; none = world axes (top-down)
+    [SerializeField] float jumpHeight = 1.2f, gravity = -25f, turnSpeed = 720f;
+    CharacterController body;
+    float vertical;
+
+    void Awake() => body = GetComponent<CharacterController>();
+
+    void Update()
+    {
+        var keys = Keyboard.current;
+        var input = Vector2.ClampMagnitude(new Vector2(
+            (keys.dKey.isPressed ? 1 : 0) - (keys.aKey.isPressed ? 1 : 0),
+            (keys.wKey.isPressed ? 1 : 0) - (keys.sKey.isPressed ? 1 : 0)), 1f);
+        var forward = view != null ? Vector3.ProjectOnPlane(view.forward, Vector3.up).normalized : Vector3.forward;
+        var wish = forward * input.y + Vector3.Cross(Vector3.up, forward) * input.x;
+
+        // Move at the clips' own speeds: then the feet hold the ground.
+        var speed = wish.sqrMagnitude < 0.01f ? 0f : character.SpeedOf(keys.leftShiftKey.isPressed ? "walk" : "run");
+        if (wish.sqrMagnitude > 0.01f)
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(wish), turnSpeed * Time.deltaTime);
+
+        if (body.isGrounded && vertical < 0f) vertical = -2f;
+        if (body.isGrounded && keys.spaceKey.wasPressedThisFrame)
+        {
+            vertical = Mathf.Sqrt(-2f * gravity * jumpHeight);
+            character.Jump();
+        }
+        vertical += gravity * Time.deltaTime;
+        body.Move((wish.normalized * speed + Vector3.up * vertical) * Time.deltaTime);
+
+        var v = body.velocity;
+        character.Move(new Vector2(v.x, v.z).magnitude, Time.deltaTime);
+        character.SetGrounded(body.isGrounded, vertical);
+        if (Mouse.current.leftButton.wasPressedThisFrame) character.Attack();
+    }
+}
+```
+
+Other genres change the motor, not the contract. Top-down: leave `view` empty, or turn the body to the aim point
+instead of the move direction. Platformer: lock one axis, add coyote time and an input buffer (forge-game), a higher
+gravity on the way down. First person: the arms are a second character (Generic) under the camera; its `Speed` is the
+body's. A real game reads input through Input Actions, not `Keyboard.current`.
+
+## Root motion
+
+The prefab applies no root motion: every clip is in place and the motor moves the body. A one-shot that carries the
+hips away (a roll or a lunge from a root-motion pack) moves the mesh off its collider and snaps back when it ends;
+the build warns with the distance and the clip's length. Take the pack's in-place copy, or keep the clip and move the
+body by the same distance over the same time in the motor.
+
+## The restyle hook
+
+`CharacterImport.Restyle` runs in every build. For each material of the model it makes
+`Materials/<Name>_<Material>.mat` with the spec's shader, carries over what the imported material had (base map and
+colour, normal map, metallic, smoothness, from built-in or URP property names), then applies the first row of
+`restyle.materials` whose `match` fits the material's name:
+
+```json
+"restyle": {
+  "shader": "Universal Render Pipeline/Lit",
+  "materials": [
+    {"match": "MI_Body*", "color": "#f2f2f2", "smoothness": 0.6, "metallic": 0.2},
+    {"match": "MI_Eyes", "color": "#2d9cdb", "emission": "#2d9cdb"},
+    {"match": "*", "shader": "MyGame/Toon", "floats": [{"name": "_OutlineWidth", "value": 0.02}]}
+  ]
+}
+```
+
+A wrong property name stops the build with the shader's name. A row that matches nothing is reported. The materials
+belong to the character, not to the model file: two characters on one body get two looks. `add` warns while the
+table is empty. Textures the model's materials use as normal maps are imported as normal maps first.
+
+## Checks a build runs
+
+avatar valid · every slot has its clip · import log without errors · ground speed found · **thresholds equal the
+measured speeds** (read back from the saved controller) · every transition fixed-duration · every state has a
+motion · clips are Humanoid motion, or bind to this model's bones (Generic) · in place · footstep events on the
+clips · the saved prefab has Animator, controller, avatar, bridge · no error shader · the strip: every state
+reached and its picture differs from the rest pose · no errors in the console. The run exits 1 on a failed check.
+
+## Traps
+
+- **A T-pose in a batchmode picture is not always a broken Animator.** In edit mode a camera render does not skin a
+  mesh again after its bones moved. The strip bakes each frame with `SkinnedMeshRenderer.BakeMesh`. `forge.py shot`
+  shows a saved scene, where no Animator has run: characters stand in their rest pose there. Judge poses from the
+  strip or from an in-play capture.
+- `AnimatorController.layers`, `BlendTree.children` and `Animator.parameters` return copies: change, then set back.
+- A transition without `hasFixedDuration` measures its duration in clips, not seconds.
+- `EditorSceneManager.NewScene` unloads assets loaded before it: the strip opens its scene first.
+- A Humanoid clip on a model without a valid Humanoid avatar gives a T-pose; the "avatar" check says so. Fewer than
+  15 human bones (small toy characters, animals): use `generic`.
+- A Generic rig faces the way its file says. Model it facing −Y in Blender; it then faces +Z in Unity.
+- The step runs with `UNITY_BURST_DISABLE_COMPILATION=1` after a normal compile (above). The tool runs a crashed
+  editor once more; a second crash ends with the two log paths to read.
+
+## The PlayMode gate
+
+`Assets/Tests/PlayMode/Characters/` (assembly `<Project>.Characters.Tests`, compiled only when the Unity Test
+Framework is installed, as `forge.py setup` does) takes every prefab in `Assets/Characters` with a bridge and drives
+it through the bridge only: every state reached, Speed follows, footsteps arrive; Attack and Hit fired on the frame
+of the death and while dead do not play on revive; a Jump in the air and a Jump during an attack never fire later.
+Any error logged fails it. With no character yet it is ignored, not failed.
+
+## Not in v1
+
+2D strafe trees, a crouch tree, masked layers (upper-body shoot and reload), additive poses, turn in place, clips
+with root motion, avatar repair for skeletons Unity cannot map, hairstyles as separate models on a body. The spec has
+room for them (`layers`, the `later` slots); until then build that part with the game's own editor step.

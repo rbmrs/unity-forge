@@ -11,7 +11,10 @@ This repo is the kit, not a game. Games are created elsewhere (`$UNITY_FORGE_GAM
   `Scripts/forge.py`; there it finds its game from its own folder, the project name from
   `Assets/Editor/Tools/<Project>.EditorTools.asmdef`, and a mobile game from `Platform.json`. No shell scripts.
 - Python 3.9 compatible (macOS's system Python) and standard library only: no `match`, no `X | Y` types, no
-  `Path.write_text(newline=)`. Docs show `python3`; on Windows it is `python`.
+  `Path.write_text(newline=)`. Docs show `python3`; on Windows it is `python`. Exception: `tools/blender/*.py` run in
+  Blender's own Python (numpy allowed); only `tools/blender/rigmap.py` keeps the 3.9 standard-library rule.
+- The template's `Assets/Editor/Tools/Characters/`, `Assets/Scripts/Characters/` and
+  `Assets/Tests/PlayMode/Characters/` each have their own asmdef.
 - `templates/unity-game/` is copied by new-game with `__PROJECT__`, `__SLUG__`, `__TITLE__`, `__DESCRIPTION__`,
   `__UNITY_VERSION__` replaced (mobile adds `__ORIENTATION__`, `__PORTRAIT__`, `__PHONE_WIDTH__`, `__PHONE_HEIGHT__`,
   `__ANDROID_NAME__`).

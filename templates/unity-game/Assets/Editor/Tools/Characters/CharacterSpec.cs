@@ -1,0 +1,319 @@
+// A character's spec: Assets/Characters/<Name>/<Name>.character.json, written by
+//   python3 <forge>/tools/characters.py add <game> --genre <genre> --tier m ...
+// and edited by hand afterwards (restyle, events, a slot's clip). It is the one source the importer, the Animator
+// builder and the strip read; nothing here names a game, a genre or a pack. Run it again after an edit with
+//   python3 <forge>/tools/characters.py build <game>      (or forge.py step --method ...Characters.CharacterPipeline.Run)
+// The report of a run (measured speeds, thresholds, checks, timings) goes to Logs/characters/<Name>.report.json.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+
+namespace __PROJECT__.EditorTools.Characters
+{
+    [Serializable]
+    public class CharacterSpec
+    {
+        public const string Folder = "Assets/Characters";
+
+        public string schema = "forge-character/v1";
+        public string name = "";
+        public string genre = "";
+        public string tier = "m";
+        /// <summary>"humanoid" (Unity retargets the clips through a Humanoid avatar) or "generic" (clips play on the
+        /// bones they were made for: creatures, robots, arms, anything with fewer than 15 human bones).</summary>
+        public string rig = "humanoid";
+        /// <summary>The model file inside the project (FBX, GLB with an importer, ...).</summary>
+        public string model = "";
+        /// <summary>Multiplies the model file's own scale, for a file in the wrong unit. A file has one scale: every
+        /// spec that uses the file must give the same.</summary>
+        public float scale = 1f;
+        /// <summary>Above 0: this character stands this tall, in metres. Set as the prefab's scale, so two characters
+        /// can share one model file at different sizes. Thresholds and measured speeds stay at scale 1;
+        /// CharacterAnimator converts.</summary>
+        public float height = 0f;
+        /// <summary>The files the clips come from. May be the model itself.</summary>
+        public string[] clipSources = Array.Empty<string>();
+        public GenericRig generic = new GenericRig();
+        public Profile profile = new Profile();
+        public Slot[] slots = Array.Empty<Slot>();
+        public Restyle restyle = new Restyle();
+        /// <summary>Reserved for layers with masks (upper body, additive). The v1 builder makes the base layer only.</summary>
+        public Layer[] layers = Array.Empty<Layer>();
+
+        public bool Humanoid => rig == "humanoid";
+        public string Dir => $"{Folder}/{name}";
+        public string ControllerPath => $"{Dir}/{name}.controller";
+        public string PrefabPath => $"{Dir}/{name}.prefab";
+        public string MaterialsDir => $"{Dir}/Materials";
+
+        public static string PathOf(string name) => $"{Folder}/{name}/{name}.character.json";
+
+        /// <summary>Every spec in the project, by name.</summary>
+        public static List<string> Names()
+        {
+            if (!Directory.Exists(Folder)) return new List<string>();
+            return Directory.GetFiles(Folder, "*.character.json", SearchOption.AllDirectories)
+                .Select(p => Path.GetFileName(p)).Select(f => f.Substring(0, f.Length - ".character.json".Length))
+                .OrderBy(n => n, StringComparer.Ordinal).ToList();
+        }
+
+        public static CharacterSpec Load(string name)
+        {
+            var path = PathOf(name);
+            if (!File.Exists(path)) throw new Exception($"no spec at {path}");
+            var spec = JsonUtility.FromJson<CharacterSpec>(File.ReadAllText(path));
+            if (spec == null) throw new Exception($"{path} is not a character spec");
+            if (spec.name != name) throw new Exception($"{path}: \"name\" is \"{spec.name}\", the file says \"{name}\"");
+            if (spec.rig != "humanoid" && spec.rig != "generic") throw new Exception($"{path}: \"rig\" must be humanoid or generic, not \"{spec.rig}\"");
+            if (string.IsNullOrEmpty(spec.model)) throw new Exception($"{path}: no \"model\"");
+            spec.clipSources = spec.clipSources ?? Array.Empty<string>();
+            if (spec.clipSources.Length == 0) spec.clipSources = new[] { spec.model };
+            spec.slots = spec.slots ?? Array.Empty<Slot>();
+            spec.generic = spec.generic ?? new GenericRig();
+            spec.generic.feet = spec.generic.feet ?? Array.Empty<string>();
+            spec.profile = spec.profile ?? new Profile();
+            spec.restyle = spec.restyle ?? new Restyle();
+            spec.restyle.materials = spec.restyle.materials ?? Array.Empty<MaterialRule>();
+            foreach (var s in spec.slots)
+            {
+                s.events = s.events ?? Array.Empty<ClipEvent>();
+                if (string.IsNullOrEmpty(s.source)) s.source = spec.clipSources[0];
+                if (string.IsNullOrEmpty(s.id) || string.IsNullOrEmpty(s.clip)) throw new Exception($"{path}: a slot needs \"id\" and \"clip\"");
+            }
+            var twice = spec.slots.GroupBy(s => s.id).FirstOrDefault(g => g.Count() > 1);
+            if (twice != null) throw new Exception($"{path}: slot \"{twice.Key}\" is listed twice");
+            return spec;
+        }
+
+        public Slot Slot(string id) => slots.FirstOrDefault(s => s.id == id);
+        public IEnumerable<Slot> Wired(string wire) => slots.Where(s => s.wire == wire);
+
+        /// <summary>"jump_start" -> "JumpStart": the state a slot gets in the controller.</summary>
+        public static string StateName(string slotId) =>
+            string.Concat(slotId.Split('_').Where(w => w.Length > 0).Select(w => char.ToUpperInvariant(w[0]) + w.Substring(1)));
+    }
+
+    /// <summary>What a Generic rig cannot say about itself. Empty fields are found by name where possible.</summary>
+    [Serializable]
+    public class GenericRig
+    {
+        /// <summary>The root motion bone, when the rig has one above the hips. Empty: none.</summary>
+        public string root = "";
+        /// <summary>The hips or body bone, for the in-place check.</summary>
+        public string hips = "";
+        /// <summary>The bones that touch the ground, for the speed measurement and the footstep events.</summary>
+        public string[] feet = Array.Empty<string>();
+    }
+
+    /// <summary>Transition times in seconds; every transition has a fixed duration. Exit times are a share of the clip.</summary>
+    [Serializable]
+    public class Profile
+    {
+        public float actionIn = 0.1f;
+        public float actionOut = 0.2f;
+        public float actionExit = 0.85f;
+        public float jumpIn = 0.08f;
+        /// <summary>Seconds the jump start takes from its push-off to the air loop, whatever the clip's own length:
+        /// the motor lifts the body at once, so the clip's wind-up is skipped and the rest is played at this pace.</summary>
+        public float jumpStart = 0.25f;
+        public float airIn = 0.12f;
+        public float landIn = 0.08f;
+        public float landOut = 0.15f;
+        public float landExit = 0.7f;
+        public float hitIn = 0.08f;
+        public float deathIn = 0.12f;
+    }
+
+    [Serializable]
+    public class Slot
+    {
+        /// <summary>The slot's name in the animation set: idle, walk, run, jump_start, attack, ...</summary>
+        public string id = "";
+        /// <summary>How the builder connects it: locomotion, jump_start, jump_air, jump_land, trigger, hold, death.</summary>
+        public string wire = "trigger";
+        /// <summary>The clip's name in its source file (the take's name after "|", or the file's name for a one-take file).</summary>
+        public string clip = "";
+        public string source = "";
+        /// <summary>The Animator parameter of a trigger, hold or death slot.</summary>
+        public string parameter = "";
+        public bool loop;
+        /// <summary>Above or at 0: the locomotion clip's ground speed in m/s, for a rig whose feet cannot be measured.</summary>
+        public float speed = -1f;
+        /// <summary>"body" turns the clip to the body's own average facing (packs differ in how they face); "original"
+        /// keeps the facing as authored.</summary>
+        public string orientation = "body";
+        /// <summary>Locomotion: put an OnFootstep event where each foot lands.</summary>
+        public bool footsteps;
+        public ClipEvent[] events = Array.Empty<ClipEvent>();
+    }
+
+    /// <summary>An event on a clip: CharacterAnimator.AnimEvent fires with this name. time is 0..1 along the clip.</summary>
+    [Serializable]
+    public class ClipEvent
+    {
+        public string name = "";
+        public float time;
+    }
+
+    /// <summary>The restyle hook: how the character's materials are brought to the game's art style.</summary>
+    [Serializable]
+    public class Restyle
+    {
+        /// <summary>The shader every material gets, unless its rule names another.</summary>
+        public string shader = "Universal Render Pipeline/Lit";
+        /// <summary>The override table: the first rule whose match fits a material's name applies.</summary>
+        public MaterialRule[] materials = Array.Empty<MaterialRule>();
+    }
+
+    [Serializable]
+    public class MaterialRule
+    {
+        /// <summary>A material name as the model imports it; * and ? are wildcards.</summary>
+        public string match = "*";
+        /// <summary>#RRGGBB base colour. Empty keeps the imported colour.</summary>
+        public string color = "";
+        /// <summary>Empty keeps the imported texture, "none" drops it, else a texture path inside the project.</summary>
+        public string baseMap = "";
+        public float smoothness = -1f;
+        public float metallic = -1f;
+        /// <summary>#RRGGBB emission colour. Empty: none.</summary>
+        public string emission = "";
+        /// <summary>A shader for this material only (the game's toon or outline shader).</summary>
+        public string shader = "";
+        /// <summary>Any other shader properties, by name.</summary>
+        public NamedFloat[] floats = Array.Empty<NamedFloat>();
+        public NamedColor[] colors = Array.Empty<NamedColor>();
+    }
+
+    [Serializable]
+    public class NamedFloat
+    {
+        public string name = "";
+        public float value;
+    }
+
+    [Serializable]
+    public class NamedColor
+    {
+        public string name = "";
+        public string value = "";
+    }
+
+    [Serializable]
+    public class Layer
+    {
+        public string name = "";
+        public string[] mask = Array.Empty<string>();
+        public string[] slots = Array.Empty<string>();
+    }
+
+    /// <summary>What one run found and made. Logs/characters/<Name>.report.json.</summary>
+    [Serializable]
+    public class CharacterReport
+    {
+        public string name = "";
+        public string rig = "";
+        public bool avatarValid;
+        /// <summary>The model's own height in metres, at prefab scale 1.</summary>
+        public float height;
+        public float modelScale;
+        /// <summary>The prefab's scale: 1, or what brings the model to the spec's height.</summary>
+        public float prefabScale = 1f;
+        public string[] feet = Array.Empty<string>();
+        public string controller = "";
+        public string prefab = "";
+        public string strip = "";
+        public List<SlotReport> slots = new List<SlotReport>();
+        public List<MaterialReport> materials = new List<MaterialReport>();
+        public List<PoseReport> poses = new List<PoseReport>();
+        public List<Check> checks = new List<Check>();
+        public List<string> warnings = new List<string>();
+        public List<Timing> timings = new List<Timing>();
+
+        public bool Ok => checks.All(c => c.ok);
+
+        public void Check(string name, bool ok, string detail) => checks.Add(new Check { name = name, ok = ok, detail = detail });
+
+        public SlotReport Slot(string id) => slots.FirstOrDefault(s => s.id == id);
+
+        public void Save()
+        {
+            var dir = Path.Combine(ForgeLog.ProjectRoot, "Logs", "characters");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, name + ".report.json"), JsonUtility.ToJson(this, true));
+        }
+    }
+
+    [Serializable]
+    public class SlotReport
+    {
+        public string id = "";
+        public string wire = "";
+        public string clip = "";
+        public string source = "";
+        public string state = "";
+        public float length;
+        public float frameRate;
+        /// <summary>Measured ground speed in m/s, -1 when the slot is not a locomotion slot.</summary>
+        public float speed = -1f;
+        /// <summary>How the speed was found: measured (planted foot), declared (the spec), none.</summary>
+        public string speedSource = "";
+        /// <summary>The blend tree threshold read back from the saved controller, -1 when not in the tree.</summary>
+        public float threshold = -1f;
+        /// <summary>How fast the hips leave their place over the clip, m/s: near 0 for an in-place clip.</summary>
+        public float travel;
+        /// <summary>How far a looping clip's feet and hips are apart between its last and first frame, metres.</summary>
+        public float seam;
+        /// <summary>Jump start and landing: where in the clip the state starts (0..1), where it leaves (0..1), and how
+        /// fast it plays. Found from the hips: a start begins at its push-off, a landing just before its squash.</summary>
+        public float offset;
+        public float exit = -1f;
+        public float stateSpeed = 1f;
+        /// <summary>Where a foot lands, 0..1 along the clip, and which foot (0 = the first foot of the rig).</summary>
+        public float[] footsteps = Array.Empty<float>();
+        public int[] footstepFeet = Array.Empty<int>();
+        public int events;
+        public string note = "";
+    }
+
+    [Serializable]
+    public class MaterialReport
+    {
+        public string slot = "";
+        public string material = "";
+        public string shader = "";
+        public string rule = "";
+        public bool texture;
+    }
+
+    [Serializable]
+    public class PoseReport
+    {
+        public string label = "";
+        public string state = "";
+        public bool reached;
+        /// <summary>Mean angle, in degrees, between the bones in this pose and in the model's rest pose.</summary>
+        public float fromRest;
+        /// <summary>Largest change of that pose across the three frames shown, degrees: above 0 means it moves.</summary>
+        public float moves;
+        /// <summary>The share of the picture that differs from the rest pose's picture, 0..1, in the frame nearest to it.</summary>
+        public float picture;
+    }
+
+    [Serializable]
+    public class Check
+    {
+        public string name = "";
+        public bool ok;
+        public string detail = "";
+    }
+
+    [Serializable]
+    public class Timing
+    {
+        public string phase = "";
+        public float seconds;
+    }
+}

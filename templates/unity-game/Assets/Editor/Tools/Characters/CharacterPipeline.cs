@@ -1,0 +1,132 @@
+// One run from a character's spec to a character that plays: import settings, measurement, Animator Controller, prefab,
+// checks, and a strip of poses to look at.
+//   python3 <forge>/tools/characters.py add <game> --genre <genre> --tier m      writes the spec, then runs this
+//   python3 <forge>/tools/characters.py build <game> [--character <Name>]        runs this again after a spec edit
+//   python3 Scripts/forge.py step --method __PROJECT__.EditorTools.Characters.CharacterPipeline.Run --render
+// The last form builds every spec in Assets/Characters. The environment variable FORGE_CHARACTER names one spec;
+// FORGE_CHARACTER_STRIP=0 skips the strip. The strip needs graphics (--render); without them it is skipped.
+// Output: Assets/Characters/<Name>/<Name>.controller, <Name>.prefab, Materials/; Logs/characters/<Name>.report.json
+// and <Name>_strip.png. The run exits 1 when a check fails.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+using Debug = UnityEngine.Debug;
+
+namespace __PROJECT__.EditorTools.Characters
+{
+    public static class CharacterPipeline
+    {
+        sealed class StopBuild : Exception { }
+
+        public static void Run()
+        {
+            var only = Environment.GetEnvironmentVariable("FORGE_CHARACTER");
+            var names = string.IsNullOrEmpty(only) ? CharacterSpec.Names() : new List<string> { only };
+            if (names.Count == 0)
+            {
+                ForgeLog.Row("character", "-", new Dictionary<string, object> { ["error"] = $"no spec in {CharacterSpec.Folder}: run characters.py add" }, status: "failed");
+                EditorApplication.Exit(1);
+                return;
+            }
+            var strip = Environment.GetEnvironmentVariable("FORGE_CHARACTER_STRIP") != "0";
+            var ok = true;
+            foreach (var name in names) ok &= Build(name, strip);
+            if (!ok) EditorApplication.Exit(1);
+        }
+
+        /// <summary>Builds one character. True when every check passed.</summary>
+        public static bool Build(string name, bool strip)
+        {
+            var report = new CharacterReport { name = name };
+            var errors = new List<string>();
+            void Console(string message, string stack, LogType type)
+            {
+                if ((type == LogType.Error || type == LogType.Exception || type == LogType.Assert) && !message.StartsWith("[forge]", StringComparison.Ordinal))
+                    errors.Add(message.Split('\n')[0]);
+            }
+            Application.logMessageReceived += Console;
+            var clock = Stopwatch.StartNew();
+            void Phase(string phase)
+            {
+                report.timings.Add(new Timing { phase = phase, seconds = (float)clock.Elapsed.TotalSeconds });
+                clock.Restart();
+            }
+            try
+            {
+                var spec = CharacterSpec.Load(name);
+                report.rig = spec.rig;
+                System.IO.Directory.CreateDirectory(spec.Dir);
+
+                var imported = CharacterImport.Apply(spec, report);
+                Phase("import settings (rig, scale, clips)");
+                if (imported.model == null) throw new Exception($"{spec.model} did not import as a model");
+                report.avatarValid = imported.avatar != null && imported.avatar.isValid && (!spec.Humanoid || imported.avatar.isHuman);
+                report.Check("avatar", report.avatarValid, report.avatarValid
+                    ? (spec.Humanoid ? "a valid Humanoid avatar" : "a valid Generic avatar")
+                    : spec.Humanoid ? "Unity could not map this skeleton to a Humanoid (it needs 15 human bones): set \"rig\": \"generic\", or fix the bone names"
+                                    : "no valid avatar on the model");
+                foreach (var path in new[] { spec.model }.Concat(spec.clipSources).Distinct()) CharacterImport.ImportLog(path, report);
+                // nothing after a broken rig can work: stop with that failure, not with ten that follow from it
+                if (report.checks.Any(c => !c.ok && c.name.StartsWith("avatar", StringComparison.Ordinal))) throw new StopBuild();
+                var missing = spec.slots.Where(s => !imported.clips.ContainsKey(s.id)).Select(s => $"{s.id} ({s.clip})").ToList();
+                report.Check("clips", missing.Count == 0, missing.Count == 0 ? $"{imported.clips.Count} of {spec.slots.Length} slots have their clip" : $"no clip for {string.Join(", ", missing)}");
+
+                CharacterMeasure.Run(spec, imported, report);
+                Phase("measure (speed, footsteps, seams)");
+
+                var events = CharacterImport.FootstepEvents(spec, report);
+                if (events.Count > 0)
+                {
+                    imported = CharacterImport.Apply(spec, report, events);   // imports again only when the events changed
+                    Phase("footstep events (import again if new)");
+                }
+
+                var ctl = CharacterAnimatorBuilder.Build(spec, imported, report);
+                Phase("animator controller");
+                CharacterAnimatorBuilder.Prefab(spec, imported, ctl, report);
+                Phase("prefab and restyle");
+                CharacterAnimatorBuilder.Verify(spec, imported, report);
+                Phase("checks");
+
+                if (strip && SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+                    report.warnings.Add("no strip: this run has no graphics (run the step with --render)");
+                else if (strip)
+                {
+                    CharacterStrip.Render(spec, report);
+                    Phase("strip (Animator stepped through every state)");
+                }
+            }
+            catch (StopBuild) { }
+            catch (Exception e)
+            {
+                report.Check("pipeline", false, e.Message);
+                Debug.LogException(e);
+            }
+            finally
+            {
+                Application.logMessageReceived -= Console;
+            }
+            // an error a failed check already tells is not told twice
+            errors = errors.Where(e => !report.checks.Any(c => !c.ok && (e.Contains(c.detail) || c.detail.Contains(e)))).ToList();
+            report.Check("console", errors.Count == 0, errors.Count == 0 ? "no errors logged" : $"{errors.Count} error(s): {string.Join(" | ", errors.Take(4))}");
+            report.Save();
+
+            var failed = report.checks.Where(c => !c.ok).ToList();
+            var locomotion = report.slots.Where(s => s.wire == "locomotion" && s.threshold >= 0f).OrderBy(s => s.threshold);
+            ForgeLog.Row("character", name, new Dictionary<string, object>
+            {
+                ["rig"] = report.rig,
+                ["slots"] = report.slots.Count,
+                ["thresholds"] = locomotion.Select(s => $"{s.id} {s.threshold:0.###}").ToArray(),
+                ["checks"] = $"{report.checks.Count - failed.Count}/{report.checks.Count}",
+                ["strip"] = string.IsNullOrEmpty(report.strip) ? "-" : report.strip,
+            }, status: failed.Count == 0 ? "ok" : "failed");
+            foreach (var c in failed) ForgeLog.Row("character.check", $"{name} {c.name}", new Dictionary<string, object> { ["detail"] = c.detail }, status: "failed");
+            return failed.Count == 0;
+        }
+    }
+}

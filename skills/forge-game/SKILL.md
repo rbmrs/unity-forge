@@ -1,6 +1,6 @@
 ---
 name: forge-game
-description: 'How to build a Unity 6 game with unity-forge (macOS first, Windows too; one Python command line, tools/forge.py): creating the project, the design doc, art style, editor steps, headless builds and plays, art, UI, camera, gameplay depth, playtest rounds with the person, and commit discipline. Use at the start of every Unity game session and whenever deciding about art, UI, story, feel, editor work or commits. Mobile games add forge-mobile; every sound goes through forge-sound.'
+description: 'How to build a Unity 6 game with unity-forge (macOS first, Windows too; one Python command line, tools/forge.py): creating the project, the design doc, art style, editor steps, headless builds and plays, art, UI, camera, gameplay depth, playtest rounds with the person, and commit discipline. Use at the start of every Unity game session and whenever deciding about art, UI, story, feel, editor work or commits. Mobile games add forge-mobile; every sound goes through forge-sound; every character that moves goes through forge-characters.'
 ---
 
 # Build a game (Unity)
@@ -8,7 +8,7 @@ description: 'How to build a Unity 6 game with unity-forge (macOS first, Windows
 You build one small but premium-looking Unity game with the person. `<forge>` = `${CLAUDE_PLUGIN_ROOT}`, the
 installed unity-forge plugin (the folder holding `templates/` and `tools/`); quote it if it has spaces. Games live in
 `$UNITY_FORGE_GAMES`, else `~/UnityGames`.
-Use **forge-sound** for every sound and **forge-mobile** for an Android phone game (its root has `Platform.json`).
+Use **forge-sound** for every sound, **forge-characters** for every character that moves, and **forge-mobile** for an Android phone game (its root has `Platform.json`).
 
 Every command here is the macOS form and runs from any terminal (zsh, bash). On Windows write `python` (or `py`) for
 `python3`; nothing else changes.
@@ -135,13 +135,13 @@ Look at the PNGs from `shot` (and from in-play captures, below) before calling a
   when Blender is missing), then call that path with `-b -P Scripts/<name>.py`. In zsh or bash:
   `"$(python3 "<forge>/tools/forge.py" blender)" -b -P Scripts/<name>.py`; in Windows PowerShell:
   `& (python "<forge>\tools\forge.py" blender) -b -P Scripts/<name>.py`) or the `Mesh` / ProBuilder API from an editor step. Hold
-  built models to store quality: clear silhouette, clean shading, UVs, styled materials, collision. Prefer a rigged
-  library character for anything skinned. **Licences:** only CC0, CC BY, or a store licence that covers a shipped
+  built models to store quality: clear silhouette, clean shading, UVs, styled materials, collision. Every skinned
+  character and its clips go through **forge-characters**. **Licences:** only CC0, CC BY, or a store licence that covers a shipped
   commercial game. Never non-commercial, no-derivatives, personal-use, unstated, or ripped from another game. Record
   each outside asset in `assets.manifest.json` (URL, licence, version, files, changes) and credit it in
   `Docs/ThirdPartyNotices.md`.
 - **Art bar:** premium and coherent; never placeholder primitives or unfinished flat colour (unless the style asks
-  for it, done on purpose). Characters and creatures are animated.
+  for it, done on purpose). Characters and creatures are animated, through forge-characters, and its checks pass.
 - **UI:** matches the style guide's UI and typography line: kit frames, icons, display fonts, styled numbers. uGUI with
   TextMeshPro or UI Toolkit. Never the default `LiberationSans SDF` or `LegacyRuntime` font: make a font asset from the
   game's own display font. **No default dense blue UI** (navy panels, cyan glowing text, the screen packed with boxes)
@@ -210,7 +210,8 @@ shake 0.1-0.3 s, decaying; time to jump apex ~0.3-0.5 s; coyote time and input b
 - **Commit after every meaningful step** (a system compiles and runs, a step changed content, an import, a verified
   fix) and before anything risky. Never end a turn with uncommitted work. Subject: imperative and specific, under ~72
   characters; body: why and how it was verified.
-- **Push** (`git push`) after each playable round and at the end of a session. Never force-push.
+- **Push** (`git push`) after each playable round and at the end of a session. Never force-push. Before every push of
+  a game with characters, run `python3 "<forge>/tools/characters.py" check <game>` (no store pack in a public repo).
 - **Every asset with its `.meta`.** The `.meta` holds the GUID every reference uses; without it references break
   (pink materials, missing scripts). Move or rename assets only through Unity (`AssetDatabase.MoveAsset`) or `git mv`
   of both files. After a batch import, check `git status` for orphans.

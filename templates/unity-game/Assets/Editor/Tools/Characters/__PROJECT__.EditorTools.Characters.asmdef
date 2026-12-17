@@ -1,0 +1,19 @@
+{
+    "name": "__PROJECT__.EditorTools.Characters",
+    "rootNamespace": "__PROJECT__.EditorTools.Characters",
+    "references": [
+        "__PROJECT__.EditorTools",
+        "__PROJECT__.Characters"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

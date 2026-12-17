@@ -1,0 +1,109 @@
+# Animation sets: slots by genre and tier
+
+`python3 tools/characters.py sets --genre <genre> --tier m|s|f` prints the list for one game (`--json` for a tool).
+A **slot** is a job in the game ("run", "hit"), not a clip: the same slot takes `Jog_Fwd_Loop` from one pack and
+`Run` from another. The table in `tools/characters.py` (`SLOTS`, `GENRES`) is the source; this page explains it.
+
+## Tiers
+
+| Tier | Means | Clips |
+|---|---|---|
+| **m** | minimum playable: the game can be played start to end | 7 to 11 |
+| **s** | standard: what a small finished game ships | 16 to 25 |
+| **f** | full: a game where animation is the point | the pack's whole range |
+
+Each tier holds the one before it. A tier m slot with no clip stops `add`: name a clip (`--slot hit=Stagger`), add a
+pack that has one (`--animations`), or leave the slot out on purpose (`--without hit`).
+
+## The minimum, in every genre but first person arms
+
+Top-down and casual games leave the three jump slots for tier s: their minimum is idle, walk, run, attack, hit and
+death, plus what the genre adds.
+
+| Slot | Loop | Parameter | Usual length | Wiring |
+|---|---|---|---|---|
+| `idle` | loop | `Speed` | 2 to 6 s | blend tree child at 0 |
+| `walk`, `run` | loop | `Speed` | one gait cycle, 0.5 to 1.2 s | blend tree children at their measured m/s |
+| `jump_start` | once | `Jump` | 0.2 to 0.5 s | trigger; skips its wind-up, takes the profile's `jumpStart` seconds |
+| `jump_air` | loop | `Grounded` | 0.5 to 1 s | plays while `Grounded` is false |
+| `jump_land` | once | `Grounded` | 0.2 to 0.6 s | when `Grounded` turns true; leaves at once when moving |
+| `attack` | once | `Attack` | 0.4 to 1.2 s | trigger from Any State, back by exit time |
+| `hit` | once | `Hit` | 0.3 to 0.8 s | trigger from Any State; a new hit starts it again |
+| `death` | once | `Dead` | 1 to 3 s | bool; holds its last pose; `Dead = false` stands up |
+
+## What each genre adds
+
+| Genre | Tier m adds | Tier s adds | Rig | Feel of the timings |
+|---|---|---|---|---|
+| `third-person` | nothing | sprint, roll, a 3-hit combo, a second hit, 4-way hits, a second death, interact, crouch, 4-way strafes, turns | humanoid | weighty: 0.1 s in, 0.2 s out |
+| `platformer` | nothing | sprint, fall, double jump, dash, wall slide, ledge hang, crouch, victory | humanoid | snappy: 0.03 to 0.1 s |
+| `top-down` | `roll` (the dodge); no jump | the jump, sprint, 4-way strafes, aim, shoot, reload, a second attack and hit, interact | humanoid | quick: 0.06 to 0.15 s |
+| `fps` | its own list: idle, walk, run, jump, `attack` (fire), reload, draw, holster | aim down sights, empty reload, melee, inspect | generic | quick: 0.05 to 0.1 s |
+| `casual` | `victory`, `defeat`; no jump | the jump, two emotes, interact, sit, sprint | humanoid | soft: 0.12 to 0.2 s |
+
+A platformer's own moves (double jump, wall slide, ledge grab) sit at tier s although the genre lives on them: few
+packs have them, and a tier m slot without a clip stops `add`. Plan them in the design doc from the start.
+
+The timings are the spec's `"profile"` (seconds, every transition a fixed duration). They are starting points: change
+them in the spec when the person says stiff, floaty or mushy (forge-game, "Feel words"), then `build`.
+
+## How a slot is wired
+
+| `wire` | The builder makes | The game calls |
+|---|---|---|
+| `locomotion` | a child of the `Speed` blend tree, at the clip's measured speed | `CharacterAnimator.Move(speed, dt)` |
+| `jump_start`, `jump_air`, `jump_land` | the three jump states | `Jump()`, `SetGrounded(grounded, verticalSpeed)` |
+| `trigger` | a one-shot state from Any State, with a trigger named after the slot (`roll` is `Roll`) | `Attack()`, `Hit()`, `Trigger("Roll")` |
+| `hold` | a state that plays while a bool is true (`victory` is `Victory`) | `Hold("Victory", true)` |
+| `death` | a state that holds its end while `Dead` is true | `Dead = true` |
+| `later` | nothing in v1 | — |
+
+**`later` slots** are listed so the design doc and the pack choice are right from the start: strafes need a 2D blend
+tree on `MoveX`, `MoveZ`; crouch a second `Speed` tree; aim, shoot and reload an upper-body layer with a mask; a
+fall a rise / fall split of the air state; turns, starts and stops their own logic. The spec keeps `"layers"` for
+them. Until the builder wires them, build that part in the game's own controller layer or sub-state by an editor
+step, from the clips the spec imported.
+
+## Rules for every clip
+
+- **In place.** The motor moves the body. A locomotion clip that carries the hips away fails the "in place" check;
+  a roll, dash or attack that does gets a warning (the body leaves its collider, then snaps back). Mixamo: tick *In
+  Place*. A pack with both kinds: take the in-place files (UAL: not the `_RM` file).
+- **Loops close.** The report warns when a loop's last and first frame are more than 2 cm apart.
+- **One body direction.** Clips are turned to the body's own facing at import (`"orientation": "body"`), so packs
+  authored facing different ways agree. Set a slot to `"original"` when a one-shot comes out turned.
+- **Measured, not named.** A pack's "jog" may be a 6 m/s run. The threshold is what the feet say.
+- **Start on the same foot.** Children of one blend tree must share phase, or the blend limps. The footstep times
+  in the report show it: walk and run should land their first foot at about the same share of the cycle.
+
+## The default pack's clips
+
+Universal Animation Library, Standard (`ual1`, 43 clips, all in place) fills these slots:
+
+| Slot | Clip | Slot | Clip |
+|---|---|---|---|
+| idle | `Idle_Loop` | attack | `Sword_Attack` (else `Punch_Jab`) |
+| walk | `Walk_Loop` | attack_2 / attack_3 | `Punch_Cross` / `Punch_Jab` |
+| run | `Jog_Fwd_Loop` | hit / hit_2 | `Hit_Chest` / `Hit_Head` |
+| sprint | `Sprint_Loop` | death | `Death01` |
+| jump_start / air / land | `Jump_Start` / `Jump_Loop` / `Jump_Land` | roll | `Roll` |
+| interact / pickup | `Interact` / `PickUp_Table` | victory / sit | `Dance_Loop` / `Sitting_Idle_Loop` |
+| shoot / reload | `Pistol_Shoot` / `Pistol_Reload` | crouch | `Crouch_Idle_Loop`, `Crouch_Fwd_Loop` |
+
+It has no strafes, turns, starts or stops, and no `defeat`. Ground speeds, m/s, measured on 2026-12-17 (Unity: the
+character build; Blender: `characters.py measure --character <body>`). The same clip is faster on longer legs:
+
+| Body | Walk_Loop | Jog_Fwd_Loop | Sprint_Loop |
+|---|---|---|---|
+| the UAL's own mannequin (1.83 m), Blender | 0.98 | 5.90 | 8.90 |
+| UBC male (1.82 m), Unity / Blender | 1.014 / 1.021 | 6.015 / 6.097 | - / 9.28 |
+| UBC female (1.78 m), Unity / Blender | 0.989 / 0.987 | 5.643 / none (no contact found) | - / 9.06 |
+
+Unity and Blender use the same rule but not the same skeleton reading: on one body they differ by up to 1.3 %, and
+Blender's contact search can miss a gait that Unity measures. The blend tree takes Unity's number, measured on the
+game's own body.
+
+A pack with no table gets its clips by name: `idle`, `walk`, `run`, `jog`, `gallop` or `trot` (else a `sprint`
+nothing else took), `jump_start` or `jump_up`, `jump_loop` or `fall`, `land`, `jump_down` or `jump_end`, `attack`
+(or a bite, claw, slash ...), `hit` or `hurt`, `death` or `die` and so on, the shortest name first. Read the slot
+table `add` prints and correct it with `--slot`.
