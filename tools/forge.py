@@ -751,13 +751,14 @@ def cmd_machine_setup(a):
 Each folder here is one Unity 6 game made with unity-forge ({forge}).
 
 - Read the **forge-game** skill before any game work; **forge-sound** for any sound; **forge-characters** for any
-  character; **forge-mobile** for a game with
+  character; **forge-models** for any environment model; **forge-mobile** for a game with
   a Platform.json.
 - Unity editors: `{cli} editors` (any Unity 6; the newest LTS is recommended).
 - New game: `{cli} new-game --slug <slug> --title "<Title>" --description "<one line>"`
 - In a game: `{PY} Scripts/forge.py compile|build|shot|play|step|test|setup|apk`.
 - Blender for built models: `{cli} blender` prints its path.
 - Characters: `{PY} "{forge / 'tools' / 'characters.py'}" sets --genre <genre> --tier m`.
+- Models: `{PY} "{forge / 'tools' / 'models.py'}" search "<query>"`.
 - Art styles: `{PY} "{forge / 'tools' / 'art-style.py'}" pick --genre <genre>`; sounds: `{PY} "{forge / 'tools' / 'sfx.py'}" search "<query>"`.
 - Work inside one game's folder at a time; each game is its own git repo.
 """)

@@ -13,6 +13,8 @@ This repo is the kit, not a game. Games are created elsewhere (`$UNITY_FORGE_GAM
 - Python 3.9 compatible (macOS's system Python) and standard library only: no `match`, no `X | Y` types, no
   `Path.write_text(newline=)`. Docs show `python3`; on Windows it is `python`. Exception: `tools/blender/*.py` run in
   Blender's own Python (numpy allowed); only `tools/blender/rigmap.py` keeps the 3.9 standard-library rule.
+- `tools/models.py` (stdlib) drives `tools/blender/model_*.py` in `blender -b`; the budget table lives in both
+  `models.py` (BUDGETS) and `model_kit.py`: change both.
 - The template's `Assets/Editor/Tools/Characters/`, `Assets/Scripts/Characters/` and
   `Assets/Tests/PlayMode/Characters/` each have their own asmdef.
 - `templates/unity-game/` is copied by new-game with `__PROJECT__`, `__SLUG__`, `__TITLE__`, `__DESCRIPTION__`,

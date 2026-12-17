@@ -87,14 +87,16 @@ templates/unity-game/        project skeleton: editor tools, .gitattributes (LFS
 templates/unity-game-mobile/ laid over it for an Android phone game
 skills/forge-game            how to build a game: design doc, art style, editor steps, feel, playtests, commits
 skills/forge-sound           finding, measuring and wiring sound effects
+skills/forge-models          environment models: download or build in Blender, restyle, gates, import
 skills/forge-characters      playable characters: animation slots per genre, CC0 packs, Humanoid import, Animator, checks
 skills/forge-mobile          Android phone games: rendering budgets, touch, APK
 tools/art-style.py           pick / adopt one of 100 art styles (docs/art-styles/)
 tools/sfx.py                 Freesound search, download, measure, credit (no API key)
 tools/characters.py          characters: sets, seed, get, adopt, add, build, measure, gate, sheet, check
-tools/blender/               Blender-side scripts (run in blender -b): char_*.py measure and gate clips
+tools/models.py              models: style, search, get, build, restyle, import, measure, gate, sheet (Poly Haven, ambientCG)
+tools/blender/               Blender-side scripts (run in blender -b): char_*.py for clips, model_*.py for models
 ```
 
-Environment: `UNITY_FORGE_GAMES` (games folder), `UNITY_HUB_EDITORS` (more editor folders, besides Unity Hub's own and
+Environment: `UNITY_FORGE_GAMES` (games folder), `UNITY_FORGE_CACHE` (download cache, default `~/.cache/unity-forge`), `UNITY_HUB_EDITORS` (more editor folders, besides Unity Hub's own and
 its secondary install path), `UNITY_EDITOR` (one editor binary, e.g.
 `/Applications/Unity/Hub/Editor/6000.3.31f1/Unity.app/Contents/MacOS/Unity`), `BLENDER` (the Blender binary).

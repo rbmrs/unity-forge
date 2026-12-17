@@ -1,6 +1,6 @@
 ---
 name: forge-game
-description: 'How to build a Unity 6 game with unity-forge (macOS first, Windows too; one Python command line, tools/forge.py): creating the project, the design doc, art style, editor steps, headless builds and plays, art, UI, camera, gameplay depth, playtest rounds with the person, and commit discipline. Use at the start of every Unity game session and whenever deciding about art, UI, story, feel, editor work or commits. Mobile games add forge-mobile; every sound goes through forge-sound; every character that moves goes through forge-characters.'
+description: 'How to build a Unity 6 game with unity-forge (macOS first, Windows too; one Python command line, tools/forge.py): creating the project, the design doc, art style, editor steps, headless builds and plays, art, UI, camera, gameplay depth, playtest rounds with the person, and commit discipline. Use at the start of every Unity game session and whenever deciding about art, UI, story, feel, editor work or commits. Mobile games add forge-mobile; every sound goes through forge-sound; every character that moves goes through forge-characters; every environment model goes through forge-models.'
 ---
 
 # Build a game (Unity)
@@ -8,7 +8,7 @@ description: 'How to build a Unity 6 game with unity-forge (macOS first, Windows
 You build one small but premium-looking Unity game with the person. `<forge>` = `${CLAUDE_PLUGIN_ROOT}`, the
 installed unity-forge plugin (the folder holding `templates/` and `tools/`); quote it if it has spaces. Games live in
 `$UNITY_FORGE_GAMES`, else `~/UnityGames`.
-Use **forge-sound** for every sound, **forge-characters** for every character that moves, and **forge-mobile** for an Android phone game (its root has `Platform.json`).
+Use **forge-sound** for every sound, **forge-characters** for every character that moves, **forge-models** for every environment model, and **forge-mobile** for an Android phone game (its root has `Platform.json`).
 
 Every command here is the macOS form and runs from any terminal (zsh, bash). On Windows write `python` (or `py`) for
 `python3`; nothing else changes.
@@ -35,7 +35,7 @@ Every command here is the macOS form and runs from any terminal (zsh, bash). On 
    fails (licence, network), fix that and run `python3 Scripts/forge.py setup`, then commit.
 4. **Write `Docs/Design.md`** before building. Open with a **feel intent** of 3-5 sentences: the genre, two or three
    reference games, and what a player should feel moment to moment (weighty, floaty, tense, calm). Then: systems,
-   classes, ScriptableObjects, scenes, scenarios 1..n (start state, win/lose), art and audio direction, an acceptance
+   classes, ScriptableObjects, scenes, scenarios 1..n (start state, win/lose), art and audio direction, an asset list (forge-models),, an acceptance
    checklist, and a status section you keep current.
 5. **Choose the art style** ("Art style" below), then add a short **style plan** to the design doc: palette,
    lighting, type, camera, and the feedback each event gives. Check it against the tells of a generic game: a capsule
@@ -129,19 +129,17 @@ Look at the PNGs from `shot` (and from in-play captures, below) before calling a
   `python3 "<forge>/tools/art-style.py" use <id> <game folder>`, which writes `Docs/ArtStyle.md`. Read the whole guide
   before building assets or scenes; bring every asset to the style with the guide's Unity recipe. An asset left as it
   came beside restyled ones breaks the style.
-- **Where art comes from:** whatever serves the game best. Store packs (Unity Asset Store), free libraries (Poly
-  Haven, ambientCG, Kenney, Quaternius, OpenGameArt, Sketchfab downloads), or built by script: Blender in background
-  mode, exporting FBX: run `python3 "<forge>/tools/forge.py" blender` to get the Blender binary's path (it says so
-  when Blender is missing), then call that path with `-b -P Scripts/<name>.py`. In zsh or bash:
-  `"$(python3 "<forge>/tools/forge.py" blender)" -b -P Scripts/<name>.py`; in Windows PowerShell:
-  `& (python "<forge>\tools\forge.py" blender) -b -P Scripts/<name>.py`) or the `Mesh` / ProBuilder API from an editor step. Hold
-  built models to store quality: clear silhouette, clean shading, UVs, styled materials, collision. Every skinned
+- **Where art comes from:** every environment model, surface and sky goes through **forge-models**: download from
+  CC0 libraries (Poly Haven, ambientCG) or build by script in Blender (`python3 "<forge>/tools/forge.py" blender`
+  prints the binary), then gates, a contact sheet, the restyle to the game's art style, and the Unity import. Store
+  packs and other libraries are allowed under the licence rule below; bring them to the style the same way. Every skinned
   character and its clips go through **forge-characters**. **Licences:** only CC0, CC BY, or a store licence that covers a shipped
   commercial game. Never non-commercial, no-derivatives, personal-use, unstated, or ripped from another game. Record
   each outside asset in `assets.manifest.json` (URL, licence, version, files, changes) and credit it in
   `Docs/ThirdPartyNotices.md`.
 - **Art bar:** premium and coherent; never placeholder primitives or unfinished flat colour (unless the style asks
-  for it, done on purpose). Characters and creatures are animated, through forge-characters, and its checks pass.
+  for it, done on purpose). Characters and creatures are animated, through forge-characters, and its checks pass. Models pass the forge-models
+  gates.
 - **UI:** matches the style guide's UI and typography line: kit frames, icons, display fonts, styled numbers. uGUI with
   TextMeshPro or UI Toolkit. Never the default `LiberationSans SDF` or `LegacyRuntime` font: make a font asset from the
   game's own display font. **No default dense blue UI** (navy panels, cyan glowing text, the screen packed with boxes)
