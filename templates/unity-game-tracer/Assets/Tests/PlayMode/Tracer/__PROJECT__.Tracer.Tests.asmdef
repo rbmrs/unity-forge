@@ -1,0 +1,30 @@
+{
+    "name": "__PROJECT__.Tracer.Tests",
+    "rootNamespace": "__PROJECT__.Tracer.Tests",
+    "references": [
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "__PROJECT__.Tracer",
+        "__PROJECT__.Characters"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS",
+        "FORGE_TEST_FRAMEWORK"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.test-framework",
+            "expression": "1.0.0",
+            "define": "FORGE_TEST_FRAMEWORK"
+        }
+    ],
+    "noEngineReferences": false
+}

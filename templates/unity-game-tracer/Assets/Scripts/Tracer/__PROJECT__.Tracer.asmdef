@@ -1,0 +1,19 @@
+{
+    "name": "__PROJECT__.Tracer",
+    "rootNamespace": "__PROJECT__.Tracer",
+    "references": [
+        "__PROJECT__.Characters",
+        "Unity.InputSystem",
+        "Unity.Cinemachine",
+        "Unity.TextMeshPro"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

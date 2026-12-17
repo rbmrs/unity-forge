@@ -26,3 +26,13 @@ This repo is the kit, not a game. Games are created elsewhere (`$UNITY_FORGE_GAM
   `__ANDROID_NAME__`).
 - Unity version: any Unity 6 (6000.x), newest LTS recommended, never required. A new game takes the newest installed
   LTS, else the newest installed Unity 6 (or `--unity`); then the game's `ProjectSettings/ProjectVersion.txt` decides.
+- `forge.py tracer` runs `tools/tracer.py` (imported lazily; kit side only, so a game's `Scripts/forge.py` refuses it). It
+  drives `art-style.py`, `models.py`, `characters.py` and `sfx.py` as subprocesses in three lanes (unity, art/blender,
+  sound). The non-Unity lanes write into staging folders under `<game>/Logs/tracer/stage-*` (kept for `--resume`) and
+  the good ones merge before the one model import, so nothing writes into `Assets/` or the manifest while the editor
+  has the project. Step ids in `Docs/Timing.md` drive `--resume`; its last lines hold the run's args. new-game runs
+  with `--no-remote`; the repo is made at the end. It copies `templates/unity-game-tracer/Assets/` after the first open
+  (the starters reference package assemblies) and writes `Art/Scripts/tracer_kit.py` from the template with SPEC
+  lines replaced: keep `'surface': None`, `'shape': 'drum'`, `'shape': 'beacon'` and `'platform': None` as written.
+- The tracer starters stay off `FindObjectsByType` with a sort mode (deprecated in 6000.5, the only overload before
+  it): `TracerTarget.All` is their registry.

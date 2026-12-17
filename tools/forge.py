@@ -10,6 +10,13 @@ The kit (<forge> = the unity-forge folder):
   python3 <forge>/tools/forge.py new-game --slug <slug> [--title "<Title>"] [--description "<one line>"]
           [--unity <version>] [--platform desktop|mobile] [--orientation landscape|portrait]
           [--path <dir>] [--project <Name>] [--owner <github user>] [--no-setup] [--no-remote]
+  python3 <forge>/tools/forge.py tracer --slug <slug> --genre third-person|top-down|platformer --style <id>
+          [--title "<Title>"] [--description "<one line>"] [--path <dir>] [--unity <version>] [--no-remote]
+          [--name Player] [--font <file.ttf> --font-url <page> --font-licence <Font-OFL.txt>]
+          [--ground acg:<Id>|ph:<slug>] [--sky ph:<slug>] [--props ph:<slug> ...] [--landmark <shape>|ph:<slug>]
+          [--target-shape drum|totem|crate|orb|urn] [--layout ring|lanes|clusters|platforms]
+          [--sfx <cue>=fs:<id>[,fs:<id>] ...] [--arena <m>] [--targets 6] [--seconds 90]
+  python3 <forge>/tools/forge.py tracer --resume <game folder or slug>
 
 A game (new-game copies this file to <game>/Scripts/forge.py), run from any folder:
   python3 Scripts/forge.py setup                      first open: packages, URP, settings (new-game runs it)
@@ -27,6 +34,12 @@ after asking), git, the unity-forge Claude Code plugin, the games folder ($UNITY
 Unity editors and Blender, then lists what only you can do. Safe to run again.
 new-game writes <games>/<slug> from templates/unity-game (+ templates/unity-game-mobile for a phone game), commits,
 runs the first open, commits again and creates a private GitHub repo, pushed (--no-remote: none).
+tracer goes from an empty folder to a playable tracer build (forge-game, "Tracer build"; tools/tracer.py): a preflight
+(tools, network, font, repo name; exit 2), new-game, the art style, the model style, the character, a built kit plus
+downloads, the style's font, sounds, the tracer starters and scene, then compile, the PlayMode tests, a shot, a
+development build and two scripted plays, the release build, and the private GitHub repo made and pushed only when
+every check passed. Blender, font and Freesound work runs beside the Unity runs. It writes Docs/Timing.md whatever
+happens and exits 1 when a step or check fails; --resume continues from there.
 Unity editors: any Unity 6 (6000.x); the newest LTS is recommended. A new game takes the newest installed LTS, else
 the newest installed Unity 6 (or --unity, any Unity 6); after that ProjectSettings/ProjectVersion.txt decides. Editors are found in Unity Hub's editors folder
 (macOS /Applications/Unity/Hub/Editor, Windows C:\\Program Files\\Unity\\Hub\\Editor, Linux ~/Unity/Hub/Editor), its
@@ -36,7 +49,7 @@ secondary install path, and $UNITY_HUB_EDITORS; $UNITY_EDITOR names one editor b
 Unity locks a project: close any editor that has it open first. Logs go to <game>/Logs/forge/.
 Python 3.9+, standard library only.
 """
-import argparse, json, os, platform, re, shlex, shutil, subprocess, sys, time, urllib.request
+import argparse, json, os, platform, re, shlex, shutil, subprocess, sys, time, traceback, urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -573,6 +586,17 @@ def cmd_new_game(a):
     print(f'  remote: {remote}')
 
 
+# --- tracer ---------------------------------------------------------------------------------------------------------
+
+def cmd_tracer(a):
+    """From an empty folder to a playable tracer build (forge-game, "Tracer build"): tools/tracer.py, the kit's only."""
+    if not (HERE.parent / 'tracer.py').is_file() or not (HERE.parents[1] / 'templates' / 'unity-game-tracer').is_dir():
+        die('the tracer runs from the unity-forge kit: python3 <forge>/tools/forge.py tracer ...', 2)
+    sys.path.insert(0, str(HERE.parent))
+    import tracer
+    tracer.run_tracer(a)
+
+
 # --- Blender --------------------------------------------------------------------------------------------------------
 
 def find_blender():
@@ -755,6 +779,7 @@ Each folder here is one Unity 6 game made with unity-forge ({forge}).
   a Platform.json.
 - Unity editors: `{cli} editors` (any Unity 6; the newest LTS is recommended).
 - New game: `{cli} new-game --slug <slug> --title "<Title>" --description "<one line>"`
+- First playable (desktop): `{cli} tracer --slug <slug> --genre <genre> --style <id> --font <font.ttf>`.
 - In a game: `{PY} Scripts/forge.py compile|build|shot|play|step|test|setup|apk`.
 - Blender for built models: `{cli} blender` prints its path.
 - Characters: `{PY} "{forge / 'tools' / 'characters.py'}" sets --genre <genre> --tier m`.
@@ -859,6 +884,39 @@ def main():
     c.add_argument(*flag('no-setup'), action='store_true', help='skip the first editor open')
     c.add_argument('--no-remote', '--no-github', '-NoGitHub', dest='no_remote', action='store_true',
                    help='no GitHub repo, nothing pushed')
+
+    c = command('tracer', cmd_tracer, game=False, help='from an empty folder to a playable tracer build, timed')
+    c.add_argument(*flag('slug'), help='kebab-case name: the folder (and the private GitHub repo unless --no-remote)')
+    c.add_argument(*flag('genre'), help='third-person, top-down or platformer (casual and fps are refused, with why)')
+    c.add_argument(*flag('style'), help='an art style id (tools/art-style.py pick or list)')
+    c.add_argument(*flag('resume'), help='a game folder (or slug) a tracer run left: skip its ok steps, run the rest and every check')
+    c.add_argument(*flag('title'))
+    c.add_argument(*flag('description'), default='')
+    c.add_argument(*flag('path'), help='default <games>/<slug>')
+    c.add_argument('--unity', help='an installed Unity 6 version (default as new-game)')
+    c.add_argument('--no-remote', action='store_true', help='no GitHub repo (by default it is made and pushed at the end, '
+                   'when every check passed)')
+    c.add_argument(*flag('name'), default='Player', help="the character's name (Assets/Characters/<Name>/)")
+    c.add_argument(*flag('font'), help="a local .ttf or .otf instead of the guide's font from google/fonts; needs --font-url "
+                   'and --font-licence')
+    c.add_argument(*flag('font-url'), dest='font_url', help='where the local font came from (its page)')
+    c.add_argument(*flag('font-licence'), dest='font_licence', help='its licence file, named for the font (<Font>-OFL.txt)')
+    c.add_argument(*flag('ground'), help='a tiling ground surface to download (acg:<Id> or ph:<slug>); default palette panels')
+    c.add_argument(*flag('sky'), help='a sky HDRI (ph:<slug>); default a procedural sky in the palette')
+    c.add_argument(*flag('props'), nargs='*', default=[], help='decor props (ph:<slug> ...); default 4 picked from Poly '
+                   "Haven by the style's settings")
+    c.add_argument(*flag('target-shape'), dest='target_shape', choices=['drum', 'totem', 'crate', 'orb', 'urn'],
+                   help="default by the style's settings and the seed")
+    c.add_argument(*flag('landmark'), help="a built shape (beacon, obelisk, arch, monolith, tower) or a download "
+                   "(ph:<slug>); default by the style's settings and the seed")
+    c.add_argument(*flag('layout'), choices=['ring', 'lanes', 'clusters', 'platforms'], help='default by the seed '
+                   '(a platformer: platforms)')
+    c.add_argument(*flag('sfx'), action='append', default=[], metavar='CUE=fs:ID[,fs:ID]',
+                   help='the clips of a cue (footstep, swing, hit, break, win, lose); default: picked automatically')
+    c.add_argument(*flag('arena'), type=float, default=0.0, help='arena side in metres (default 26 third person, 18 '
+                   'top-down, 24 platformer)')
+    c.add_argument(*flag('targets'), type=int, default=6, help='targets to break for a win')
+    c.add_argument(*flag('seconds'), type=int, default=90, help='the round time limit')
 
     command('setup', cmd_setup, help="the game's first open: packages, URP, settings")
     command('compile', cmd_compile, help='open, import, compile, quit')

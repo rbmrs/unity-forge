@@ -61,6 +61,22 @@ python3 ~/dev/unity-forge/tools/forge.py new-game --slug my-game --title "My Gam
 # no GitHub repo: add --no-remote
 ```
 
+Or, for a desktop game, the **tracer**: one timed command from an empty folder to a playable first build (the real
+character, an environment kit in the game's art style, a start-to-win-or-loss loop, sound on the main actions, UI in
+the style's own font), every check run, the times in `Docs/Timing.md`:
+
+```sh
+python3 ~/dev/unity-forge/tools/forge.py tracer --slug my-game --genre third-person --style 030 --ground acg:Concrete048
+python3 ~/dev/unity-forge/tools/forge.py tracer --resume my-game     # after a failed step: the rest, and every check
+```
+
+A preflight checks the tools, the sites, the font and the repo name first. It runs new-game itself, then the art
+style, the character, a Blender-built kit and Poly Haven props picked by the style, the style's font from
+google/fonts, sounds, the tracer starters and scene, the PlayMode tests, a shot, a development build with two
+scripted plays, and the release build. Blender, font and Freesound work runs beside the Unity runs. The private GitHub
+repo is created and pushed at the end, only when every check passed (`--no-remote`: never). See forge-game, "Tracer
+build".
+
 That creates `~/UnityGames/my-game` (URP, Input System, Cinemachine, TextMeshPro, LFS, private GitHub repo, pushed).
 Inside a game, `python3 Scripts/forge.py <command>` runs Unity headless:
 
@@ -80,11 +96,14 @@ Flags also take the old PowerShell spelling (`-Scene`, `-NoQuit`, `-Render` ...)
 ## What is here
 
 ```
-tools/forge.py               the command line: machine-setup, editors, blender, new-game, and each game's
+tools/forge.py               the command line: machine-setup, editors, blender, new-game, tracer, and each game's
                              Scripts/forge.py (new-game copies it there)
 .claude-plugin/plugin.json   plugin manifest (bump the version on every skill change)
 templates/unity-game/        project skeleton: editor tools, .gitattributes (LFS), .gitignore
 templates/unity-game-mobile/ laid over it for an Android phone game
+templates/unity-game-tracer/ the tracer starters forge.py tracer copies in: motor, input, camera, game-state loop with
+                             pause, targets, autopilot, cue bank, HUD (Assets/Scripts/Tracer/), the scene step with its
+                             layouts (Assets/Editor/Steps/TracerScene.cs), the PlayMode smoke test, the kit script
 skills/forge-game            how to build a game: design doc, art style, editor steps, feel, playtests, commits
 skills/forge-sound           finding, measuring and wiring sound effects
 skills/forge-models          environment models: download or build in Blender, restyle, gates, import;
@@ -94,6 +113,7 @@ skills/forge-characters      playable characters: animation slots per genre, CC0
 skills/forge-mobile          Android phone games: rendering budgets, touch, APK
 tools/art-style.py           pick / adopt one of 100 art styles (docs/art-styles/)
 tools/sfx.py                 Freesound search, download, measure, credit (no API key)
+tools/tracer.py              the tracer build behind forge.py tracer (lanes, staging, preflight, resume, Timing.md)
 tools/characters.py          characters: sets, seed, get, adopt, add, build, override, adapt, measure, gate, sheet, check
 tools/models.py              models: style, search, get, build, restyle, import, measure, gate, sheet, parts, adopt
 tools/blender/               Blender-side scripts (run in blender -b): char_*.py for clips, model_*.py for models

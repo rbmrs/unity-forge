@@ -1026,6 +1026,9 @@ def show_reports(game, steps, code, reports, unity_seconds):
         print('checks')
         for c in report.get('checks', []):
             print(f'  {"ok  " if c["ok"] else "FAIL"} {c["name"]}: {c["detail"]}')
+        mats = report.get('materials', [])
+        if mats:
+            print(f'  restyle: {sum(1 for m in mats if m.get("rule"))} of {len(mats)} materials matched a row of the spec\'s "restyle"')
         for w in report.get('warnings', []):
             print(f'  note: {w}')
         for key in ('controller', 'prefab', 'strip'):

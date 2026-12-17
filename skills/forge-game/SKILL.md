@@ -23,7 +23,8 @@ Every command here is the macOS form and runs from any terminal (zsh, bash). On 
    the newest installed LTS, else the newest installed Unity 6, unless you pass `--unity <version>` (any installed
    Unity 6). When the editor it would take is not an LTS, or a newer one is installed, say so and offer the newest LTS as the other choice (installed through Unity Hub); the person chooses. Never refuse
    a Unity 6 editor for not being LTS.
-3. **Create the project:**
+3. **Create the project.** A desktop game starts with the **tracer** ("Tracer build" below): one command that runs
+   new-game and builds the first playable. By hand, or for a phone game:
    `python3 "<forge>/tools/forge.py" new-game --slug <slug> --title "<Title>" --description "<one line>" [--unity <v>]`
    (add `--platform mobile --orientation landscape|portrait` for a phone game; `--no-remote` for no GitHub repo).
 
@@ -42,6 +43,109 @@ Every command here is the macOS form and runs from any terminal (zsh, bash). On 
    or primitive player, flat default lighting and sky, an event with no feedback, the default UI font, empty levels,
    one sound for every event, a camera that ignores the action. Spend boldness in one place: one thing a player
    remembers.
+
+## Tracer build
+
+The first playable build of a new game, reached fast and with nothing skipped: the real game's character, a real
+environment in the game's art style, the core loop from start to a win or a loss, and sound on the main actions.
+Everything after it (menus, settings, depth, levels, the shippable game) grows from it.
+
+**Exit checks.** A tracer is done when all of these pass; `forge.py tracer` runs every one and writes them to
+`Docs/Timing.md`:
+
+1. It plays from the start to a win and to a loss, and restarts: scenario 2 (an autopilot plays to a win) and
+   scenario 3 (the clock runs out) both end with `done: pass` in the built (development) player.
+2. The character comes from forge-characters with every check ok, and the PlayMode character gate passes.
+3. Every environment model comes from forge-models and passes its gates (no FAIL), made under `Docs/ModelStyle.json`.
+4. The style is applied: `Docs/ArtStyle.md` adopted, the models restyled, every material of the character matched by
+   a restyle row (the count comes from its build report), and the scene's light, shadows, sky, fog and post grade
+   taken from the guide.
+5. Sound on the main actions: footsteps, attack swing, hit, break, win, lose.
+6. The UI uses the style's own font (a TextMeshPro asset made from it), never the default.
+7. No console errors: compile, the scene step, the tests and both plays.
+8. A PlayMode smoke test of the core loop passes (`Assets/Tests/PlayMode/Tracer/`).
+
+**Order, and what runs side by side.** The person's time is the scarce one: they are needed twice.
+
+1. **The person: agree the game** (Start, steps 1 and 2): the core loop in a sentence, the genre, the Unity version.
+2. **Choose the art style** (`art-style.py pick`; the person's own choice wins). The tracer downloads the display font
+   the guide's UI line names (the first it finds on google/fonts, OFL, with its `OFL.txt`).
+3. **Run the tracer** (below). While it runs, write `Docs/Design.md` (Start, step 4) with the tracer's loop as
+   scenarios 1 to 3. Inside the command:
+
+   ```
+   preflight: git, git-lfs, ffmpeg, Blender, Unity; Freesound, Poly Haven, google/fonts answer; the font; the repo name
+   new-game skeleton (3 s, no remote yet)
+     unity lane:  first open -> tracer starters -> character add (waits for the style)              \
+     art lane:    art style -> model style -> kit build (Blender) | props, sky, landmark downloads    -> merge the good
+     sound lane:  font -> cue searches -> downloads (Freesound, one search at a time)                /  stages, Tracer.json
+   -> model import -> scene step -> commit
+   -> compile -> PlayMode tests -> shot -> development build -> play scenario 2 (rendered, shots) -> play scenario 3
+   -> release build -> commit -> characters.py check -> private GitHub repo, pushed (only when every check passed)
+   ```
+
+   Unity opens one project once at a time, so the Unity steps queue; Blender, font and Freesound work runs beside
+   them in staging folders under `Logs/tracer/` (nothing writes into `Assets/` or the manifest while the editor has
+   the project), then the good stages merge.
+4. **Look.** Read `Docs/Timing.md`, the character strip (`Logs/characters/<Name>_strip.png`), the contact sheets
+   (`Logs/models/`), `Logs/shots/Tracer.png` and the in-play shots `Docs/screenshots/tracer_s2_*.jpg`; judge them
+   against the guide and fix what is weak. A FAIL row names its log.
+5. **The person: play a round** on `Build/macOS/<Project>.app` (Windows: `Build/Windows/<Project>.exe`), title to
+   result, then the play-round questions ("Working with the person").
+
+```
+python3 "<forge>/tools/forge.py" tracer --slug <slug> --genre third-person|top-down|platformer --style <id> \
+    [--title "<Title>"] [--no-remote] [--ground acg:<Id>] [--sky ph:<slug>] [--props ph:<slug> ...] \
+    [--landmark beacon|obelisk|arch|monolith|tower|ph:<slug>] [--target-shape drum|totem|crate|orb|urn] \
+    [--layout ring|lanes|clusters|platforms] [--sfx <cue>=fs:<id>[,fs:<id>] ...] [--targets 6] [--seconds 90] \
+    [--font <file.ttf> --font-url <its page> --font-licence <Font-OFL.txt>]
+python3 "<forge>/tools/forge.py" tracer --resume <game folder or slug>
+```
+
+- `--genre` is the forge-characters set (tier m) and the starter: third person (an orbit camera, a brawl loop), top-down
+  (a high follow camera), platformer (each target on a platform, reached by a jump). Casual and fps are refused with
+  the reason: a casual game is a touch phone game (forge-mobile), an fps needs its own motor and arms rig. Desktop only.
+- The seed is the slug and the style. From the style's settings and moods it picks the kit's shape family (target:
+  drum, totem, crate, orb, urn; landmark: beacon, obelisk, arch, monolith, tower), a layout (ring, lanes, clusters;
+  platforms for a platformer) and 4 CC0 Poly Haven props, scattered in clusters. Every flag overrides its pick.
+- The environment: `Art/Scripts/tracer_kit.py` (ground, boundary wall, column, a target with a glowing rim so it reads
+  apart from the decor, a landmark, a platformer's platform; every colour from the palette) built in Blender, plus the
+  downloads: props, a ground surface (`--ground`, tiled on the built slab; take one whose tile is about 2 m, as
+  `models.py search --type texture` shows: a 1k map then lands on the third-person texel density, gate G13; without
+  it, palette panels), a sky (`--sky`;
+  without it, a procedural sky in the palette), a downloaded landmark (`--landmark ph:<slug>`).
+- Sounds: `--sfx` names a cue's clips (forge-sound's way: read the signals first). Other cues are picked: queries from
+  the style's mood, the genre, the target's material and the ground's surface first, plain words after; the clips
+  that fit the cue's length, most downloaded first, rotated by the seed, never the set another game in the games
+  folder uses for that cue when others fit. A query that finds too little falls back and warns; it never stops the
+  run. Review the picks in `Docs/ThirdPartyNotices.md` before the shippable game.
+- A local font (`--font`) needs `--font-url` (where it came from) and `--font-licence` (a licence file named for the
+  font: the SIL OFL 1.1 or Apache 2.0 text). The manifest records the font's page.
+- It never skips a check: a failed gate, a missing cue or a failed play fails the command (exit 1) with its row in
+  `Docs/Timing.md`, which is written whatever happens. When a lane fails, the good stages still merge and
+  `Docs/Tracer.json` is written. Fix the cause, then `tracer --resume <game>`: it skips the steps recorded ok, runs the
+  rest, and runs every check again. The GitHub repo is made and pushed only when every check passed (`--no-remote`:
+  never); a resumed run that passes makes it.
+- The scripted plays use a development build: the player takes `-scenario 2` (autopilot) and `3` and `-shots` only
+  there, so a release build cannot be won by a flag. The release build comes last; it is the one the person plays.
+- The guide's shader-level recipe (a custom toon, ink or pixel shader, outlines, a full-screen pass) is not written by
+  the tracer: its look is the palette, the restyle and the grade (per-style render packs are a separate issue).
+
+**The starters** (copied into the game; small, commented, replaced as the game grows):
+
+| File | Is | The game grows it into |
+|---|---|---|
+| `Assets/Scripts/Tracer/TracerMotor.cs` | CharacterController motor, third person (camera-relative) or top-down; clip speeds, jump, attack, damage on the `Contact` event | its own motor and feel; keep the bridge calls |
+| `TracerInput.cs` | Input System actions made in code (keyboard, mouse, gamepad); `Scripted` lets a script drive | an Input Actions asset, rebinding |
+| `TracerOrbit.cs` | turns the Cinemachine 3 orbital camera from the look input | the game's camera rig |
+| `TracerGame.cs` | Title -> Playing -> Won / Lost -> restart; Escape pause (Q quits); scenarios 1 to 3; `-shots` in-play captures | its state machine, menus, settings, save |
+| `TracerTarget.cs`, `TracerAutopilot.cs` | breakable objectives with feedback; an autopilot through the same input (it jumps onto platforms) | enemies, pick-ups; the `-autoplay` of the performance audit |
+| `TracerAudio.cs`, `TracerHud.cs` | a cue bank (takes, pitch, level); title, HUD and result cards in TextMeshPro | ScriptableObject cue banks and an AudioMixer; the menus and HUD |
+| `Assets/Editor/Steps/TracerScene.cs` | the scene step: reads `Docs/Tracer.json`, places ground, walls, landmark, targets, decor, player, cameras, light, post, UI, sound | the game's level steps |
+| `Assets/Tests/PlayMode/Tracer/TracerLoopTests.cs` | the smoke test: autopilot win, clock loss, restart, pause; the saved scene has the autopilot off | the game's own loop tests |
+
+Edit `Docs/Tracer.json` (layout, palette roles, look, cues) and run
+`python3 Scripts/forge.py step --method <Project>.EditorSteps.TracerScene.Build` to rebuild the scene.
 
 ## Running Unity
 

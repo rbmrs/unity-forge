@@ -341,6 +341,9 @@ def surface_gates(R, lod0, found_materials, side, cls, mode, platform, built, a,
             mside, mfolder = found
             kind = mside.get('kind', 'unique')
             sel = mi == si
+            if not sel.any():   # a material slot no face uses: nothing to measure
+                R.add('G9', 'UVs', INFO, 'unused slot', '', f'{slot}: no face uses this material')
+                continue
             cover = None
             if kind == 'palette':
                 R.add('G10', 'UVs', INFO, 'palette', '', f'{slot}: corners sit on swatches; overlap, stretch and density do not apply')
