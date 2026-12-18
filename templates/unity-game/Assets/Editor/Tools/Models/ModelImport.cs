@@ -84,6 +84,7 @@ namespace __PROJECT__.EditorTools.Models
             else if (mat.shader != shader) mat.shader = shader;
 
             var missing = new List<string>();
+            var styled = false;
             Texture Tex(string file)
             {
                 if (string.IsNullOrEmpty(file)) return null;
@@ -155,12 +156,17 @@ namespace __PROJECT__.EditorTools.Models
                     var v = side.color_values[i].Split(' ').Select(x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
                     if (v.Length >= 3) SetColor(mat, side.color_names[i], new Color(v[0], v[1], v[2], v.Length > 3 ? v[3] : 1f));
                 }
+
+                // the art style's render pack (docs/art-styles/render-packs.md, "Integration contract"); trees too
+                if (!string.IsNullOrEmpty(side.kind)) mat.SetOverrideTag("ForgeKind", side.kind);
+                if (side.surface != "transparent") styled = Render.RenderPack.Apply(mat, side.kind);
             }
             EditorUtility.SetDirty(mat);
 
             ok = missing.Count == 0;
             var p = new Dictionary<string, object> { ["shader"] = shaderName, ["kind"] = side.kind };
             if (!sky) p["maps"] = new[] { side.base_map, side.normal_map, side.mask_map, side.emission_map }.Where(x => !string.IsNullOrEmpty(x)).Count();
+            if (!sky) p["styled"] = styled;
             if (!ok) p["error"] = "texture not imported: " + string.Join(", ", missing);
             ForgeLog.Row("model.material", matPath, p, status: ok ? "ok" : "failed");
             return mat;

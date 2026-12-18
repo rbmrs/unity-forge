@@ -9,6 +9,17 @@
 // A controller holds only the parameters its animation set needs; a call for one it lacks does nothing.
 // The clips' own events arrive here: Footstep (0 = first foot, 1 = second, ...) and AnimEvent (the name: HitStart,
 // Contact, HitEnd, ComboOpen, ComboClose, measured by the build, or one the spec gave).
+// Animation drives movement: while a full-body action plays (attack, shot, hit, death, interaction, pick-up: the
+// states the tools tag Use or Action, on the base layer or on a layer's full-body copy while the body stands),
+// IsActing is true and Move returns the velocity scaled to 0: the motor stops the body and the feet stay planted (a
+// clip's own root-motion lunge, if it has one, comes through TakeLunge). IsActing stays true until the Animator has
+// left the action: its exit blend over, locomotion the current state. Input during the action is held, not travelled;
+// once the action is in its recovery (after its HitEnd or ComboClose event, or past cancelAt of a clip without them)
+// CanCancel is true and a Move with a velocity cancels it: a cancelBlend into locomotion, then the body travels with its
+// legs walking. An action on the upper-body layer fired while the body moves never roots it: the legs keep walking.
+// ActionRecovered fires when IsActing turns false. TurnThenMove turns the body to the new direction before it travels.
+// moveWhileActing turns all of this off (the body travels whatever plays).
+//   var v = character.TurnThenMove(wanted, dt, out var yaw);   body.Rotate(0, yaw, 0);   controller.Move(v * dt);
 // Triggers never wait for later: a trigger the Animator does not take on its next update is dropped (in the air, during
 // an attack, outside a combo window), a trigger fired while Dead is ignored, and Dead = true clears every trigger. A
 // game that wants an input buffer keeps it in its motor, where it can time it out.
@@ -44,6 +55,10 @@ namespace __PROJECT__.Characters
         public static readonly int DeadId = Animator.StringToHash("Dead");
         public static readonly int DeathIndexId = Animator.StringToHash("DeathIndex");
         public const string EmptyState = "Empty";
+        /// <summary>The state tag of a one-shot that roots the body (a hit, a death, an interaction, a pick-up). With
+        /// the Use tag (attacks, shots, reloads) it makes IsActing true.</summary>
+        public const string ActionTag = "Action";
+        public static readonly string[] ActingTags = { ActionTag, CharacterGear.UseTag };
 
         [Tooltip("The moving slots (locomotion, strafes, crouch), slowest first. Written by the character tools.")]
         [SerializeField] string[] locomotionSlots = Array.Empty<string>();
@@ -69,6 +84,24 @@ namespace __PROJECT__.Characters
         [SerializeField] float maxMotionSpeed = 1.4f;
         [Tooltip("TurnInPlace starts a turn clip past this many degrees between the body and where it should face.")]
         [SerializeField] float turnThreshold = 45f;
+        [Tooltip("Off (the default): while an action plays, Move and TurnThenMove return the velocity scaled to 0, so the body stays where the action roots it. On: the body keeps travelling under an action (an upper-body attack while running); the Speed parameter follows it.")]
+        public bool moveWhileActing;
+        [Tooltip("Seconds the travel takes to come back after an action has recovered (it stops at once when one starts).")]
+        [SerializeField] float travelReturn = 0.12f;
+        [Tooltip("An action without HitEnd or ComboClose events may be cancelled into movement past this share of its clip.")]
+        [SerializeField] float cancelAt = 0.7f;
+        [Tooltip("Seconds of the blend from a cancelled action into locomotion.")]
+        [SerializeField] float cancelBlend = 0.12f;
+        [Tooltip("The triggers whose states play on a masked action layer: fired while the body moves, the legs keep walking. Written by the character tools.")]
+        [SerializeField] string[] layerTriggers = Array.Empty<string>();
+        [Tooltip("While a full-body action plays standing, a foot the clip keeps on the ground holds its place there (foot IK): a standing jab's shuffle slid the feet 5.7 cm. A foot the clip lifts steps freely.")]
+        public bool lockFeetWhileActing = true;
+        [Tooltip("TurnThenMove: past this many degrees between facing and the wanted direction the body turns before it travels.")]
+        public float moveAngle = 40f;
+        [Tooltip("TurnThenMove: degrees per second the body turns while it travels.")]
+        public float turnRate = 360f;
+        [Tooltip("TurnThenMove: degrees per second the body turns in place when the set has no turn clip (or the angle is under the clip's threshold).")]
+        public float turnInPlaceRate = 540f;
 
         /// <summary>A foot touched the ground in a locomotion clip: 0 for the first foot, 1 for the second, ...</summary>
         public event Action<int> Footstep;
@@ -79,6 +112,14 @@ namespace __PROJECT__.Characters
         public bool HitActive { get; private set; }
         /// <summary>Between an attack's ComboOpen and ComboClose: Attack() now plays the next hit of the combo.</summary>
         public bool ComboOpen { get; private set; }
+        /// <summary>From the moment an action is asked (attack, shot, hit, death, interaction, pick-up) until its
+        /// recovery has blended out: the body does not travel (Move returns 0) unless moveWhileActing.</summary>
+        public bool IsActing => acting || asked;
+        /// <summary>An action has recovered: the body may turn and travel again.</summary>
+        public event Action ActionRecovered;
+        /// <summary>The action is in its recovery (after its HitEnd or ComboClose event, or past cancelAt): a Move with
+        /// a velocity now cancels it into locomotion. False while dead.</summary>
+        public bool CanCancel => IsActing && !Dead && !cancelling && (recovering || ActionTime() >= cancelAt);
 
         Animator animator;
         HashSet<int> parameters;
@@ -92,6 +133,18 @@ namespace __PROJECT__.Characters
         int[] still;
         float bodyYaw;        // degrees the body is turned onto a diagonal (sideByTurning)
         Transform[] spine;
+        bool asked;           // an action's trigger fired, not yet seen by the Animator
+        bool acting;          // the Animator plays an action that roots the body (UpdateActing)
+        bool recovering;      // the playing action's HitEnd or ComboClose has passed
+        bool cancelling;      // Cancel blends into locomotion
+        HashSet<int> layerIds;
+        float travel = 1f;    // 0 while acting, back to 1 over travelReturn
+        Vector3 lunge;        // root motion of an action clip, for TakeLunge
+        readonly Vector3[] lockAt = new Vector3[2];         // where each planted foot holds (OnAnimatorIK)
+        readonly Quaternion[] lockRot = new Quaternion[2];
+        readonly float[] lockWeight = new float[2], groundY = new float[2];
+        readonly bool[] locked = new bool[2];
+        bool locking;
 
         public Animator Animator => animator != null ? animator : animator = GetComponent<Animator>();
 
@@ -111,14 +164,19 @@ namespace __PROJECT__.Characters
         float Scale => Mathf.Max(0.0001f, transform.lossyScale.y);
 
         /// <summary>Tells the Animator how fast the body moves over the ground (m/s, world units), facing where it goes.
-        /// Call every frame.</summary>
-        public void Move(float metresPerSecond, float deltaTime) => Move(transform.forward * Mathf.Max(0f, metresPerSecond), deltaTime);
+        /// Call every frame. Returns the speed the motor should move the body at: 0 while an action plays (IsActing).</summary>
+        public float Move(float metresPerSecond, float deltaTime) => Move(transform.forward * Mathf.Max(0f, metresPerSecond), deltaTime).magnitude;
 
         /// <summary>Tells the Animator the body's velocity (m/s, world units and axes). A body that faces one way and
-        /// moves another strafes: the 2D tree plays the clips for that direction. Call every frame.</summary>
-        public void Move(Vector3 velocity, float deltaTime)
+        /// moves another strafes: the 2D tree plays the clips for that direction. Call every frame. Returns the velocity
+        /// the motor should move the body with: scaled to 0 while an action plays (IsActing), back over travelReturn
+        /// after it has recovered; the velocity as given with moveWhileActing.</summary>
+        public Vector3 Move(Vector3 velocity, float deltaTime)
         {
-            var flat = new Vector3(velocity.x, 0f, velocity.z);
+            if (!moveWhileActing && IsActing && CanCancel && new Vector2(velocity.x, velocity.z).sqrMagnitude > 1e-4f) CancelAction();
+            var acting = !moveWhileActing && (IsActing || asked || Dead);
+            travel = acting ? 0f : Mathf.MoveTowards(travel, 1f, deltaTime / Mathf.Max(0.01f, travelReturn));
+            var flat = new Vector3(velocity.x, 0f, velocity.z) * travel;
             if (sideByTurning) TurnOntoDiagonal(flat, deltaTime);
             // the body's own axes (InverseTransformDirection ignores scale); the thresholds are at prefab scale 1
             var local = transform.InverseTransformDirection(flat) / Scale;
@@ -126,9 +184,46 @@ namespace __PROJECT__.Characters
             if (Has(SpeedId)) Animator.SetFloat(SpeedId, speed, speedDamping, deltaTime);
             if (Has(MoveXId)) Animator.SetFloat(MoveXId, local.x, speedDamping, deltaTime);
             if (Has(MoveZId)) Animator.SetFloat(MoveZId, local.z, speedDamping, deltaTime);
-            if (!Has(MotionSpeedId)) return;
+            if (!Has(MotionSpeedId)) return flat;
             var top = Top;
             Animator.SetFloat(MotionSpeedId, top > 0f && speed > top ? Mathf.Min(speed / top, maxMotionSpeed) : 1f);
+            return flat;
+        }
+
+        /// <summary>Steers the body toward a wanted velocity (m/s, world): turns it first, then travels. Past moveAngle
+        /// it turns in place (a turn clip when the set has one and the angle is past its threshold, else turnInPlaceRate)
+        /// and returns 0; within it, it turns at turnRate and returns the velocity, so facing and travel stay within
+        /// moveAngle of each other. With strafe (a set with side clips) the body keeps facing and travels any way. While
+        /// an action plays it neither turns nor travels. yaw: the degrees to turn the body by this frame (Unity yaw,
+        /// positive right), the turn clips' rotation included (do not call TakeTurn as well). Call every frame.</summary>
+        public Vector3 TurnThenMove(Vector3 wanted, float deltaTime, out float yaw, bool strafe = false)
+        {
+            var flat = new Vector3(wanted.x, 0f, wanted.z);
+            yaw = TakeTurn();
+            if ((!moveWhileActing && (IsActing || asked)) || Dead || flat.sqrMagnitude < 1e-6f || turnLeft != 0f
+                || (strafe && Has(MoveXId)))
+                return Move(turnLeft != 0f || Dead || (IsActing && !moveWhileActing) ? Vector3.zero : flat, deltaTime);
+            var angle = Vector3.SignedAngle(transform.forward, flat, Vector3.up);
+            if (Mathf.Abs(angle) > moveAngle)
+            {
+                var standing = !Has(SpeedId) || Animator.GetFloat(SpeedId) < 0.1f;
+                if (standing && Mathf.Abs(angle) >= turnThreshold && Has(angle > 0f ? TurnRightId : TurnLeftId))
+                    TurnInPlace(angle);           // its rotation comes back through yaw on the next frames
+                else
+                    yaw += Mathf.Clamp(angle, -turnInPlaceRate * deltaTime, turnInPlaceRate * deltaTime);
+                return Move(Vector3.zero, deltaTime);
+            }
+            yaw += Mathf.Clamp(angle, -turnRate * deltaTime, turnRate * deltaTime);
+            return Move(flat, deltaTime);
+        }
+
+        /// <summary>The root motion an action's clip moved the body by since the last call (world units): a lunge.
+        /// Zero for the kit's in-place clips. Add it to the body's position while IsActing.</summary>
+        public Vector3 TakeLunge()
+        {
+            var l = lunge;
+            lunge = Vector3.zero;
+            return l;
         }
 
         /// <summary>A set without side strafes: a move to the side turns the body up to 45 degrees toward (or away from)
@@ -190,16 +285,34 @@ namespace __PROJECT__.Characters
 
         /// <summary>Turns in place when the body is far enough from where it should face: degrees as Unity measures yaw
         /// (positive turns right: Vector3.SignedAngle(transform.forward, wanted, Vector3.up)). The clip's root rotation
-        /// comes back through TakeTurn: the motor turns the body by it.</summary>
-        public void TurnInPlace(float degrees)
+        /// comes back through TakeTurn: the motor turns the body by it. Returns whether a turn is under way (this one,
+        /// or one already turning: IsTurning); a motor calls it every frame it wants to face elsewhere and turns the body
+        /// by TakeTurn, never by hand, while it returns true.</summary>
+        public bool TurnInPlace(float degrees) => IsTurning || StartTurn(degrees);
+
+        bool StartTurn(float degrees)
         {
-            if (Mathf.Abs(degrees) < turnThreshold) return;
+            if (Mathf.Abs(degrees) < turnThreshold) return false;
             var id = degrees > 0f ? TurnRightId : TurnLeftId;
-            if (!Has(id) || Dead) return;
+            if (!Has(id) || Dead) return false;
             // the clip turns turnDegrees: up to one and a half of it is one clip, scaled; more chains clips (a 180)
             turnLeft = degrees;
             turnScale = Mathf.Abs(degrees) <= 1.5f * turnDegrees ? Mathf.Clamp(Mathf.Abs(degrees) / Mathf.Max(1f, turnDegrees), 0.5f, 1.5f) : 1f;
             Trigger(id);
+            return true;
+        }
+
+        /// <summary>A turn clip turns the body now, or one asked by TurnInPlace still has degrees to give (TakeTurn).</summary>
+        public bool IsTurning
+        {
+            get
+            {
+                if (turnLeft != 0f) return true;
+                if (Animator.runtimeAnimatorController == null || !Animator.isInitialized) return false;
+                var cur = Animator.GetCurrentAnimatorStateInfo(0);
+                return cur.IsName("TurnLeft") || cur.IsName("TurnRight")
+                       || (Animator.IsInTransition(0) && (Animator.GetNextAnimatorStateInfo(0).IsName("TurnLeft") || Animator.GetNextAnimatorStateInfo(0).IsName("TurnRight")));
+            }
         }
 
         /// <summary>The degrees (Unity yaw, positive = right) a turn clip turned the body since the last call: rotate the
@@ -253,6 +366,83 @@ namespace __PROJECT__.Characters
             Animator.SetTrigger(id);
             fired.Add(id);
             fixedSteps = 0;
+            // the body stops now, not one Animator update later: the motor's Move this frame already returns 0 (an
+            // upper-body action fired while the body moves leaves the legs walking: no stop)
+            if (id == JumpId || id == TurnLeftId || id == TurnRightId || id == RollId) return;
+            if (LayerTrigger(id) && Has(SpeedId) && Animator.GetFloat(SpeedId) >= 0.1f) return;
+            asked = true;
+            recovering = cancelling = false;
+        }
+
+        bool LayerTrigger(int id)
+        {
+            if (layerIds == null) layerIds = new HashSet<int>(layerTriggers.Select(Animator.StringToHash));
+            return layerIds.Contains(id);
+        }
+
+        /// <summary>Ends the action now with a cancelBlend into locomotion (or the crouch), the action layers to Empty:
+        /// Move calls it when the motor asks to travel while CanCancel; a motor may call it itself.</summary>
+        public void CancelAction()
+        {
+            if (!IsActing || Dead) return;
+            cancelling = true;
+            ComboOpen = HitActive = false;
+            if (Tagged(Animator.GetCurrentAnimatorStateInfo(0)) || (Animator.IsInTransition(0) && Tagged(Animator.GetNextAnimatorStateInfo(0))))
+                Animator.CrossFadeInFixedTime(Crouch ? "Crouch" : "Locomotion", cancelBlend, 0);
+            foreach (var l in Layers())
+                if (!Animator.GetCurrentAnimatorStateInfo(l).IsName(EmptyState) || Animator.IsInTransition(l))
+                    Animator.CrossFadeInFixedTime(EmptyState, cancelBlend, l);
+        }
+
+        static bool Tagged(AnimatorStateInfo info)
+        {
+            foreach (var tag in ActingTags) if (info.IsTag(tag)) return true;
+            return false;
+        }
+
+        /// <summary>How far the playing action is through its clip (0..1; the furthest layer that roots the body).</summary>
+        float ActionTime()
+        {
+            if (Animator.runtimeAnimatorController == null || !Animator.isInitialized) return 0f;
+            var t = 0f;
+            var cur = Animator.GetCurrentAnimatorStateInfo(0);
+            if (Tagged(cur)) t = Mathf.Max(t, cur.normalizedTime);
+            foreach (var l in StillLayers())
+            {
+                var c = Animator.GetCurrentAnimatorStateInfo(l);
+                if (Tagged(c)) t = Mathf.Max(t, c.normalizedTime);
+            }
+            return t;
+        }
+
+        static readonly int RollId = Animator.StringToHash("Roll");
+
+        /// <summary>Whether the legs play an action, not locomotion: on the base layer a tagged state plays, is being
+        /// entered or left (its exit blend not over); on a full-body copy of an action layer (weighted while the body
+        /// stands) a state other than Empty plays or blends. A masked layer alone leaves the legs walking.</summary>
+        bool StateActing()
+        {
+            if (Animator.runtimeAnimatorController == null || !Animator.isInitialized) return false;
+            if (Tagged(Animator.GetCurrentAnimatorStateInfo(0)) || (Animator.IsInTransition(0) && Tagged(Animator.GetNextAnimatorStateInfo(0))))
+                return true;
+            foreach (var l in StillLayers())
+                if (Animator.GetLayerWeight(l) > 0.01f && (!Animator.GetCurrentAnimatorStateInfo(l).IsName(EmptyState) || Animator.IsInTransition(l)))
+                    return true;
+            return false;
+        }
+
+        // after each Animator update: acting while the legs play an action (or one was just asked)
+        void UpdateActing()
+        {
+            var now = StateActing();
+            var was = acting;     // an asked action the Animator dropped never played: no ActionRecovered for it
+            asked = false;
+            acting = now;
+            if (was && !now)
+            {
+                recovering = cancelling = false;
+                ActionRecovered?.Invoke();
+            }
         }
 
         static bool IsReaction(int id, string name) =>
@@ -302,12 +492,26 @@ namespace __PROJECT__.Characters
         // not taken by that update. A trigger fired after this LateUpdate waits for the next frame's update, then this.
         void LateUpdate()
         {
-            if (Animator.updateMode != AnimatorUpdateMode.Fixed) DropUntaken();
+            if (Animator.updateMode != AnimatorUpdateMode.Fixed) { DropUntaken(); UpdateActing(); }
+            Late();
+        }
+
+        /// <summary>What the bridge does after each Animator update (LateUpdate in play). An edit-mode tool that steps
+        /// the Animator itself calls BeforeAnimator(dt), Animator.Update(dt), then this.</summary>
+        public void AfterAnimator()
+        {
+            DropUntaken();
+            UpdateActing();
+            Late();
+        }
+
+        void Late()
+        {
             if (Layers().Length > 0 && !ActionPlaying()) ComboOpen = HitActive = false;
             // a turn asked past what one clip turns: the next clip once the body stands in Locomotion again
             if (turnLeft != 0f && !Animator.IsInTransition(0) && Animator.GetCurrentAnimatorStateInfo(0).IsName("Locomotion") && !fired.Contains(TurnLeftId) && !fired.Contains(TurnRightId))
             {
-                if (Mathf.Abs(turnLeft) >= turnThreshold) TurnInPlace(turnLeft);
+                if (Mathf.Abs(turnLeft) >= turnThreshold) StartTurn(turnLeft);
                 else turnLeft = 0f;
             }
             if (sideByTurning && Mathf.Abs(bodyYaw) > 0.01f) KeepTheAim();
@@ -315,13 +519,17 @@ namespace __PROJECT__.Characters
 
         // The full-body copies of the action layers play while the body stands: a standing attack keeps its step and
         // its pelvis turn; while the body moves, the masked layer keeps the legs walking. Before the Animator updates.
-        void Update()
+        void Update() => BeforeAnimator(Time.deltaTime);
+
+        /// <summary>What the bridge does before each Animator update (Update in play): the full-body copies of the action
+        /// layers fade in while the body stands and out while it moves (or while a cancel blends into locomotion).</summary>
+        public void BeforeAnimator(float deltaTime)
         {
             var layers = StillLayers();
             if (layers.Length == 0 || !Has(SpeedId)) return;
-            var target = Animator.GetFloat(SpeedId) < 0.1f ? 1f : 0f;
+            var target = Animator.GetFloat(SpeedId) < 0.1f && !cancelling ? 1f : 0f;
             foreach (var l in layers)
-                Animator.SetLayerWeight(l, Mathf.MoveTowards(Animator.GetLayerWeight(l), target, Time.deltaTime / Mathf.Max(0.01f, stillFade)));
+                Animator.SetLayerWeight(l, Mathf.MoveTowards(Animator.GetLayerWeight(l), target, deltaTime / Mathf.Max(0.01f, stillFade)));
         }
 
         int[] StillLayers()
@@ -354,8 +562,9 @@ namespace __PROJECT__.Characters
         // AnimatePhysics: the Animator updates after the scripts' FixedUpdate, so a trigger is judged at the fixed step after.
         void FixedUpdate()
         {
-            if (Animator.updateMode != AnimatorUpdateMode.Fixed || fired.Count == 0) return;
-            if (fixedSteps++ > 0) DropUntaken();
+            if (Animator.updateMode != AnimatorUpdateMode.Fixed) return;
+            if (fired.Count > 0 && fixedSteps++ > 0) DropUntaken();
+            if (fixedSteps > 0 || fired.Count == 0) UpdateActing();
         }
 
         void DropUntaken()
@@ -385,6 +594,39 @@ namespace __PROJECT__.Characters
                 turnLeft -= y;
             }
             turned += y;
+            if (IsActing) lunge += Animator.deltaPosition;
+        }
+
+        // Planted feet hold during a standing action: on the first frame of the action each foot's height is the
+        // ground; while the clip keeps a foot within 3 cm of it the foot stays where it was planted (its height and
+        // tilt the clip's), lifted it steps freely, set down it plants anew. A foot is held at once and let go over
+        // 0.1 s, so the end of the action does not snap it. The base layer and the full-body copies of the action layers have an IK pass.
+        void OnAnimatorIK(int layer)
+        {
+            if (!Animator.isHuman) return;
+            var on = lockFeetWhileActing && !moveWhileActing && acting && travel <= 0.001f && !Dead;
+            var dt = Time.deltaTime > 0f ? Time.deltaTime : 1f / 60f;
+            for (var i = 0; i < 2; i++)
+            {
+                var goal = i == 0 ? AvatarIKGoal.LeftFoot : AvatarIKGoal.RightFoot;
+                var p = Animator.GetIKPosition(goal);
+                if (on)
+                {
+                    if (!locking) groundY[i] = p.y;
+                    var planted = p.y < groundY[i] + 0.03f * Scale;
+                    if (planted && !locked[i]) { lockAt[i] = p; lockRot[i] = Animator.GetIKRotation(goal); }
+                    locked[i] = planted;
+                }
+                else locked[i] = false;
+                if (layer == 0)     // held at once; let go over 0.1 s
+                    lockWeight[i] = locked[i] ? 1f : Mathf.MoveTowards(lockWeight[i], 0f, dt / 0.1f);
+                if (lockWeight[i] <= 0f) continue;
+                Animator.SetIKPositionWeight(goal, lockWeight[i]);
+                Animator.SetIKRotationWeight(goal, lockWeight[i]);
+                Animator.SetIKPosition(goal, new Vector3(lockAt[i].x, p.y, lockAt[i].z));
+                Animator.SetIKRotation(goal, lockRot[i]);
+            }
+            if (layer == 0) locking = on;
         }
 
         /// <summary>Sets the bool of a held slot by its parameter name ("Victory", "Sit", ...).</summary>
@@ -439,9 +681,9 @@ namespace __PROJECT__.Characters
             switch (e.stringParameter)
             {
                 case "HitStart": HitActive = true; break;
-                case "HitEnd": HitActive = false; break;
+                case "HitEnd": HitActive = false; recovering = true; break;
                 case "ComboOpen": ComboOpen = true; break;
-                case "ComboClose": ComboOpen = false; break;
+                case "ComboClose": ComboOpen = false; recovering = true; break;
             }
             AnimEvent?.Invoke(e.stringParameter);
         }

@@ -65,6 +65,13 @@ namespace __PROJECT__.EditorTools.Characters
                 ctl.AddLayer("Base Layer");
             }
             var p = spec.profile;
+            if (spec.Humanoid)
+            {
+                // the base layer's IK pass: the bridge holds planted feet while a standing action plays (OnAnimatorIK)
+                var baseLayers = ctl.layers;
+                baseLayers[0].iKPass = true;
+                ctl.layers = baseLayers;
+            }
             var sm = ctl.layers[0].stateMachine;
             AnimationClip Clip(Slot s) => s != null && imported.clips.TryGetValue(s.id, out var c) ? c : null;
 
@@ -286,7 +293,8 @@ namespace __PROJECT__.EditorTools.Characters
                     var still = new AnimatorControllerLayer
                     {
                         name = spec_layer.name + Layer.StillSuffix, defaultWeight = 0f, syncedLayerIndex = source,
-                        blendingMode = AnimatorLayerBlendingMode.Override, iKPass = false,
+                        // its IK pass: the bridge holds planted feet while a standing action plays (OnAnimatorIK)
+                        blendingMode = AnimatorLayerBlendingMode.Override, iKPass = spec.Humanoid,
                         stateMachine = new AnimatorStateMachine { name = spec_layer.name + Layer.StillSuffix, hideFlags = HideFlags.HideInHierarchy },
                     };
                     AssetDatabase.AddObjectToAsset(still.stateMachine, ctl);
@@ -304,6 +312,13 @@ namespace __PROJECT__.EditorTools.Characters
         /// <summary>Hits and staggers: a new one starts the reaction again, and the bridge sends the action layers back
         /// to Empty (CharacterAnimator.IsReaction holds the same rule).</summary>
         public static bool IsReaction(string slotId) => slotId.StartsWith("hit", StringComparison.Ordinal) || slotId == "stagger";
+
+        /// <summary>The one-shots during which the body stays where it is (CharacterAnimator.IsActing): attacks, shots,
+        /// reloads, hits, deaths, interactions and pick-ups. A roll, a jump or a turn moves the body: not these.</summary>
+        public static bool IsActingSlot(string slotId) =>
+            slotId.StartsWith("attack", StringComparison.Ordinal) || slotId.StartsWith("death", StringComparison.Ordinal)
+            || IsReaction(slotId) || slotId == "shoot" || slotId == "reload" || slotId == "reload_empty" || slotId == "melee"
+            || slotId == "interact" || slotId == "pickup" || slotId == "draw" || slotId == "holster";
 
         /// <summary>The walk (else the slowest moving clip with footsteps): every other child of a tree is offset so that
         /// its left foot lands when this one's does.</summary>
@@ -349,6 +364,13 @@ namespace __PROJECT__.EditorTools.Characters
         {
             var state = sm.AddState(CharacterSpec.StateName(s.id));
             state.motion = clip;
+            // the tags CharacterAnimator.IsActing reads (the body does not travel while one plays) and CharacterGear
+            // acts on: Use (a held weapon is used: a holstered prop comes to the hand), Action (any other one-shot that
+            // roots the body: a hit, a death, an interaction, a pick-up)
+            if (s.id.StartsWith("attack", StringComparison.Ordinal) || s.id == "shoot" || s.id == "reload" || s.id == "melee")
+                state.tag = CharacterGear.UseTag;
+            else if (IsActingSlot(s.id))
+                state.tag = CharacterAnimator.ActionTag;
             // foot IK on every base-layer state, the air loop too: a transition between a state with it and one
             // without snaps the feet when it ends (gate C22 found 7.6 cm in one frame at JumpStart -> JumpAir)
             state.iKOnFeet = spec.Humanoid;
@@ -408,6 +430,7 @@ namespace __PROJECT__.EditorTools.Characters
                 animator.avatar = imported.avatar;
                 animator.runtimeAnimatorController = ctl;
                 animator.applyRootMotion = false;   // every clip is in place: the game's motor moves the body
+                Gear(spec, imported, go, animator, report);   // before the restyle: a prop's materials are restyled too
                 CharacterImport.Restyle(spec, go, report);
 
                 var bridge = go.GetComponent<CharacterAnimator>();
@@ -425,6 +448,9 @@ namespace __PROJECT__.EditorTools.Characters
                 Fill(so.FindProperty("actionLayers"), spec.layers.Length, (e, i) => e.stringValue = spec.layers[i].name);
                 var stills = spec.layers.Where(l => l.fullBodyWhenStill).Select(l => l.name + Layer.StillSuffix).ToList();
                 Fill(so.FindProperty("stillLayers"), stills.Count, (e, i) => e.stringValue = stills[i]);
+                // the triggers of the masked action layers: fired while the body moves, the legs keep walking under them
+                var onLayers = spec.layers.SelectMany(l => l.slots).Select(spec.Slot).Where(x => x != null).Select(CharacterSpec.ParameterOf).Distinct().ToList();
+                Fill(so.FindProperty("layerTriggers"), onLayers.Count, (e, i) => e.stringValue = onLayers[i]);
                 var turn = report.slots.Where(r => r.wire == "turn" && Mathf.Abs(r.turnDegrees) > 1f).Select(r => Mathf.Abs(r.turnDegrees)).DefaultIfEmpty(90f).Min();
                 so.FindProperty("turnDegrees").floatValue = turn;
                 // diagonals and no side strafe: a side move turns the body onto a diagonal (CharacterAnimator.Move)
@@ -439,6 +465,252 @@ namespace __PROJECT__.EditorTools.Characters
                 return prefab;
             }
             finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        // --- held props: hand sockets, the props on them, the grip pose ----------------------------------------------
+
+        /// <summary>Hand sockets under the hand bones (placed in the hollow of the fist the grip clip makes), a holster
+        /// socket on the right hip for a holstered prop, an instance of each prop (in its holster, or in its hand), and
+        /// the grip pose of the fingers, all in a CharacterGear. No props: no gear.</summary>
+        static void Gear(CharacterSpec spec, CharacterImport.Result imported, GameObject go, Animator animator, CharacterReport report)
+        {
+            var old = go.GetComponent<CharacterGear>();
+            if (spec.props.Length == 0 || !spec.Humanoid || animator == null || !animator.isHuman)
+            {
+                if (old != null) UnityEngine.Object.DestroyImmediate(old);
+                if (spec.props.Length > 0) report.Check("props", false, "held props need a Humanoid avatar (their sockets sit on the hand bones)");
+                return;
+            }
+            var gear = old != null ? old : go.AddComponent<CharacterGear>();
+            var sockets = new List<Transform>();
+            var placed = new List<string>();
+            foreach (var right in new[] { true, false })
+            {
+                var p = spec.props.FirstOrDefault(x => x.Right == right && imported.grips.ContainsKey(x.name));
+                var fingers = CharacterGear.Fingers(animator, right);
+                Quaternion[] pose = Array.Empty<Quaternion>();
+                Transform socket;
+                if (p != null && fingers.Length > 0)
+                {
+                    // the grip pose sampled on this body; the socket where that fist is hollow; then the bind pose back
+                    var all = go.GetComponentsInChildren<Transform>(true);
+                    var keep = all.Select(t => (t.localPosition, t.localRotation, t.localScale)).ToArray();
+                    imported.grips[p.name].SampleAnimation(go, p.gripTime);
+                    pose = fingers.Select(f => f.localRotation).ToArray();
+                    var at = Fist(animator, right);
+                    var hand = animator.GetBoneTransform(right ? HumanBodyBones.RightHand : HumanBodyBones.LeftHand);
+                    Vector3 localPos = Vector3.zero;
+                    Quaternion localRot = Quaternion.identity;
+                    if (at.HasValue)
+                    {
+                        localPos = hand.InverseTransformPoint(at.Value.pos);
+                        localRot = Quaternion.Inverse(hand.rotation) * at.Value.rot;
+                    }
+                    for (var i = 0; i < all.Length; i++) { all[i].localPosition = keep[i].Item1; all[i].localRotation = keep[i].Item2; all[i].localScale = keep[i].Item3; }
+                    socket = at.HasValue ? NewSocket(hand, right ? CharacterGear.RightHand : CharacterGear.LeftHand, localPos, localRot) : Socket(animator, right);
+                    gear.SetGrip(right, fingers, pose);
+                    placed.Add($"{(right ? "right" : "left")} fingers grip as in {p.grip}, the socket in the fist they make");
+                }
+                else
+                {
+                    socket = Socket(animator, right);
+                    gear.SetGrip(right, Array.Empty<Transform>(), Array.Empty<Quaternion>());
+                }
+                if (socket != null) sockets.Add(socket);
+            }
+            if (spec.props.Any(x => x.holster == "hip"))
+            {
+                var h = Holster(go, animator);
+                if (h != null) sockets.Add(h);
+            }
+            if (spec.props.Any(x => x.holster == "chest"))
+            {
+                var chest = animator.GetBoneTransform(HumanBodyBones.UpperChest) ?? animator.GetBoneTransform(HumanBodyBones.Chest);
+                if (chest != null) sockets.Add(NewSocket(chest, CharacterGear.Hidden, Vector3.zero, Quaternion.identity));
+            }
+            var backProp = spec.props.FirstOrDefault(x => x.holster == "back");
+            if (backProp != null)
+            {
+                var b = BackSocket(go, animator, backProp.kind);
+                if (b != null) sockets.Add(b);
+            }
+            if (spec.props.Any(x => x.holster == "belt"))
+            {
+                var b = BeltSocket(go, animator);
+                if (b != null) sockets.Add(b);
+            }
+            gear.SetSockets(sockets.ToArray());
+            foreach (var p in spec.props)
+            {
+                var home = p.Home;
+                var socket = sockets.FirstOrDefault(x => x.name == home);
+                if (socket == null) { report.Check($"prop {p.name}", false, $"no socket {home} (no bone for it on this avatar)"); continue; }
+                // the prop's own file: its mesh axes are the socket's (+Y along the grip, +Z forward); no rig, no clips
+                if (AssetImporter.GetAtPath(p.model) is ModelImporter mi)
+                {
+                    if (mi.bakeAxisConversion || mi.animationType != ModelImporterAnimationType.None || mi.importAnimation)
+                    {
+                        mi.bakeAxisConversion = false;
+                        mi.animationType = ModelImporterAnimationType.None;
+                        mi.importAnimation = false;
+                        mi.SaveAndReimport();
+                    }
+                }
+                var asset = AssetDatabase.LoadAssetAtPath<GameObject>(p.model);
+                if (asset == null) { report.Check($"prop {p.name}", false, $"{p.model} did not import as a model"); continue; }
+                var inst = (GameObject)PrefabUtility.InstantiatePrefab(asset, socket);
+                inst.name = p.name;
+                inst.transform.localPosition = Vector3.zero;
+                inst.transform.localRotation = Quaternion.identity;
+                inst.transform.localScale = Vector3.one;
+                if (home == CharacterGear.Hidden) foreach (var r in inst.GetComponentsInChildren<Renderer>(true)) r.enabled = false;
+                gear.SetHome(p.socket, home);
+                placed.Add($"{p.name} on {home}" + (p.Holstered ? $", to {p.socket} to use it" : ""));
+            }
+            if (placed.Count > 0) report.warnings.Add($"held: {string.Join("; ", placed)}");
+        }
+
+        /// <summary>Where a fist made by the grip pose is hollow: halfway from the middle and ring knuckles to their
+        /// curled tips; +Y from the little finger to the index, +Z from the wrist to the knuckles. Null without the bones.</summary>
+        static (Vector3 pos, Quaternion rot)? Fist(Animator a, bool right)
+        {
+            Transform B(HumanBodyBones l, HumanBodyBones r) => a.GetBoneTransform(right ? r : l);
+            var hand = B(HumanBodyBones.LeftHand, HumanBodyBones.RightHand);
+            var index = B(HumanBodyBones.LeftIndexProximal, HumanBodyBones.RightIndexProximal);
+            var middle = B(HumanBodyBones.LeftMiddleProximal, HumanBodyBones.RightMiddleProximal);
+            var ring = B(HumanBodyBones.LeftRingProximal, HumanBodyBones.RightRingProximal);
+            var little = B(HumanBodyBones.LeftLittleProximal, HumanBodyBones.RightLittleProximal);
+            var mt = B(HumanBodyBones.LeftMiddleDistal, HumanBodyBones.RightMiddleDistal);
+            var rt = B(HumanBodyBones.LeftRingDistal, HumanBodyBones.RightRingDistal);
+            if (hand == null || index == null || middle == null || ring == null || little == null || mt == null || rt == null) return null;
+            Vector3 Tip(Transform t) => t.position + (t.position - t.parent.position) * 0.6f;
+            var knuckles = (middle.position + ring.position) * 0.5f;
+            var tips = (Tip(mt) + Tip(rt)) * 0.5f;
+            var y = (index.position - little.position).normalized;
+            var z = Vector3.ProjectOnPlane(knuckles - hand.position, y).normalized;
+            return ((knuckles + tips) * 0.5f, Quaternion.LookRotation(z, y));
+        }
+
+        static Transform NewSocket(Transform parent, string name, Vector3 localPos, Quaternion localRot)
+        {
+            var t = new GameObject(name).transform;
+            t.SetParent(parent, false);
+            t.localPosition = localPos;
+            t.localRotation = localRot;
+            return t;
+        }
+
+        /// <summary>The holster socket on the right hip: 17 cm below the hip joint on the outside of the thigh, where
+        /// char_dress.py put the holster (the same rule: a ray from the side onto the dressed body); the barrel down,
+        /// the grip back.</summary>
+        static Transform Holster(GameObject go, Animator a)
+        {
+            var thigh = a.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+            var hips = a.GetBoneTransform(HumanBodyBones.Hips);
+            if (thigh == null || hips == null) return null;
+            var root = go.transform;
+            var side = Vector3.ProjectOnPlane(thigh.position - hips.position, root.up).normalized;
+            var height = thigh.position - root.up * 0.17f;   // 13 cm: the grip rode up into the hip as the thigh swung
+            // the surface there: the dressed body's vertices near that height on the outside
+            var best = height + side * 0.1f;
+            var far = -1f;
+            foreach (var r in go.GetComponentsInChildren<SkinnedMeshRenderer>())
+            {
+                var m = new Mesh();
+                r.BakeMesh(m, true);
+                foreach (var v in m.vertices)
+                {
+                    var w = r.transform.TransformPoint(v);
+                    var d = w - height;
+                    if (Mathf.Abs(Vector3.Dot(d, root.up)) > 0.02f || Vector3.ProjectOnPlane(d, side).magnitude > 0.05f) continue;
+                    var out_ = Vector3.Dot(d, side);
+                    if (out_ > far) { far = out_; best = w; }
+                }
+                UnityEngine.Object.DestroyImmediate(m);
+            }
+            var centre = best + side * 0.045f - root.up * 0.02f;
+            var t = new GameObject(CharacterGear.Holster).transform;
+            t.SetParent(thigh, false);
+            t.SetPositionAndRotation(centre + root.up * 0.08f - root.forward * 0.075f, Quaternion.LookRotation(-root.up, root.forward));
+            return t;
+        }
+
+        /// <summary>The outermost point of the dressed body (baked as it stands) along a direction from a point,
+        /// within a radius of the line through it: where a socket rides on the clothes.</summary>
+        static Vector3 Surface(GameObject go, Vector3 from, Vector3 dir, float radius)
+        {
+            var best = from;
+            var far = float.MinValue;
+            foreach (var r in go.GetComponentsInChildren<SkinnedMeshRenderer>())
+            {
+                var m = new Mesh();
+                r.BakeMesh(m, true);
+                foreach (var v in m.vertices)
+                {
+                    var w = r.transform.TransformPoint(v);
+                    var d = w - from;
+                    if (Vector3.ProjectOnPlane(d, dir).magnitude > radius) continue;
+                    var out_ = Vector3.Dot(d, dir);
+                    if (out_ > far) { far = out_; best = w; }
+                }
+                UnityEngine.Object.DestroyImmediate(m);
+            }
+            return far > float.MinValue ? best : from + dir * 0.12f;
+        }
+
+        /// <summary>BackSocket under the chest: a blade's grip over the right shoulder blade, the blade down across
+        /// the back to the left hip, a staff across the shoulder blades 22 degrees off level; 11 cm off the clothes (14 for a staff) (4 cm:
+        /// a landing's arch brought the back 2.2 cm into it).</summary>
+        static Transform BackSocket(GameObject go, Animator a, string kind)
+        {
+            var chest = a.GetBoneTransform(HumanBodyBones.UpperChest) ?? a.GetBoneTransform(HumanBodyBones.Chest);
+            if (chest == null) return null;
+            var root = go.transform;
+            var staff = kind == "staff";
+            // a staff (its grip near its middle) across the shoulder blades, its top clear of the head
+            // (steeper, the head came 3.9 cm into it in a hit), its foot clear of the thighs; a blade's grip over the
+            // right shoulder blade
+            var at = Surface(go, chest.position + root.right * (staff ? 0f : 0.07f), -root.forward, 0.03f);
+            // grip to tip: a blade down to the left hip; a staff across the shoulder blades, its longer end up to the
+            // right, 22 degrees off level (lower and steeper, the left buttock and thigh came 2.6 to 2.8 cm into it in a
+            // jog or a crouch)
+            var y = staff ? (root.up * 0.4f + root.right).normalized : (-root.up - root.right * 0.55f).normalized;
+            var z = Vector3.Cross(y, root.forward).normalized;                    // the blade's width, along the back
+            var t = new GameObject(CharacterGear.Back).transform;
+            t.SetParent(chest, false);
+            t.SetPositionAndRotation(at - root.forward * (staff ? 0.14f : 0.11f) + root.up * (staff ? 0.05f : 0.06f), Quaternion.LookRotation(z, y));
+            return t;
+        }
+
+        /// <summary>BeltSocket_L under the left thigh: a tool hanging on the outside of the hip, its head down, 5 cm off
+        /// the clothes; it swings with the thigh (on the hips, a fall's bent thigh came 4.9 cm into it).</summary>
+        static Transform BeltSocket(GameObject go, Animator a)
+        {
+            var hips = a.GetBoneTransform(HumanBodyBones.Hips);
+            var thigh = a.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+            if (hips == null || thigh == null) return null;
+            var root = go.transform;
+            var side = Vector3.ProjectOnPlane(thigh.position - hips.position, root.up).normalized;
+            var at = Surface(go, thigh.position + root.up * 0.03f, side, 0.04f);
+            var t = new GameObject(CharacterGear.Belt).transform;
+            t.SetParent(thigh, false);
+            t.SetPositionAndRotation(at + side * 0.07f + root.up * 0.04f, Quaternion.LookRotation(root.forward, -root.up));
+            return t;
+        }
+
+        /// <summary>A socket under a hand bone without a grip pose (no finger bones: a phone body): in front of the hand
+        /// along the forearm, +Y toward the body's front.</summary>
+        public static Transform Socket(Animator a, bool right)
+        {
+            var hand = a.GetBoneTransform(right ? HumanBodyBones.RightHand : HumanBodyBones.LeftHand);
+            if (hand == null) return null;
+            var lower = a.GetBoneTransform(right ? HumanBodyBones.RightLowerArm : HumanBodyBones.LeftLowerArm);
+            var z = lower != null ? (hand.position - lower.position).normalized : hand.forward;
+            var y = Vector3.ProjectOnPlane(a.transform.forward, z).normalized;
+            var t = new GameObject(right ? CharacterGear.RightHand : CharacterGear.LeftHand).transform;
+            t.SetParent(hand, false);
+            t.SetPositionAndRotation(hand.position + z * 0.07f * a.transform.lossyScale.y, Quaternion.LookRotation(z, y));
+            return t;
         }
 
         /// <summary>A velocity as a word: forward, forward-left, left ...</summary>

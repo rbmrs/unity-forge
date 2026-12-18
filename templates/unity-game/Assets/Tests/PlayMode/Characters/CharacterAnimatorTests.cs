@@ -35,7 +35,12 @@ namespace __PROJECT__.Characters.Tests
         readonly List<GameObject> spawned = new List<GameObject>();
         readonly List<string> log = new List<string>();
 
-        [SetUp] public void Clock() => Time.captureDeltaTime = 1f / 60f;
+        [SetUp]
+        public void Clock()
+        {
+            Time.captureDeltaTime = 1f / 60f;
+            AudioListener.volume = 0f;   // a test run makes no sound (footstep and hit sounds a game hooks up)
+        }
 
         [TearDown]
         public void Clean()
@@ -116,6 +121,48 @@ namespace __PROJECT__.Characters.Tests
                 yield return Reach("Locomotion");
             }
             Debug.Log($"[characters] {path}: {string.Join(" > ", log)}");
+        }
+
+        [UnityTest]
+        public IEnumerator Held_prop_stays_in_the_hand([ValueSource(nameof(Prefabs))] string path)
+        {
+            yield return Spawn(path);
+            var gear = go.GetComponent<CharacterGear>();
+            var holster = gear != null ? new[] { CharacterGear.Holster, CharacterGear.Hidden, CharacterGear.Back, CharacterGear.Belt }
+                .Select(gear.Socket).FirstOrDefault(x => x != null && x.childCount > 0) : null;
+            if (gear == null || (gear.Held(CharacterGear.RightHand) == null && gear.Held(CharacterGear.LeftHand) == null
+                                 && (holster == null || holster.childCount == 0)))
+                Assert.Ignore("empty hands: nothing held");
+            var right = gear.Held(CharacterGear.LeftHand) == null;
+            var socket = gear.Socket(right ? CharacterGear.RightHand : CharacterGear.LeftHand);
+            var hand = animator.GetBoneTransform(right ? HumanBodyBones.RightHand : HumanBodyBones.LeftHand);
+            var tip = animator.GetBoneTransform(right ? HumanBodyBones.RightMiddleDistal : HumanBodyBones.LeftMiddleDistal);
+            var size = tip != null ? (animator.GetBoneTransform(right ? HumanBodyBones.RightMiddleProximal : HumanBodyBones.LeftMiddleProximal).position - hand.position).magnitude / 0.11f : 1f;
+            Transform Prop() => socket.childCount > 0 ? socket.GetChild(0) : holster != null && holster.childCount > 0 ? holster.GetChild(0) : null;
+            var prop = Prop();
+            Assert.NotNull(prop, "no prop on the hand socket or in the holster");
+            var inHand = false;
+            // walk, run, attack: the prop sits in the hand while it is used (from a holster too), the fingers round it
+            for (var f = 0; f < 180; f++)
+            {
+                character.Move(f < 60 ? character.SpeedOf("walk") : character.TopSpeed, Time.deltaTime);
+                if (f == 90) character.Attack();
+                yield return null;
+                var held = socket.childCount > 0;
+                Assert.IsTrue(held || (holster != null && holster.childCount > 0), $"{prop.name} is neither in the hand nor in its holster at frame {f}");
+                inHand |= held;
+                if (held && tip != null && gear.Gripping(right))
+                {
+                    Assert.Less(socket.GetChild(0).localPosition.magnitude, 0.001f, $"{prop.name} moved in the hand at frame {f}");
+                    Assert.Less(Vector3.ProjectOnPlane(tip.position - socket.position, socket.up).magnitude, 0.06f * size,
+                        $"the fingers left the grip at frame {f}");
+                }
+            }
+            Assert.IsTrue(inHand, $"{prop.name} never came to the hand through an attack");
+            gear.Drop(right ? CharacterGear.RightHand : CharacterGear.LeftHand);
+            if (holster != null) gear.Drop(holster.name);
+            yield return null;
+            Assert.IsNull(Prop(), "Drop left the prop on the character");
         }
 
         [UnityTest]
@@ -287,6 +334,7 @@ namespace __PROJECT__.Characters.Tests
             var arms = new[] { HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, HumanBodyBones.Spine, HumanBodyBones.Chest };
             var animB = b.GetComponent<Animator>();
             var walk = character.SpeedOf("walk") > 0f ? character.SpeedOf("walk") : character.TopSpeed;
+            character.moveWhileActing = true;   // the opt-out: the body keeps walking under the upper-body action
             // two bodies walk in step; one of them plays the action
             yield return Hold(1f, () => { character.Move(walk, Time.deltaTime); other.Move(walk, Time.deltaTime); });
             character.Trigger(trigger);
@@ -302,6 +350,144 @@ namespace __PROJECT__.Characters.Tests
             Debug.Log($"[characters] {path}: {trigger} on {animator.GetLayerName(action)} while walking: legs differ by {worstLeg:0.00} deg at most, arms and spine by {mostArm:0.0} deg");
             Assert.Less(worstLeg, 2f, $"{trigger} on {animator.GetLayerName(action)} moved the legs ({worstLeg:0.0} degrees): the mask does not hold them");
             Assert.Greater(mostArm, 10f, $"{trigger} on {animator.GetLayerName(action)} did not move the arms or the spine: the layer does not play");
+        }
+
+        [UnityTest]
+        public IEnumerator Action_roots_the_body([ValueSource(nameof(Prefabs))] string path)
+        {
+            yield return Spawn(path);
+            var trigger = ActionTrigger();
+            if (trigger == null) Assert.Ignore("this set has no action");
+            var feet = Feet(animator);
+            var walk = character.SpeedOf("walk") > 0f ? character.SpeedOf("walk") : character.TopSpeed;
+            var recovered = 0;
+            character.ActionRecovered += () => recovered++;
+            var v = Vector3.zero;
+            // the motor: it moves the body by what the bridge returns, as a game's does
+            void Step(bool ask) { v = character.Move(ask ? go.transform.forward * walk : Vector3.zero, Time.deltaTime); go.transform.position += v * Time.deltaTime; }
+            yield return Hold(0.5f, () => Step(false));
+            character.Trigger(trigger);
+            Assert.IsTrue(character.IsActing, $"{trigger}: IsActing is not true on the frame the action is asked");
+            // movement asked at once and held: before the recovery the body stays, its planted feet too
+            var root = go.transform.position;
+            var ground = feet.Length > 0 ? feet.Min(f => f.position.y) : 0f;
+            var last = feet.Select(f => f.position).ToArray();
+            float slide = 0f;
+            var frames = 0;
+            while (character.IsActing && !character.CanCancel && frames++ < 600)
+            {
+                Step(true);
+                yield return null;
+                for (var i = 0; i < feet.Length; i++)
+                {
+                    var p = feet[i].position;
+                    // planted: low and slow (a lunge's foot sweeping low over the ground is a step, not a slide)
+                    var step = Vector3.ProjectOnPlane(p - last[i], Vector3.up).magnitude;
+                    if (p.y < ground + 0.02f && last[i].y < ground + 0.02f && step < 0.5f * Time.deltaTime) slide += step;
+                    last[i] = p;
+                }
+            }
+            var moved = Vector3.ProjectOnPlane(go.transform.position - root, Vector3.up).magnitude;
+            Debug.Log($"[characters] {path}: {trigger} standing, movement asked through it: the root moved {moved * 100f:0.0} cm and the planted feet slid {slide * 100f:0.0} cm in {frames} frames before the recovery");
+            Assert.Less(frames, 600, $"{trigger}: the action never reached its recovery");
+            Assert.Less(moved, 0.01f, $"{trigger}: the body travelled {moved * 100f:0.0} cm before the action's recovery");
+            Assert.Less(slide, 0.03f, $"{trigger}: the planted feet slid {slide * 100f:0.0} cm over the ground during the action");
+            // in the recovery the held movement cancels it: the body walks away
+            for (var t = 0f; t < 3f && character.IsActing; t += Time.deltaTime) { Step(true); yield return null; }
+            Assert.IsFalse(character.IsActing, $"{trigger}: movement in the recovery did not cancel the action");
+            Assert.AreEqual(1, recovered, $"{trigger}: ActionRecovered fired {recovered} times");
+            yield return Hold(0.5f, () => Step(true));
+            Assert.Greater(Vector3.ProjectOnPlane(go.transform.position - root, Vector3.up).magnitude, 0.2f, "the body did not travel after the action");
+        }
+
+        [UnityTest]
+        public IEnumerator No_moonwalk([ValueSource(nameof(Prefabs))] string path)
+        {
+            yield return Spawn(path);
+            var trigger = ActionTrigger();
+            if (trigger == null) Assert.Ignore("this set has no action");
+            var walk = character.SpeedOf("walk") > 0f ? character.SpeedOf("walk") : character.TopSpeed;
+            var still = Enumerable.Range(1, animator.layerCount - 1).Where(l => animator.GetLayerName(l).EndsWith("Still")).ToArray();
+            // standing and moving: an action, movement asked through it, a walk away; the body travels only on walking legs
+            foreach (var moving in new[] { false, true })
+            {
+                go.transform.position = Vector3.zero;
+                yield return Hold(1f, () => go.transform.position += character.Move(moving ? go.transform.forward * walk : Vector3.zero, Time.deltaTime) * Time.deltaTime);
+                character.Trigger(trigger);
+                var start = go.transform.position;
+                float worst = 1f, travelled = 0f;
+                for (var t = 0f; t < 6f && travelled < 1f; t += Time.deltaTime)
+                {
+                    var v = character.Move(go.transform.forward * walk, Time.deltaTime);
+                    go.transform.position += v * Time.deltaTime;
+                    yield return null;
+                    if (v.magnitude <= 0.2f * go.transform.lossyScale.y) continue;
+                    var legs = LegsOnLocomotion(still);
+                    worst = Mathf.Min(worst, legs);
+                    Assert.GreaterOrEqual(legs, 0.9f, $"{(moving ? "moving" : "standing")}: the body travelled {v.magnitude:0.00} m/s {t:0.00} s after {trigger} on legs {legs * 100f:0} % locomotion: a moonwalk");
+                    travelled = Vector3.ProjectOnPlane(go.transform.position - start, Vector3.up).magnitude;
+                }
+                Debug.Log($"[characters] {path}: {trigger} {(moving ? "moving" : "standing")}: the legs {worst * 100f:0} % locomotion at worst while the body travelled; it walked {travelled:0.00} m");
+                Assert.Greater(travelled, 0.5f, $"{(moving ? "moving" : "standing")}: the body did not walk away after {trigger}");
+                yield return Hold(0.5f, () => character.Move(Vector3.zero, Time.deltaTime));
+                yield return Settle();
+            }
+        }
+
+        /// <summary>The attack, else the first one-shot that roots the body (a hit, an interaction).</summary>
+        string ActionTrigger() => character.Has("Attack") ? "Attack" : Triggers().FirstOrDefault(p => p.StartsWith("Hit") || p == "Interact" || p == "PickUp");
+
+        /// <summary>The share of the legs' pose the locomotion tree gives now (the base layer blending into or out of
+        /// Locomotion or Crouch, less what weighted full-body copies of action layers override).</summary>
+        float LegsOnLocomotion(int[] still)
+        {
+            bool Loco(AnimatorStateInfo i) => i.IsName("Locomotion") || i.IsName("Crouch");
+            var cur = animator.GetCurrentAnimatorStateInfo(0);
+            float w;
+            if (animator.IsInTransition(0))
+            {
+                var tr = animator.GetAnimatorTransitionInfo(0).normalizedTime;
+                w = (Loco(cur) ? 1f - tr : 0f) + (Loco(animator.GetNextAnimatorStateInfo(0)) ? tr : 0f);
+            }
+            else w = Loco(cur) ? 1f : 0f;
+            foreach (var l in still)
+            {
+                var over = animator.GetLayerWeight(l);
+                var c = animator.GetCurrentAnimatorStateInfo(l);
+                if (animator.IsInTransition(l))
+                {
+                    var tr = animator.GetAnimatorTransitionInfo(l).normalizedTime;
+                    over *= (c.IsName(CharacterAnimator.EmptyState) ? 0f : 1f - tr) + (animator.GetNextAnimatorStateInfo(l).IsName(CharacterAnimator.EmptyState) ? 0f : tr);
+                }
+                else if (c.IsName(CharacterAnimator.EmptyState)) over = 0f;
+                w *= 1f - Mathf.Clamp01(over);
+            }
+            return w;
+        }
+
+        [UnityTest]
+        public IEnumerator Turn_then_move_keeps_facing_and_travel_together([ValueSource(nameof(Prefabs))] string path)
+        {
+            yield return Spawn(path);
+            var speed = character.SpeedOf("walk") > 0f ? character.SpeedOf("walk") : character.TopSpeed;
+            float worst = 0f, travelled = 0f;
+            // ask for the way back, then to the right: the body turns first, then walks where it faces
+            foreach (var dir in new[] { Vector3.back, Vector3.right, Vector3.forward })
+                for (var t = 0f; t < 2.5f; t += Time.deltaTime)
+                {
+                    var v = character.TurnThenMove(dir * speed, Time.deltaTime, out var yaw);
+                    go.transform.Rotate(0f, yaw, 0f);
+                    go.transform.position += v * Time.deltaTime;
+                    if (v.magnitude > 0.05f)
+                    {
+                        worst = Mathf.Max(worst, Vector3.Angle(go.transform.forward, v));
+                        travelled += v.magnitude * Time.deltaTime;
+                    }
+                    yield return null;
+                }
+            Debug.Log($"[characters] {path}: TurnThenMove: facing and travel {worst:0} deg apart at most; travelled {travelled:0.0} m");
+            Assert.Greater(travelled, 1f, "TurnThenMove never let the body travel");
+            Assert.LessOrEqual(worst, character.moveAngle + 1f, $"the body travelled {worst:0} degrees off where it faced");
         }
 
         [UnityTest]

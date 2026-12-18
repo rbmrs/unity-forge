@@ -32,6 +32,8 @@ namespace __PROJECT__.EditorTools.Characters
             /// <summary>A mirrored slot's clip as authored, by the slot's key: what the measurement samples
             /// (SampleAnimation does not mirror) before it swaps left and right.</summary>
             public readonly Dictionary<string, AnimationClip> unmirrored = new Dictionary<string, AnimationClip>();
+            /// <summary>Each held prop's grip clip, by the prop's name.</summary>
+            public readonly Dictionary<string, AnimationClip> grips = new Dictionary<string, AnimationClip>();
         }
 
         /// <summary>What every spec together asks of one file.</summary>
@@ -122,6 +124,14 @@ namespace __PROJECT__.EditorTools.Characters
                     foreach (var e in s.events.Where(e => !string.IsNullOrEmpty(e.name)))
                         if (!clip.events.Any(x => x.name == e.name && Mathf.Abs(x.time - e.time) < 0.005f)) clip.events.Add(e);
                 }
+                // a held prop's grip: its clip comes in too (only its fingers are used, by CharacterGear)
+                foreach (var p in spec.props.Where(p => !string.IsNullOrEmpty(p.grip) && plans.ContainsKey(p.gripSource)))
+                {
+                    var plan = plans[p.gripSource];
+                    if (!plan.clips.Any(c => string.Equals(c.name, p.grip, StringComparison.OrdinalIgnoreCase)))
+                        plan.clips.Add(new ClipPlan { name = p.grip, take = p.grip, owner = $"{spec.name}.grip", loop = true, orientation = "original" });
+                    plan.hasClips = true;
+                }
             }
             return plans;
         }
@@ -172,6 +182,11 @@ namespace __PROJECT__.EditorTools.Characters
                     if (clip != null) result.clips[CharacterSpec.ClipKey(s)] = clip;
                     var authored = s.mirror ? clips.FirstOrDefault(c => string.Equals(c.name, s.clip, StringComparison.OrdinalIgnoreCase)) : null;
                     if (authored != null) result.unmirrored[CharacterSpec.ClipKey(s)] = authored;
+                }
+                foreach (var p in spec.props.Where(p => p.gripSource == path && !string.IsNullOrEmpty(p.grip)))
+                {
+                    var clip = clips.FirstOrDefault(c => string.Equals(c.name, p.grip, StringComparison.OrdinalIgnoreCase));
+                    if (clip != null) result.grips[p.name] = clip;
                 }
             }
             return result;
@@ -515,6 +530,38 @@ namespace __PROJECT__.EditorTools.Characters
 
             if (rule != null)
             {
+                if (rule.normalMap == "none") { Set(mat, (Texture)null, "_BumpMap"); Keyword(mat, "_NORMALMAP", false); }
+                else if (!string.IsNullOrEmpty(rule.normalMap))
+                {
+                    if (AssetImporter.GetAtPath(rule.normalMap) is TextureImporter nti && nti.textureType != TextureImporterType.NormalMap)
+                    {
+                        nti.textureType = TextureImporterType.NormalMap;
+                        nti.SaveAndReimport();
+                    }
+                    var ntex = AssetDatabase.LoadAssetAtPath<Texture>(rule.normalMap);
+                    if (ntex == null) throw new Exception($"restyle: no texture at {rule.normalMap}");
+                    Set(mat, ntex, "_BumpMap");
+                    if (mat.HasProperty("_BumpMap")) Keyword(mat, "_NORMALMAP", true);
+                }
+                if (!string.IsNullOrEmpty(rule.metallicMap))
+                {
+                    // R metallic, A smoothness: linear data, not a colour
+                    if (AssetImporter.GetAtPath(rule.metallicMap) is TextureImporter mti && mti.sRGBTexture)
+                    {
+                        mti.sRGBTexture = false;
+                        mti.SaveAndReimport();
+                    }
+                    var mtex = AssetDatabase.LoadAssetAtPath<Texture>(rule.metallicMap);
+                    if (mtex == null) throw new Exception($"restyle: no texture at {rule.metallicMap}");
+                    if (mat.HasProperty("_MetallicGlossMap"))
+                    {
+                        mat.SetTexture("_MetallicGlossMap", mtex);
+                        Keyword(mat, "_METALLICSPECGLOSSMAP", true);
+                        Set(mat, 1f, "_Metallic");
+                        if (mat.HasProperty("_SmoothnessTextureChannel")) mat.SetFloat("_SmoothnessTextureChannel", 0f);
+                        Set(mat, 1f, "_Smoothness");
+                    }
+                }
                 if (rule.baseMap == "none") Set(mat, (Texture)null, "_BaseMap", "_MainTex");
                 else if (!string.IsNullOrEmpty(rule.baseMap))
                 {
@@ -542,10 +589,12 @@ namespace __PROJECT__.EditorTools.Characters
                     mat.SetColor(c.name, Parse(c.value));
                 }
             }
+            // the art style's render pack (docs/art-styles/render-packs.md, "Integration contract"): kind unique
+            Render.RenderPack.Apply(mat);
             EditorUtility.SetDirty(mat);
             report.materials.Add(new MaterialReport
             {
-                slot = src.name, material = path, shader = shaderName, rule = rule != null ? rule.match : "",
+                slot = src.name, material = path, shader = mat.shader.name, rule = rule != null ? rule.match : "",
                 texture = Tex(mat, "_BaseMap", "_MainTex") != null,
             });
             return mat;

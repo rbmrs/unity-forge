@@ -35,6 +35,9 @@ A game made before the kit had `Scripts/forge.py` (it has `Scripts/*.ps1`), or w
 | `Assets/Characters/<Name>/<Name>.prefab` | the model (a prefab variant of it) + Animator + `CharacterAnimator` + restyled materials |
 | `Assets/Characters/<Name>/Materials/*.mat` | one material per material of the model |
 | `Logs/characters/<Name>.report.json`, `<Name>_strip*.png` | the report and the strips: base layer, `_move` (2D directions), `_<layer>` (not committed) |
+| `Logs/characters/<Name>_turnaround.png`, `<Name>_dress.png` | the idle pose from 8 sides in Unity; the dressed body in Blender (not committed) |
+| `Assets/Characters/<Name>/Outfit/` | the dressed body, its atlas and metallic map, the props, the recipe (references/outfits.md) |
+| `HandSocket_R`, `HandSocket_L` under the hand bones, `HolsterSocket_R` (right thigh) or `HolsterSocket_C` (chest, hidden), `CharacterGear` on the prefab | the held props, their rest and their grip pose; attack, shoot, reload and melee states carry the tag `Use` (references/outfits.md) |
 
 Commit the spec, controller, prefab, materials, the pack files and every `.meta` together.
 
@@ -108,7 +111,7 @@ The same in every genre. A controller holds only the parameters its set needs.
 | `Speed` | float | speed over the ground, m/s at prefab scale 1 | motor, through `Move` |
 | `MoveX`, `MoveZ` | float | velocity in the body's own axes (x right, z forward), with strafes | `Move(velocity, dt)`; `Move(speed)` sets z |
 | `Crouch` | bool | the Crouch tree | `Crouch = true` |
-| `TurnLeft`, `TurnRight` | trigger | turn in place from a standing Locomotion | `TurnInPlace(degrees)` |
+| `TurnLeft`, `TurnRight` | trigger | turn in place from a standing Locomotion | `TurnInPlace(degrees)`, `TurnThenMove` |
 | `MotionSpeed` | float, default 1 | playback rate of the locomotion state | `Move` (above the fastest clip) |
 | `Grounded` | bool, default true | on the ground | motor, through `SetGrounded` |
 | `VerticalSpeed` | float | m/s, up is positive | motor, through `SetGrounded` |
@@ -182,8 +185,43 @@ character.AnimEvent += name => ...;                    // "HitStart", "Contact",
 - **Turns.** `TurnInPlace(degrees)` keeps the angle asked: one clip's root rotation scaled (up to 1.5 times what the
   clip turns), or clips in a row; `TakeTurn` never hands the motor more than asked. A turn not taken (moving) is off.
 - **Root motion.** The bridge implements `OnAnimatorMove`: Unity never moves the body by itself. Only a turn clip
-  keeps root motion (its rotation), handed to the motor by `TakeTurn`.
+  keeps root motion (its rotation), handed to the motor by `TakeTurn`; an action clip's lunge, if it has one, by
+  `TakeLunge` (the kit's clips are in place: zero).
 - A gameplay assembly definition adds `<Project>.Characters` to its references.
+
+### Animation drives movement (actions, recovery, cancel, turning)
+
+The default: **while an action plays, the body does not travel**; it travels again on legs that walk. The motor
+moves the body by what `Move` (or `TurnThenMove`) returns, never by its own wish while `IsActing`.
+
+```csharp
+var v = character.Move(wish * speed, Time.deltaTime);          // returns the velocity to move by (0 while acting)
+controller.Move(v * Time.deltaTime);
+// or: turn first, then travel (turn clips when the angle is large and the body stands)
+var v = character.TurnThenMove(wish * speed, Time.deltaTime, out var yaw);
+transform.Rotate(0f, yaw, 0f);                                  // yaw includes the turn clips' rotation (no TakeTurn)
+controller.Move(v * Time.deltaTime);
+```
+
+| Member | What it is |
+|---|---|
+| `bool IsActing` (property; read it with `GetProperty`) | true from the frame an action is asked (attack, shot, reload, hit, death, interaction, pick-up) until the Animator has **left** it: the base layer's exit blend over and `Locomotion` (or `Crouch`) current, and a full-body copy of an action layer (`<Layer>Still`) back on `Empty`. An action on the masked upper-body layer fired while the body moves does not set it: the legs keep walking at the real speed. |
+| `bool CanCancel` (property) | true in the action's recovery: after its `HitEnd` or `ComboClose` event, or past `cancelAt` (0.7) of a clip without them. False while dead. |
+| `void CancelAction()` | ends the action with a `cancelBlend` (0.12 s) into `Locomotion` (or `Crouch`) and the action layers to `Empty`. `Move` calls it itself when a velocity is asked while `CanCancel`; before the recovery the input is held (Move returns 0), not travelled. |
+| `event Action ActionRecovered` | fires when `IsActing` turns false. |
+| `Vector3 Move(Vector3 velocity, float dt)`, `float Move(float speed, float dt)` | set Speed, MoveX, MoveZ, MotionSpeed from the velocity and **return the velocity to move the body by**: 0 while acting (or dead), back to the full value over `travelReturn` (0.12 s) after the action has recovered. |
+| `Vector3 TurnThenMove(Vector3 wanted, float dt, out float yaw, bool strafe = false)` | past `moveAngle` (40°) between facing and `wanted` it turns first and returns 0: with a turn clip (`TurnInPlace`) when the body stands and the angle is past the clip's threshold, else at `turnInPlaceRate` (540°/s); within it, it turns at `turnRate` (360°/s) while travelling, so facing and travel stay within 40°. `strafe` (a set with side clips): the body keeps facing and travels any way. Neither turns nor travels while acting. |
+| `bool TurnInPlace(float degrees)` | starts a turn clip (past `turnThreshold`, 45°, standing in Locomotion); returns true while a turn is under way. Call it every frame the motor wants to face elsewhere and turn the body by `TakeTurn` only. |
+| `bool IsTurning` (property) | a turn clip plays, or a turn asked still has degrees to give. |
+| `Vector3 TakeLunge()` | the action clip's own root motion since the last call (zero for in-place clips). |
+| `bool lockFeetWhileActing` (field, default true) | while a full-body action plays standing, a foot the clip keeps within 3 cm of the ground holds where it was planted (foot IK on the base layer and the full-body copies, weights fading over 0.1 s); a lifted foot steps freely. A standing jab's shuffle slid the feet 5.7 cm. |
+| `bool moveWhileActing` (field, default false) | the opt-out: the body travels whatever plays (an upper-body attack while running) and `Move` returns the velocity as given. |
+| `void BeforeAnimator(float dt)`, `void AfterAnimator()` | what `Update` and `LateUpdate` do; an edit-mode tool that steps the Animator calls them around `Animator.Update(dt)` (the gates do). |
+
+The state tags behind it (the builder writes them): `Use` (attack, shoot, reload, melee: a holstered prop comes to
+the hand), `Action` (hit, stagger, death, interact, pick-up, draw, holster). Gate C30 and the PlayMode tests
+`Action_roots_the_body` and `No_moonwalk` hold the contract: the body never travels faster than 0.2 m/s on legs that
+take less than 90 % of their pose from locomotion.
 
 ## A sample motor (third person; the game writes its own)
 
@@ -227,7 +265,7 @@ public class SampleMotor : MonoBehaviour               // on the player object; 
         body.Move((wish.normalized * speed + Vector3.up * vertical) * Time.deltaTime);
 
         var v = body.velocity;
-        character.Move(new Vector2(v.x, v.z).magnitude, Time.deltaTime);
+        character.Move(new Vector2(v.x, v.z).magnitude, Time.deltaTime);   // a real motor moves by what Move returns (above)
         character.SetGrounded(body.isGrounded, vertical);
         if (Mouse.current.leftButton.wasPressedThisFrame) character.Attack();
     }
@@ -320,7 +358,12 @@ speed) and each footstep names the lower foot; two bodies walking in step, one p
 same legs in world space (within 2°) while the arms differ; a standing action moves the hips or legs (the full-body
 layer) and that layer drops to 0 when the body moves; TurnInPlace(-60) and (180) turn the body that far (within 3°); a combo chains only inside
 its window and gives `HitStart`; a turn hands the motor about 90°; a turn asked while moving, an action fired again
-during itself, never plays later. A test that does not apply to a set (no strafes, no layer) is ignored.
+during itself, never plays later. Animation drives movement: an action asked while standing, with movement held all
+through it, does not move the root (under 1 cm) nor slide a planted foot (under 3 cm) before its recovery, then the
+held movement cancels it and the body walks away, `ActionRecovered` once (`Action_roots_the_body`); standing and
+moving, the body never travels faster than 0.2 m/s on legs under 90 % locomotion (`No_moonwalk`); `TurnThenMove`
+keeps facing and travel within `moveAngle`. Every test sets `AudioListener.volume = 0`. A test that does not apply
+to a set (no strafes, no layer) is ignored.
 
 ## Not built yet
 

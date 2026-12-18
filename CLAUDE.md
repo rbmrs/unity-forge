@@ -15,6 +15,10 @@ This repo is the kit, not a game. Games are created elsewhere (`$UNITY_FORGE_GAM
   Blender's own Python (numpy allowed); only `tools/blender/rigmap.py` keeps the 3.9 standard-library rule.
 - `tools/models.py` (stdlib) drives `tools/blender/model_*.py` in `blender -b`; the budget table lives in both
   `models.py` (BUDGETS) and `model_kit.py`: change both.
+- `tools/blender/model_sets.py` builds the setting kits (signature sets) the tracer's kit script uses.
+- `tools/blender/char_dress.py` dresses a character's body in its outfit (garments, the seeded `mcof` modelled parts).
+- Test games are silent: `m_DisableAudio: 1` in `ProjectSettings/AudioManager.asset`, and the PlayMode tests mute the
+  AudioListener.
 - `tools/blender/char_lite.py` builds a mobile game's lighter body (fingers merged, decimated to the budget).
 - `tools/blender/char_adapt.py` builds clips a pack lacks; the recipes for the default pack live in `tools/characters.py`
   (`PACKS['ual1']['build']`), built files are cached in `<cache>/characters/<key>-built/`.

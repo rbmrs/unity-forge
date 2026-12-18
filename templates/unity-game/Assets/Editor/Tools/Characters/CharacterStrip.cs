@@ -48,6 +48,7 @@ namespace __PROJECT__.EditorTools.Characters
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(spec.PrefabPath);
             if (prefab == null) throw new Exception($"no prefab at {spec.PrefabPath}");
             var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);   // the gear moves props
             go.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);   // the prefab keeps its own scale
             var animator = go.GetComponent<Animator>();
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
@@ -66,8 +67,10 @@ namespace __PROJECT__.EditorTools.Characters
                 copy.AddComponent<MeshRenderer>().sharedMaterials = skins[i].sharedMaterials;
                 skins[i].forceRenderingOff = true;
             }
+            var gear = go.GetComponentInChildren<__PROJECT__.Characters.CharacterGear>();
             void Bake()
             {
+                if (gear != null) gear.Sync(1f / 30f);   // LateUpdate does not run here: holster or hand, and the grip, before each picture
                 for (var i = 0; i < skins.Length; i++)
                 {
                     skins[i].BakeMesh(baked[i], true);
@@ -164,6 +167,7 @@ namespace __PROJECT__.EditorTools.Characters
                     report.strips.Add($"Logs/characters/{file}");
                 }
                 report.strip = report.strips.FirstOrDefault() ?? "";
+                Turnaround(spec, report, animator, cam, target, distance, side, Bake);
             }
             finally
             {
@@ -183,6 +187,57 @@ namespace __PROJECT__.EditorTools.Characters
                 unreached.Count > 0 ? $"the Animator did not reach {string.Join(", ", unreached)}"
                 : still.Count > 0 ? $"still in the rest pose: {string.Join(", ", still)}"
                 : $"{report.poses.Count} columns reached their state and differ from the rest pose by {report.poses.Min(p => p.picture) * 100f:0.0} % of the picture or more");
+        }
+
+        /// <summary>Logs/characters/<Name>_turnaround.png: the idle pose from eight sides (front, then every 45 degrees
+        /// to the right), larger tiles than the strip, to judge the outfit and what the hands hold.</summary>
+        static void Turnaround(CharacterSpec spec, CharacterReport report, Animator animator, Camera cam, Vector3 target, float distance, float side, Action bake)
+        {
+            const int T = 384, Views = 8;
+            animator.Rebind();
+            animator.Update(0f);
+            Advance(animator, 0.6f);
+            bake();
+            var rt = new RenderTexture(T, T * 2, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { antiAliasing = 4 };
+            var tile = new Texture2D(T, T * 2, TextureFormat.RGB24, false);
+            var was = (cam.transform.position, cam.transform.rotation, cam.fieldOfView);
+            var pixels = new Color32[T * Views * T * 2];
+            var active = RenderTexture.active;
+            try
+            {
+                cam.targetTexture = rt;
+                cam.fieldOfView = 24f;
+                var d = distance * 0.9f;
+                for (var v = 0; v < Views; v++)
+                {
+                    cam.transform.position = target + Quaternion.Euler(0f, v * 45f, 0f) * Vector3.forward * d + Vector3.up * side * 0.1f;
+                    cam.transform.LookAt(target);
+                    cam.Render();
+                    RenderTexture.active = rt;
+                    tile.ReadPixels(new Rect(0, 0, T, T * 2), 0, 0);
+                    tile.Apply();
+                    var px = tile.GetPixels32();
+                    for (var y = 0; y < T * 2; y++) Array.Copy(px, y * T, pixels, y * T * Views + v * T, T);
+                }
+                var image = new Texture2D(T * Views, T * 2, TextureFormat.RGBA32, false);
+                image.SetPixels32(pixels);
+                image.Apply();
+                var dir = Path.Combine(ForgeLog.ProjectRoot, "Logs", "characters");
+                Directory.CreateDirectory(dir);
+                File.WriteAllBytes(Path.Combine(dir, $"{spec.name}_turnaround.png"), image.EncodeToPNG());
+                UnityEngine.Object.DestroyImmediate(image);
+                report.strips.Add($"Logs/characters/{spec.name}_turnaround.png");
+            }
+            finally
+            {
+                cam.targetTexture = null;
+                RenderTexture.active = active;
+                cam.transform.SetPositionAndRotation(was.Item1, was.Item2);
+                cam.fieldOfView = was.Item3;
+                rt.Release();
+                UnityEngine.Object.DestroyImmediate(rt);
+                UnityEngine.Object.DestroyImmediate(tile);
+            }
         }
 
         static Color32[] Shoot(Camera cam, RenderTexture rt, Texture2D tile)

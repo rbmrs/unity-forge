@@ -15,6 +15,9 @@
 //                the bone's median step around it
 //   C23 slide    the bridge (CharacterAnimator.Move) drives the 1D or 2D tree at each child's place and between
 //                neighbours while the body moves at that velocity: a planted foot must stay where it landed
+//   C30 moonwalk the bridge drives an attack (standing and moving), movement asked during it and a walk away, the
+//                motor moving the body by what Move returns: no frame translates the body while its legs play anything
+//                but locomotion, and no planted foot slides
 //   C19a feet    each clip with footstep events is played through the Animator (its mirror applied): the foot an
 //                event names must be the one that just came down
 using System;
@@ -61,6 +64,21 @@ namespace __PROJECT__.EditorTools.Characters
         public const float LeadPhase = 0.1f;
         /// <summary>C16: adjacent children of a tree: the longer cycle is at most this many times the shorter.</summary>
         public const float CycleRatio = 2f;
+        /// <summary>C27: the share of the body seen from eight sides that may be bare skin (a dressed body shows its face
+        /// and hands; a bare base body is nearly all skin).</summary>
+        public const float BareSkinShare = 0.35f;
+        /// <summary>C28 ([P], cm and shares on a 1.80 m body, measured by char_dress.py over every clip played): a kept
+        /// body edge comes through the cloth by at most PokeCm (a vertex that slipped out from under its cloth face is
+        /// scored against the face it is nearest beside), a layer stays within FollowCm of where the body under it would
+        /// carry it, at most InsideShare of the layers' vertices go inside the body (creases), no layer is thinner than
+        /// ThickMm at rest, and cloth comes through cloth by at most LayersCm.</summary>
+        public const float PokeCm = 1.0f, FollowCm = 1.5f, InsideShare = 0.03f, ThickMm = 1.0f, LayersCm = 2.0f;
+        /// <summary>C29: each finger tip of a hand that holds a prop stays within this of the grip axis (a hand 11 cm from
+        /// wrist to middle knuckle; scaled with the hand), and the prop goes into the body by at most PropInsideCm.</summary>
+        public const float GripReachCm = 4.5f, PropInsideCm = 2.0f;
+        /// <summary>C30: the body may travel faster than MoonwalkSpeed (m/s, 1.80 m body) only while its legs take at
+        /// least LegsLocomotion of their pose from locomotion; a planted foot's contact slides at most MoonwalkSlideCm.</summary>
+        public const float MoonwalkSpeed = 0.2f, LegsLocomotion = 0.9f, MoonwalkSlideCm = 3.0f;
         /// <summary>C24: skinned renderers and materials on the prefab.</summary>
         public const int MaxSkins = 3, MaxMaterials = 3;
         const float Dt = 1f / 60f;
@@ -96,6 +114,7 @@ namespace __PROJECT__.EditorTools.Characters
 
         public static void Run()
         {
+            AudioListener.volume = 0f;   // the strips and gates step clips: a hooked-up footstep must stay silent
             var only = Environment.GetEnvironmentVariable("FORGE_CHARACTER");
             var names = string.IsNullOrEmpty(only) ? CharacterSpec.Names() : new List<string> { only };
             if (names.Count == 0)
@@ -275,7 +294,7 @@ namespace __PROJECT__.EditorTools.Characters
             var ctl = AssetDatabase.LoadAssetAtPath<AnimatorController>(spec.ControllerPath);
             if (prefab == null || ctl == null)
             {
-                foreach (var id in new[] { "C2", "C3", "C4", "C19a", "C19b", "C22", "C23", "C24" }) report.Skip(id, "-", $"no {(prefab == null ? spec.PrefabPath : spec.ControllerPath)}");
+                foreach (var id in new[] { "C2", "C3", "C4", "C19a", "C19b", "C22", "C23", "C24", "C27", "C28", "C29", "C30" }) report.Skip(id, "-", $"no {(prefab == null ? spec.PrefabPath : spec.ControllerPath)}");
                 stepped.Clear();
                 if (ctl != null) Lint(ctl, 1f, report);
                 return;
@@ -283,11 +302,15 @@ namespace __PROJECT__.EditorTools.Characters
             Budgets(prefab, report, options);
             Receivers(spec, imported, prefab, ctl, report);
             phase?.Invoke("gates: import settings, budgets, receivers");
+            Coverage(spec, prefab, report);
+            Deformation(spec, report);
+            Held(spec, imported, prefab, report);
+            phase?.Invoke("gates: outfit coverage, outfit deformation, held props");
             using (var body = new Body(spec, prefab, report))
             {
                 if (body.animator == null || body.animator.runtimeAnimatorController == null)
                 {
-                    foreach (var id in new[] { "C19a", "C22", "C23" }) report.Skip(id, "-", "the prefab has no Animator with a controller (see the prefab check)");
+                    foreach (var id in new[] { "C19a", "C22", "C23", "C30" }) report.Skip(id, "-", "the prefab has no Animator with a controller (see the prefab check)");
                     stepped.Clear();
                     Lint(ctl, 1f, report);
                     return;
@@ -300,6 +323,8 @@ namespace __PROJECT__.EditorTools.Characters
                 phase?.Invoke("gates: transition pops (every transition stepped), controller lint");
                 Slide(ctl, body, report);
                 phase?.Invoke("gates: foot slide while the bridge drives the trees");
+                Moonwalk(spec, body, report);
+                phase?.Invoke("gates: no moonwalk (an action, movement asked during it, a walk away)");
             }
         }
 
@@ -433,11 +458,17 @@ namespace __PROJECT__.EditorTools.Characters
                     if (held == 0) unweighted++;
                 }
             }
+            var props = prefab.GetComponentsInChildren<MeshFilter>(true).Where(f => f.sharedMesh != null).ToList();
+            var heldTris = 0L;
+            foreach (var f in props)
+                for (var i = 0; i < f.sharedMesh.subMeshCount; i++)
+                    if (f.sharedMesh.GetTopology(i) == MeshTopology.Triangles) heldTris += f.sharedMesh.GetIndexCount(i) / 3;
+            tris += heldTris;
             var tag = $"{o.platform} {o.cls}";
             var lighter = o.platform == "mobile" ? "on a mobile game `characters.py add` builds a lighter copy of a pack's body in Blender (decimated, finger bones merged into the hands; --class sets its budget)"
                 : "a lower-poly body (`add --character`), or LODs (meshes named _LOD1 ...)";
             report.Gate("C2", "triangles", tris <= o.Triangles, $"{tris}", $"<= {o.Triangles} ({tag})",
-                tris <= o.Triangles ? $"{skins.Count} skinned mesh(es), LOD0" : $"{skins.Count} skinned mesh(es), LOD0: too many for a {tag}. Fix: {lighter}; or the spec's \"class\" if this is not a {o.cls}");
+                tris <= o.Triangles ? $"{skins.Count} skinned mesh(es), LOD0" + (heldTris > 0 ? $", held props {heldTris}" : "") : $"{skins.Count} skinned mesh(es), LOD0: too many for a {tag}. Fix: {lighter}; or the spec's \"class\" if this is not a {o.cls}");
             report.Gate("C3", "bones", bones.Count <= o.Bones, $"{bones.Count} bones hold weight", $"<= {o.Bones} ({tag})",
                 bones.Count <= o.Bones ? "" : $"Fix: merge the finger bones into the hands ({lighter}), or a rig with fewer bones");
             var quality = QualitySettings.skinWeights;
@@ -449,6 +480,320 @@ namespace __PROJECT__.EditorTools.Characters
             report.Gate("C24", "renderers", fits, $"{skins.Count} skinned renderer(s), {materials} material(s)",
                 $"1 to {MaxSkins} skinned renderers, <= {MaxMaterials} materials", string.Join(", ", skins.Select(r => r.name))
                 + (fits ? "" : ". Fix: join the meshes and their materials in Blender (one atlas), or a body made as one mesh"));
+        }
+
+        // --- C27, C28, C29: the outfit and what the hands hold -----------------------------------------------------
+
+        /// <summary>C27: no bare base body. The prefab in its idle pose is seen from eight sides by a grid of rays; the
+        /// share of the hits that land on a skin material (the spec's outfit record names them) must stay under
+        /// BareSkinShare, and a pack's body must wear an outfit.</summary>
+        static void Coverage(CharacterSpec spec, GameObject prefab, CharacterReport report)
+        {
+            var o = spec.outfit;
+            if (o == null) { report.Skip("C27", "dressed", "no outfit record in the spec: a model the game made itself (or a spec from before outfits)"); return; }
+            const int Layer = 31;
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);   // the gear moves props
+            var made = new List<UnityEngine.Object> { go };
+            try
+            {
+                go.transform.SetPositionAndRotation(new Vector3(0f, -1000f, 0f), Quaternion.identity);   // away from anything in the scene
+                var animator = go.GetComponentInChildren<Animator>();
+                if (animator != null && animator.runtimeAnimatorController != null)
+                {
+                    animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                    animator.Rebind();
+                    animator.Update(0f);
+                    for (var i = 0; i < 30; i++) animator.Update(1f / 30f);
+                    go.GetComponentInChildren<CharacterGear>()?.Sync(1f);
+                }
+                var skin = new Dictionary<Collider, bool>();
+                var box = new Bounds();
+                var first = true;
+                void Add(Mesh mesh, Transform at, Material[] mats)
+                {
+                    for (var sub = 0; sub < mesh.subMeshCount; sub++)
+                    {
+                        var part = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32, vertices = mesh.vertices };
+                        part.SetTriangles(mesh.GetTriangles(sub), 0);
+                        made.Add(part);
+                        var holder = new GameObject("C27") { layer = Layer };
+                        made.Add(holder);
+                        holder.transform.SetPositionAndRotation(at.position, at.rotation);
+                        holder.transform.localScale = at == null ? Vector3.one : Vector3.one;
+                        var mc = holder.AddComponent<MeshCollider>();
+                        mc.sharedMesh = part;
+                        var name = sub < mats.Length && mats[sub] != null ? mats[sub].name : "";
+                        skin[mc] = o.skinMaterials.Any(x => x == "*" || name.IndexOf(x, StringComparison.OrdinalIgnoreCase) >= 0);
+                        if (first) { box = mc.bounds; first = false; } else box.Encapsulate(mc.bounds);
+                    }
+                }
+                foreach (var r in go.GetComponentsInChildren<SkinnedMeshRenderer>())
+                {
+                    var baked = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+                    r.BakeMesh(baked, true);
+                    made.Add(baked);
+                    Add(baked, r.transform, r.sharedMaterials);
+                }
+                foreach (var f in go.GetComponentsInChildren<MeshFilter>())
+                    if (f.sharedMesh != null && f.GetComponent<MeshRenderer>() != null)
+                    {
+                        var copy = UnityEngine.Object.Instantiate(f.sharedMesh);
+                        var v = copy.vertices;
+                        for (var i = 0; i < v.Length; i++) v[i] = Vector3.Scale(v[i], f.transform.lossyScale);
+                        copy.vertices = v;
+                        made.Add(copy);
+                        Add(copy, f.transform, f.GetComponent<MeshRenderer>().sharedMaterials);
+                    }
+                Physics.SyncTransforms();
+                int hits = 0, bare = 0;
+                var radius = box.extents.magnitude;
+                const int Grid = 64;
+                for (var view = 0; view < 8; view++)
+                {
+                    var look = Quaternion.Euler(12f, view * 45f, 0f);
+                    var dir = look * Vector3.forward;
+                    var right = look * Vector3.right;
+                    var up = look * Vector3.up;
+                    for (var gy = 0; gy < Grid * 2; gy++)
+                        for (var gx = 0; gx < Grid; gx++)
+                        {
+                            var from = box.center - dir * radius * 2f + right * ((gx + 0.5f) / Grid - 0.5f) * 2f * radius * 0.6f
+                                       + up * ((gy + 0.5f) / (Grid * 2) - 0.5f) * 2f * radius;
+                            var all = Physics.RaycastAll(from, dir, radius * 4f, 1 << Layer);
+                            var best = all.Where(h => skin.ContainsKey(h.collider)).OrderBy(h => h.distance).FirstOrDefault();
+                            if (best.collider == null) continue;
+                            hits++;
+                            if (skin[best.collider]) bare++;
+                        }
+                }
+                var share = hits > 0 ? (float)bare / hits : 1f;
+                var none = o.preset == "none";
+                report.Gate("C27", "dressed", !none && share <= BareSkinShare,
+                    $"{share * 100f:0} % of the body seen from 8 sides is bare skin" + (none ? " (outfit: none)" : $" (outfit: {o.preset})"),
+                    $"<= {BareSkinShare * 100f:0} %, and a pack's base body wears an outfit",
+                    none ? "the bare base body reads as a mannequin. Fix: characters.py add <game> --force (it dresses the body from the art style), or --outfit <theme>"
+                    : share <= BareSkinShare ? $"{hits} rays hit; skin materials: {string.Join(", ", o.skinMaterials)}"
+                    : "Fix: a fuller outfit (characters.py add --outfit <theme>), or restyle covers nothing: the outfit must cover the body");
+            }
+            finally
+            {
+                foreach (var x in made) if (x != null) UnityEngine.Object.DestroyImmediate(x);
+            }
+        }
+
+        /// <summary>C28: the outfit deforms cleanly. char_dress.py posed the whole body beside the outfit in every clip
+        /// the slots play (linear blend skinning, as Unity plays it) and recorded each measure; the limits are here.</summary>
+        static void Deformation(CharacterSpec spec, CharacterReport report)
+        {
+            var o = spec.outfit;
+            if (o == null || o.preset == "none") { report.Skip("C28", "outfit deforms", o == null ? "no outfit record" : "no outfit"); return; }
+            if (o.pokeWorstCm < 0f || o.followCm < 0f)
+            {
+                report.Gate("C28", "outfit deforms", false, "not checked", "char_dress.py's check on every clip played",
+                    "the dress step did not run its check (or ran an older one). Fix: characters.py add <game> --force with Blender installed");
+                return;
+            }
+            var played = spec.AllSlots().Select(x => x.clip).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var missing = played.Where(c => !o.pokeClips.Contains(c, StringComparer.OrdinalIgnoreCase)).ToList();
+            var bad = new List<string>();
+            if (o.pokeWorstCm > PokeCm) bad.Add($"body through cloth {o.pokeWorstCm:0.00} cm");
+            if (o.followCm > FollowCm) bad.Add($"a layer leaves the body under it by {o.followCm:0.0} cm (weights that do not follow the body)");
+            if (o.insideShare > InsideShare) bad.Add($"{o.insideShare * 100f:0.0} % of the layers inside the body");
+            if (o.thickMm < ThickMm) bad.Add($"a layer {o.thickMm:0.0} mm off the body at rest");
+            if (o.pokeLayersCm > LayersCm) bad.Add($"cloth through cloth {o.pokeLayersCm:0.0} cm");
+            var ok = bad.Count == 0 && missing.Count == 0;
+            report.Gate("C28", "outfit deforms", ok,
+                $"body through cloth {o.pokeWorstCm:0.00} cm" + (o.pokeRegions.Length > 0 ? $" ({string.Join(", ", o.pokeRegions)})" : "")
+                + $" (edge slipped out {o.pokeLost * 100f:0.0} %, scored), follows its body to {o.followCm:0.00} cm, {o.insideShare * 100f:0.0} % inside the body, "
+                + $"thinnest {o.thickMm:0.0} mm, cloth through cloth {o.pokeLayersCm:0.00} cm; {o.pokeClips.Length} clips",
+                $"<= {PokeCm} cm, <= {FollowCm} cm, <= {InsideShare * 100f:0} %, >= {ThickMm} mm, <= {LayersCm} cm; every clip played checked",
+                missing.Count > 0 ? $"not checked on {string.Join(", ", missing)} (a slot's clip changed after the dress step). Fix: characters.py add <game> --force"
+                : ok ? "char_dress.py: the whole body posed beside the outfit in every clip played"
+                : $"{string.Join("; ", bad)}. Fix: another cut (characters.py add --outfit <theme>), or the layer's weights and offset in char_dress.py");
+        }
+
+        /// <summary>C29: each held prop sits on its socket (a hand, or its holster) under the right bone (fixed). Through
+        /// every slot's clip, sampled with the prop in the hand and the grip applied: each finger tip closes round the
+        /// grip axis, and the prop does not go into the body ([P]). A body with finger bones must have a grip pose.</summary>
+        static void Held(CharacterSpec spec, CharacterImport.Result imported, GameObject prefab, CharacterReport report)
+        {
+            if (spec.props.Length == 0) { report.Skip("C29", "held props", "empty hands (the attack is unarmed)"); return; }
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);   // the gear moves props
+            try
+            {
+                var animator = go.GetComponentInChildren<Animator>();
+                var gear = go.GetComponentInChildren<CharacterGear>();
+                foreach (var p in spec.props)
+                {
+                    var hand = animator != null && animator.isHuman ? animator.GetBoneTransform(p.Right ? HumanBodyBones.RightHand : HumanBodyBones.LeftHand) : null;
+                    var socket = gear != null ? gear.Socket(p.socket) : null;
+                    var home = gear != null ? gear.Socket(p.Home) : null;
+                    var homeBone = animator == null ? null
+                        : p.holster == "hip" ? animator.GetBoneTransform(HumanBodyBones.RightUpperLeg)
+                        : p.holster == "chest" || p.holster == "back" ? (animator.GetBoneTransform(HumanBodyBones.UpperChest) ?? animator.GetBoneTransform(HumanBodyBones.Chest))
+                        : p.holster == "belt" ? animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg) : hand;
+                    var on = hand != null && socket != null && socket.parent == hand && home != null && home.parent == homeBone && home.childCount > 0;
+                    report.Fixed("C29a", $"{p.name} on its socket", on, on ? $"{home.GetChild(0).name} on {home.name} under {homeBone.name}" + (p.Holstered ? $", drawn to {socket.name}" : "") : "not on its socket",
+                        "the prop under its socket under its bone", on ? "" : "Fix: characters.py build (the prefab gets its sockets and props from the spec's \"props\")");
+                    if (!on) continue;
+                    gear.Draw();
+                    var prop = socket.GetChild(0);
+                    foreach (var r in prop.GetComponentsInChildren<Renderer>(true)) r.enabled = true;
+                    var tips = new List<(string name, Transform t)>();
+                    foreach (var f in new[] { "Index", "Middle", "Ring", "Little" })
+                    {
+                        var t = animator.GetBoneTransform((HumanBodyBones)Enum.Parse(typeof(HumanBodyBones), (p.Right ? "Right" : "Left") + f + "Distal"));
+                        if (t != null) tips.Add((f, t));
+                    }
+                    var middle = animator.GetBoneTransform(p.Right ? HumanBodyBones.RightMiddleProximal : HumanBodyBones.LeftMiddleProximal);
+                    var hasFingers = tips.Count >= 3 && middle != null;
+                    if (hasFingers && !gear.HasGrip(p.Right))
+                    {
+                        report.Gate("C29", $"{p.name} gripped", false, "no grip pose", "a body with finger bones holds its prop with a grip pose",
+                            $"the fingers stay open round {p.name}. Fix: a grip clip in the spec's prop (\"grip\", \"gripSource\"), then characters.py build");
+                        continue;
+                    }
+                    var size = hasFingers ? (middle.position - hand.position).magnitude / 0.11f : 1f;
+                    var limit = GripReachCm / 100f * size;
+                    var localAt = hand.InverseTransformPoint(socket.position);
+                    var reach = new Dictionary<string, float>();
+                    float drift = 0f, inside = 0f;
+                    string insideClip = "", reachClip = "";
+                    // the body and the outfit, less the hand that holds (its fingers close round the grip)
+                    var skins = go.GetComponentsInChildren<SkinnedMeshRenderer>().Where(r => r.sharedMesh != null).ToList();
+                    var handBones = new HashSet<Transform>(hand.GetComponentsInChildren<Transform>());
+                    var keepVerts = skins.Select(r =>
+                    {
+                        var bw = r.sharedMesh.boneWeights;
+                        return bw.Select(w => w.boneIndex0 >= 0 && w.boneIndex0 < r.bones.Length && !handBones.Contains(r.bones[w.boneIndex0])).ToArray();
+                    }).ToList();
+                    var propMesh = prop.GetComponentInChildren<MeshFilter>()?.sharedMesh;
+                    var propVerts = propMesh != null ? propMesh.vertices : new Vector3[0];
+                    var propT = prop.GetComponentInChildren<MeshFilter>()?.transform;
+                    var baked = new Mesh();
+                    var gun = p.kind == "pistol" || p.kind == "rifle";
+                    // a holstered prop is in the hand only in the states it is used in (attack, shoot, reload)
+                    var clips = spec.slots.Where(x => imported.clips.ContainsKey(x.id)
+                                                      && (!p.Holstered || x.id.StartsWith("attack", StringComparison.Ordinal) || x.id == "shoot" || x.id == "reload" || x.id == "melee"))
+                        .Select(x => imported.clips[x.id]).Distinct().ToList();
+                    foreach (var clip in clips)
+                        for (var k = 0; k < 5; k++)
+                        {
+                            clip.SampleAnimation(go, clip.length * k / 4f);
+                            gear.ApplyGrip();
+                            foreach (var (name, t) in tips)
+                            {
+                                if (!hasFingers || !gear.Gripping(p.Right)) break;
+                                var tip = t.position + (t.position - t.parent.position) * 0.6f;
+                                var dd = Vector3.ProjectOnPlane(tip - socket.position, socket.up).magnitude;
+                                var lim = limit;
+                                // a gun's index lies along the frame, off the trigger: it is held to the frame's line
+                                if (name == "Index" && gun)
+                                    dd = Mathf.Min(dd, Vector3.Cross(tip - (socket.position + socket.up * 0.06f * size), socket.forward).magnitude);
+                                if (!reach.ContainsKey(name) || dd / lim > reach[name]) { reach[name] = dd / lim; if (dd > lim) reachClip = clip.name; }
+                            }
+                            drift = Mathf.Max(drift, (hand.InverseTransformPoint(socket.position) - localAt).magnitude * hand.lossyScale.x);
+                            // the prop into the body: each prop vertex against the nearest body vertex and its normal
+                            if (propT != null && k % 2 == 0)
+                                for (var si = 0; si < skins.Count; si++)
+                                {
+                                    skins[si].BakeMesh(baked, true);
+                                    var bv = baked.vertices;
+                                    var bn = baked.normals;
+                                    var tr = skins[si].transform;
+                                    for (var pi = 0; pi < propVerts.Length; pi += 2)
+                                    {
+                                        var pw = propT.TransformPoint(propVerts[pi]);
+                                        var pl = tr.InverseTransformPoint(pw);
+                                        float best = float.MaxValue; var bi = -1;
+                                        for (var vi = 0; vi < bv.Length; vi++)
+                                        {
+                                            if (!keepVerts[si][vi]) continue;
+                                            var d2 = (bv[vi] - pl).sqrMagnitude;
+                                            if (d2 < best) { best = d2; bi = vi; }
+                                        }
+                                        if (bi < 0 || best > 0.0025f) continue;
+                                        var depth = -Vector3.Dot(pl - bv[bi], bn[bi]);
+                                        if (depth > inside) { inside = depth; insideClip = clip.name; }
+                                    }
+                                }
+                        }
+                    // put away (a holster, the back, the belt): in every other clip the prop must stay out of the body too
+                    // (nothing left out: no hand holds it)
+                    float away = 0f;
+                    string awayClip = "";
+                    // (out of sight in HolsterSocket_C: nothing to see). The arms are left out: an arm swung past a holster
+                    // or a crouch's arm by a tool on the belt brushes it, as one does; the body, the legs and the head
+                    // must not take it in.
+                    var others = p.Holstered && p.holster != "chest" ? spec.slots.Where(x => imported.clips.ContainsKey(x.id)).Select(x => imported.clips[x.id]).Distinct().Where(c => !clips.Contains(c)).ToList() : new List<AnimationClip>();
+                    var forearms = new HashSet<Transform>(new[] { HumanBodyBones.LeftUpperArm, HumanBodyBones.RightUpperArm }
+                        .Select(animator.GetBoneTransform).Where(t => t != null).SelectMany(t => t.GetComponentsInChildren<Transform>()));
+                    // and the holster's own leather round it (the outfit within 8 cm of the rest socket as the prefab stands)
+                    var bound = new Mesh();
+                    var awayVerts = skins.Select(r =>
+                    {
+                        r.BakeMesh(bound, true);
+                        var bv0 = bound.vertices;
+                        var sock = home != null ? r.transform.InverseTransformPoint(home.position) : Vector3.positiveInfinity;
+                        var bw = r.sharedMesh.boneWeights;
+                        return Enumerable.Range(0, bw.Length).Select(i => bw[i].boneIndex0 >= 0 && bw[i].boneIndex0 < r.bones.Length && !forearms.Contains(r.bones[bw[i].boneIndex0])
+                            && !(p.holster == "hip" && i < bv0.Length && (bv0[i] - sock).magnitude < 0.08f)).ToArray();
+                    }).ToList();
+                    UnityEngine.Object.DestroyImmediate(bound);
+                    if (others.Count > 0 && propT != null && home != null)
+                    {
+                        prop.SetParent(home, false);
+                        prop.localPosition = Vector3.zero;
+                        prop.localRotation = Quaternion.identity;
+                        foreach (var clip in others)
+                            for (var k = 0; k < 5; k++)
+                            {
+                                clip.SampleAnimation(go, clip.length * k / 4f);
+                                for (var si = 0; si < skins.Count; si++)
+                                {
+                                    skins[si].BakeMesh(baked, true);
+                                    var bv = baked.vertices;
+                                    var bn = baked.normals;
+                                    var tr = skins[si].transform;
+                                    for (var pi = 0; pi < propVerts.Length; pi += 2)
+                                    {
+                                        var pl = tr.InverseTransformPoint(propT.TransformPoint(propVerts[pi]));
+                                        float best = float.MaxValue; var bi = -1;
+                                        for (var vi = 0; vi < bv.Length; vi++)
+                                        {
+                                            if (!awayVerts[si][vi]) continue;
+                                            var d2 = (bv[vi] - pl).sqrMagnitude;
+                                            if (d2 < best) { best = d2; bi = vi; }
+                                        }
+                                        // within 3 cm of a body vertex: 5 cm off a curved surface (a buttock beside a
+                                        // sword's tip) its tangent plane put an outside point 4 cm "in"
+                                        if (bi < 0 || best > 0.0009f) continue;
+                                        var depth = -Vector3.Dot(pl - bv[bi], bn[bi]);
+                                        if (depth > away)
+                                        {
+                                            away = depth;
+                                            var bw0 = skins[si].sharedMesh.boneWeights[bi].boneIndex0;
+                                            awayClip = $"{clip.name}, {skins[si].name} on {(bw0 >= 0 && bw0 < skins[si].bones.Length ? skins[si].bones[bw0].name : "?")}";
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                    UnityEngine.Object.DestroyImmediate(baked);
+                    var worstTip = reach.Count > 0 ? reach.OrderByDescending(x => x.Value).First() : new KeyValuePair<string, float>("-", 0f);
+                    var gripOk = reach.Values.All(v => v <= 1f);
+                    var ok = gripOk && drift < 0.005f && inside * 100f <= PropInsideCm && away * 100f <= PropInsideCm;
+                    report.Gate("C29", $"{p.name} gripped", ok,
+                        (hasFingers ? $"each finger tip within its reach: worst {worstTip.Key} at {worstTip.Value * 100f:0} % of it" + (gripOk ? "" : $" ({reachClip})") : "no finger bones: the prop rides on the hand socket")
+                        + $"; the prop {inside * 100f:0.0} cm into the body at worst" + (inside > 0f ? $" ({insideClip})" : "") + $"; {clips.Count} clips x 5"
+                        + (others.Count > 0 ? $"; put away on {home.name}: {away * 100f:0.0} cm into the body at worst" + (away > 0f ? $" ({awayClip})" : "") + $", {others.Count} clips x 5" : ""),
+                        $"each tip <= {limit * 100f:0.0} cm from the grip axis (a gun's index from its frame), the socket fixed on the hand, <= {PropInsideCm} cm into the body",
+                        ok ? $"the fingers hold the pose of {p.grip}" : "Fix: another grip clip in the spec's prop (\"grip\"), or the socket's place (CharacterAnimatorBuilder.Fist), or a shorter prop");
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
         }
 
         // --- C19b: every animation event has a receiver on the Animator's object --------------------------------------
@@ -554,6 +899,14 @@ namespace __PROJECT__.EditorTools.Characters
             /// it moves, over stillFade seconds (the bridge's Update does this in play), then the Animator.</summary>
             public void Step()
             {
+                if (bridge != null)
+                {
+                    // the bridge's own before and after (its Update and LateUpdate in play): still layers, IsActing
+                    bridge.BeforeAnimator(Dt);
+                    animator.Update(Dt);
+                    bridge.AfterAnimator();
+                    return;
+                }
                 if (still.Length > 0)
                 {
                     var target = Has("Speed") && animator.GetFloat("Speed") < 0.1f ? 1f : 0f;
@@ -912,6 +1265,119 @@ namespace __PROJECT__.EditorTools.Characters
                 }
             }
             return row;
+        }
+
+        // --- C30: no moonwalk ---------------------------------------------------------------------------------------------
+
+        /// <summary>C30: the body never travels on legs that do not walk. The bridge drives an action (the attack, else the
+        /// first one-shot that roots the body), standing and while moving at walk speed; movement is asked all through it
+        /// (from 0.25 s in, standing) and the motor moves the body by what Move returns, as a game's does. On every frame
+        /// the body travels faster than MoonwalkSpeed, the legs must take at least LegsLocomotion of their pose from the
+        /// locomotion tree (the base layer's blend, less what a full-body copy of an action layer overrides); a contact
+        /// of a planted foot must not slide more than MoonwalkSlideCm. And the body must walk away within 4 s.</summary>
+        static void Moonwalk(CharacterSpec spec, Body body, CharacterReport report)
+        {
+            if (body.bridge == null) { report.Skip("C30", "no moonwalk", "no CharacterAnimator bridge on the prefab"); return; }
+            var a = body.animator;
+            var trigger = body.Has("Attack") ? "Attack" : spec.slots.Where(x => CharacterAnimatorBuilder.IsActingSlot(x.id) && !x.id.StartsWith("death", StringComparison.Ordinal))
+                .Select(CharacterSpec.ParameterOf).FirstOrDefault(body.Has);
+            if (trigger == null) { report.Skip("C30", "no moonwalk", "no action in the set"); return; }
+            var walk = report.slots.Where(r => r.wire == "locomotion" && r.speed > 0f).OrderBy(r => r.speed).Select(r => r.speed).FirstOrDefault();
+            if (walk <= 0f) { report.Skip("C30", "no moonwalk", "no measured walk speed"); return; }
+            float worstSpeed = 0f, worstLegs = 1f, worstSlide = 0f;
+            var bad = new List<string>();
+            foreach (var moving in new[] { false, true })
+            {
+                body.Reset();
+                body.bridge.ResetTriggers();
+                var want = Vector3.forward * walk * body.scale;
+                var asked = false;
+                var feet = body.feet;
+                var low = feet.Select(_ => float.MaxValue).ToArray();
+                var start = new Vector3?[feet.Length];
+                var run = new int[feet.Length];
+                Vector3 Step(bool ask)
+                {
+                    var v = body.bridge.Move(ask ? want : Vector3.zero, Dt);
+                    body.motor.transform.position += v * Dt;
+                    body.Step();
+                    return v;
+                }
+                for (var t = 0f; t < 1f; t += Dt) Step(moving);
+                for (var i = 0; i < feet.Length; i++) low[i] = feet[i].position.y;
+                var prev = feet.Select(f => f.position).ToArray();
+                body.bridge.Trigger(trigger);
+                var walked = 0f;
+                for (var t = 0f; t < 6f; t += Dt)
+                {
+                    asked |= moving || t >= 0.25f;
+                    var before = body.motor.transform.position;
+                    var v = Step(asked);
+                    var speed = v.magnitude / body.scale;
+                    var legs = Legs(a, body.still);
+                    if (speed > MoonwalkSpeed)
+                    {
+                        worstLegs = Mathf.Min(worstLegs, legs);
+                        if (legs < LegsLocomotion && bad.Count < 3) bad.Add($"{(moving ? "moving" : "standing")}: {speed:0.00} m/s at {t:0.00} s on legs {legs * 100f:0} % locomotion");
+                    }
+                    worstSpeed = Mathf.Max(worstSpeed, legs < LegsLocomotion ? speed : 0f);
+                    // a planted foot (C23's rule): low and slower over the ground than PlantedSpeed of the walk; 3 frames
+                    // or more in a row are a contact, and its drift from where it began is the slide
+                    for (var i = 0; i < feet.Length; i++)
+                    {
+                        var p = feet[i].position;
+                        low[i] = Mathf.Min(low[i], p.y);
+                        var step = Vector3.ProjectOnPlane(p - prev[i], Vector3.up).magnitude / body.scale / Dt;
+                        prev[i] = p;
+                        if (p.y < low[i] + 0.02f * body.scale && step < PlantedSpeed * walk)
+                        {
+                            if (start[i] == null) start[i] = p;
+                            run[i]++;
+                            if (run[i] >= 3) worstSlide = Mathf.Max(worstSlide, Vector3.ProjectOnPlane(p - start[i].Value, Vector3.up).magnitude / body.scale * 100f);
+                        }
+                        else { start[i] = null; run[i] = 0; }
+                    }
+                    if (!body.bridge.IsActing && t > 0.5f) walked += Vector3.ProjectOnPlane(body.motor.transform.position - before, Vector3.up).magnitude / body.scale;
+                    if (walked > 0.5f) break;
+                }
+                if (walked <= 0.5f && bad.Count < 3) bad.Add($"{(moving ? "moving" : "standing")}: the body did not walk away within 6 s ({walked:0.00} m)");
+            }
+            var ok = bad.Count == 0 && worstSlide <= MoonwalkSlideCm * body.size;
+            report.Gate("C30", "no moonwalk", ok,
+                $"{trigger} standing and moving, movement asked through it: legs {worstLegs * 100f:0} % locomotion at worst while the body travels; planted feet slide {worstSlide:0.0} cm at most"
+                + (bad.Count > 0 ? $" ({string.Join("; ", bad)})" : ""),
+                $"travel above {MoonwalkSpeed} m/s only on legs >= {LegsLocomotion * 100f:0} % locomotion; a planted foot <= {MoonwalkSlideCm * body.size:0.0} cm; walks away",
+                ok ? "Move returns 0 while IsActing; a cancel blends into locomotion first" : "Fix: CharacterAnimator (IsActing, CanCancel, Cancel) or the action's exit transition (CharacterAnimatorBuilder)");
+        }
+
+        /// <summary>The share of the legs' pose the locomotion tree gives now: the base layer's weight on Locomotion or
+        /// Crouch (blending into or out of it), less what weighted full-body copies of action layers override.</summary>
+        static float Legs(Animator a, int[] still)
+        {
+            bool Loco(AnimatorStateInfo i) => i.IsName("Locomotion") || i.IsName("Crouch");
+            var cur = a.GetCurrentAnimatorStateInfo(0);
+            float w;
+            if (a.IsInTransition(0))
+            {
+                var tr = a.GetAnimatorTransitionInfo(0).normalizedTime;
+                var next = a.GetNextAnimatorStateInfo(0);
+                w = (Loco(cur) ? 1f - tr : 0f) + (Loco(next) ? tr : 0f);
+            }
+            else w = Loco(cur) ? 1f : 0f;
+            foreach (var l in still)
+            {
+                var c = a.GetCurrentAnimatorStateInfo(l);
+                var over = a.GetLayerWeight(l);
+                if (a.IsInTransition(l))
+                {
+                    var tr = a.GetAnimatorTransitionInfo(l).normalizedTime;
+                    var n = a.GetNextAnimatorStateInfo(l);
+                    over *= (c.IsName(CharacterAnimator.EmptyState) ? 0f : 1f - tr) + (n.IsName(CharacterAnimator.EmptyState) ? 0f : tr);
+                }
+                else if (c.IsName(CharacterAnimator.EmptyState)) over = 0f;
+                w *= 1f - Mathf.Clamp01(over);
+            }
+            return w;
         }
 
         // --- C23: foot slide while the bridge drives the trees -----------------------------------------------------------

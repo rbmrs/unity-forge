@@ -1,6 +1,6 @@
 ---
 name: forge-characters
-description: 'Bring an animated, playable character into a unity-forge Unity game with tools/characters.py: list the animation slots a genre needs, take a CC0 pack (or record one the person downloaded), build the clips it lacks in Blender (strafes, turns, directional hits, loops cut from mocap), import it as a Humanoid or Generic rig, build the Animator Controller (8-way 2D tree, crouch, upper-body layer with a combo, reactions) with thresholds measured from the clips, override controllers per weapon, restyle it to the game''s art style, check strips of poses, and check the repo before a push. Use whenever a Unity game needs a player, enemy, NPC or creature that moves: writing the animation list in the design doc, adding or replacing a character or a clip, fixing foot sliding, a T-pose or a broken Animator.'
+description: 'Bring an animated, playable character into a unity-forge Unity game with tools/characters.py: list the animation slots a genre needs, take a CC0 pack (or record one the person downloaded), build the clips it lacks in Blender (strafes, turns, directional hits, loops cut from mocap), import it as a Humanoid or Generic rig, build the Animator Controller (8-way 2D tree, crouch, upper-body layer with a combo, reactions) with thresholds measured from the clips, override controllers per weapon, dress the base body for the game''s style (outfit, hair, a held prop on a hand socket), restyle it to the game''s art style, check strips of poses, and check the repo before a push. Use whenever a Unity game needs a player, enemy, NPC or creature that moves: writing the animation list in the design doc, adding or replacing a character or a clip, fixing foot sliding, a T-pose or a broken Animator.'
 ---
 
 # Characters (Unity)
@@ -15,6 +15,8 @@ python3 "$C" sets --genre third-person|platformer|top-down|fps|casual --tier m|s
 python3 "$C" packs                                   # CC0 packs by key, and which are on this machine
 python3 "$C" seed <key> <zip or folder>              # a pack the person downloaded, into the cache, once per machine
 python3 "$C" add <game> --genre <g> --tier m|s [--name Player] [--class hero|npc|crowd] [--color <material>=#RRGGBB] [--restyle <file.json>] [--strict]
+        [--outfit auto|<theme>|none] [--weapon auto|<kind>|none] [--style <id>]   # dressed by default, from the art style
+python3 "$C" dress <game> [--name Player] [--outfit <theme>] [--weapon <kind>]   # the outfit add would give, pictured in Blender
 python3 "$C" build <game> [--character <Name>]       # run Unity again after you edit a spec
 python3 "$C" override <game> --name Sword --slot attack=Sword_Attack [--prefab]   # an override controller (a weapon)
 python3 "$C" adapt <files> --recipe <recipes.json> --out <folder> [--character <file>] [--prefix p] [--fps 30]   # Blender: build or fix clips
@@ -89,6 +91,13 @@ Every clip is **in place** and locomotion clips loop: the game's motor moves the
    each moving clip's **ground velocity measured on this body**, footsteps, hit windows and contacts, the Animator
    Controller (layers, masks), the prefab with the `CharacterAnimator` bridge, overrides, checks, and the strips.
 
+- **Dressed, never a mannequin.** A pack's base body gets an outfit of the theme the design doc and the art style
+  call (soldier, frontier, steampunk, knight, mage, hero, noir, street, survivor, martial, explorer, casual), the
+  style's colours (muted for a noir or sombre mood), a hairstyle, and a held prop that comes to the hand to strike (a
+  pistol rests in a holster, a sword or staff on the back, a tool on the belt); fantasy themes wear the modelled parts
+  of Quaternius' outfit pack when it is seeded (`seed mcof`), varied by a seed of the
+  game's and the character's names (two games never get the same hero). The attack plays what the hands hold: empty hands jab, a sword swings, a pistol fires. `--outfit`,
+  `--weapon` choose; `--outfit none` leaves the bare body, which gate C27 fails. Details: references/outfits.md.
 - `--no-build` skips the Blender step (the slots stay empty).
 - The default body is one of the UBC bodies, chosen by the game's slug, so two games do not start alike. Another
   body or pack: `--character <key, key:<model> or Assets/...fbx>`, `--animations <key or Assets/...> ...`. A slot's
@@ -106,17 +115,19 @@ Every clip is **in place** and locomotion clips loop: the game's motor moves the
   (`CharacterAnimator.SpeedOf("run")`) and the feet hold the ground. A pack's "jog" can be a 5 m/s run: trust the
   number, not the clip's name.
 - **Every check must say ok and every gate PASS**: avatar, clips, fixed-duration transitions, materials, no console
-  errors, then the Unity gates C2 to C4 and C13 to C25 (references/gates.md): speeds against thresholds, directions,
+  errors, then the Unity gates C2 to C4 and C13 to C30 (references/gates.md): speeds against thresholds, directions,
   import settings, footstep feet and timing, event receivers, transition pops and foot slide with the Animator
-  stepped. A failed row names its fix. A failed gate marked [P] (a proposed threshold) is a WARN in `add` and `build`,
-  which go on (`--strict` stops them); a fixed one stops them. Never loosen a check or a gate to pass.
+  stepped, the outfit (bare skin, poke-through) and the held prop. A failed row names its fix. A failed gate marked
+  [P] (a proposed threshold) is a WARN in `add` and `build`, which go on (`--strict` stops them); a fixed one stops
+  them. Never loosen a check or a gate to pass.
 - **After any change to a character** (a hand edit of the controller, an import setting, the prefab, a merge),
   run `gate-unity <game>`: the same gates on the game as it is, building nothing (it may bring the kit-owned tool
   files up to the kit's, as `build` does). It exits 1 on any FAIL, [P] or not.
 - **The budget class** (`--class hero|npc|crowd`) goes in the spec and sets gates C2 to C4. A mobile game gets a
   lighter copy of a pack's body, built in Blender (fingers merged into the hands, decimated to the class's budget);
   `--full-body` keeps the pack's.
-- **Open every strip** (the report lists them): `<Name>_strip.png` (base layer states), `<Name>_strip_move.png`
+- **Open every strip** (the report lists them) and `<Name>_turnaround.png` (the idle pose from 8 sides: does the
+  outfit read as the game's style, is the prop in the hand?): `<Name>_strip.png` (base layer states), `<Name>_strip_move.png`
   (each direction of the 2D tree), `<Name>_strip_upperbody.png` (each action played while walking). One column per
   state, three moments each, reached by stepping the real Animator through its parameters. Look for: a T-pose or
   the same pose in every row (not animated), a body facing away from the camera (it must face +Z, strafes and
@@ -144,7 +155,10 @@ spec from the guide's palette and Unity recipe, then `build`:
 
 - Put `Assets/Characters/<Name>/<Name>.prefab` under the object that moves (the one with the motor and collider).
   `build` writes the prefab again: keep the game's own components on the parent or on a prefab variant.
-- The motor talks to `CharacterAnimator` only: `Move(speed, dt)` or `Move(velocity, dt)` (strafes: the body faces
+- The motor talks to `CharacterAnimator` only, and **moves the body by what `Move` returns**: animation drives
+  movement (0 while an action plays, `IsActing`; held input cancels the action in its recovery, `CanCancel`,
+  `CancelAction()`, `ActionRecovered`; `TurnThenMove(wanted, dt, out yaw)` turns before it travels; `moveWhileActing`
+  is the opt-out; gate C30). `Move(speed, dt)` or `Move(velocity, dt)` (strafes: the body faces
   one way, moves another), `SetGrounded(grounded, verticalSpeed)`, `Jump()`, `Crouch = true`, `TurnInPlace(degrees)` (the
   body turns that far: one clip scaled, or several for a 180) then `body.Rotate(0, TakeTurn(), 0)` every frame, `Attack()` (a combo: again inside `ComboOpen`), `Hit()` or
   `HitFrom(attacker)`, `Dead = true` (a random death), `Trigger("Roll")`, `Hold("Victory", true)`; events
@@ -154,6 +168,8 @@ spec from the guide's palette and Unity recipe, then `build`:
   fire late: the bridge drops any trigger the Animator does not take on its next update (in the air, during an
   attack, outside a combo window), ignores them while dead and clears them on death. A reaction or a death sends the
   upper-body layer back to Empty. An input buffer, if the game wants one, lives in the motor.
+- **Held props.** `CharacterGear` on the prefab: `Hold(prefab)`, `Drop()`, `Socket(CharacterGear.RightHand)`; swap
+  the controller with what is held (`override`). Damage from a held weapon still comes from `AnimEvent`.
 - The PlayMode gate `Assets/Tests/PlayMode/Characters/` drives every character prefab through the bridge: run
   `python3 Scripts/forge.py test --platform PlayMode` after `add` or `build`, and before a commit that touches a
   character.

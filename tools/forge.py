@@ -494,6 +494,8 @@ def cmd_play(a):
         args += ['-scenario', str(a.scenario)]
     args += ['-sound'] if getattr(a, 'sound', False) else ['-mute']     # a scripted run is silent unless --sound
     args += shlex.split(a.extra, posix=True)
+    if HOST == 'mac' and getattr(a, 'render', False) and shutil.which('caffeinate'):
+        args = ['caffeinate', '-d', '-i', '--'] + args   # a sleeping display stalls Metal presents: the player would hang
     p = subprocess.Popen(resolved(args), cwd=str(folder), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         code = p.wait(timeout=a.seconds)

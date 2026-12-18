@@ -164,14 +164,14 @@ python3 "<forge>/tools/forge.py" tracer --resume <game folder or slug>
   `FORGE_AGENT`, scenario, log). `forge.py whois <code>` prints it: when the person names a window, look it up.
 - The scripted plays use a development build: the player takes `-scenario 2` (autopilot) and `3` and `-shots` only
   there, so a release build cannot be won by a flag. The release build comes last; it is the one the person plays.
-- The guide's shader-level recipe (a custom toon, ink or pixel shader, outlines, a full-screen pass) is not written by
-  the tracer: its look is the palette, the restyle and the grade (per-style render packs are a separate issue).
+- The art style's render pack (shader, outlines, full-screen pass, post, lighting) is applied after the scene step and
+  checked against the guide (`Logs/render-check/`); the scene then has no Volume of its own.
 
 **The starters** (copied into the game; small, commented, replaced as the game grows):
 
 | File | Is | The game grows it into |
 |---|---|---|
-| `Assets/Scripts/Tracer/TracerMotor.cs` | CharacterController motor, third person (camera-relative) or top-down; clip speeds, jump, attack, damage on the `Contact` event; animation drives movement (no translation while an action plays, turn in place before moving off, facing within 40 degrees of the move; `actionLocksMovement = false` opts out) | its own motor and feel; keep the bridge calls and the rule |
+| `Assets/Scripts/Tracer/TracerMotor.cs` | CharacterController motor, third person (camera-relative) or top-down; clip speeds, jump, attack, damage on the `Contact` event; animation drives movement (no translation while an action plays, turn in place before moving off, facing within 40 degrees of the move; `actionLocksMovement = false` opts out); it moves the body by what the bridge's `Move`/`TurnThenMove` return and respects `IsActing` | its own motor and feel; keep the bridge calls and the rule |
 | `TracerInput.cs` | Input System actions made in code (keyboard, mouse, gamepad); `Scripted` lets a script drive | an Input Actions asset, rebinding |
 | `TracerOrbit.cs` | turns the Cinemachine 3 orbital camera from the look input | the game's camera rig |
 | `TracerGame.cs` | Title -> Playing -> Won / Lost -> restart; Escape pause (Q quits); scenarios 1 to 3; `-shots` in-play captures | its state machine, menus, settings, save |

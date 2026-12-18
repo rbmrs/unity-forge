@@ -76,6 +76,7 @@ google/fonts, sounds, the tracer starters and scene, the PlayMode tests, a shot,
 scripted plays, and the release build. Blender, font and Freesound work runs beside the Unity runs. The private GitHub
 repo is created and pushed at the end, only when every check passed (`--no-remote`: never). See forge-game, "Tracer
 build".
+A tracer game applies its art style's render pack (shading, outlines, post, lighting) and checks it against the guide.
 
 That creates `~/UnityGames/my-game` (URP, Input System, Cinemachine, TextMeshPro, LFS, private GitHub repo, pushed).
 Inside a game, `python3 Scripts/forge.py <command>` runs Unity headless:
@@ -115,6 +116,7 @@ tools/art-style.py           pick / adopt one of 100 art styles (docs/art-styles
 tools/sfx.py                 Freesound search, download, measure, credit (no API key)
 tools/tracer.py              the tracer build behind forge.py tracer (lanes, staging, preflight, resume, Timing.md)
 tools/characters.py          characters: sets, seed, get, adopt, add, build, gate-unity, override, adapt, measure, gate, sheet, check
+                             (`characters.py seed mcof "<zip>"`: modelled fantasy outfits for dressed characters)
 tools/models.py              models: style, search, get, build, restyle, import, measure, gate, sheet, parts, adopt
 tools/blender/               Blender-side scripts (run in blender -b): char_*.py for clips, model_*.py for models
 ```

@@ -26,6 +26,7 @@ namespace __PROJECT__.EditorTools.Characters
 
         public static void Run()
         {
+            AudioListener.volume = 0f;   // the strips and gates step clips: a hooked-up footstep must stay silent
             var only = Environment.GetEnvironmentVariable("FORGE_CHARACTER");
             var names = string.IsNullOrEmpty(only) ? CharacterSpec.Names() : new List<string> { only };
             if (names.Count == 0)

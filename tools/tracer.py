@@ -1218,6 +1218,11 @@ def go(run, a, path, style, guide, font, seed, title, view, layout, target_shape
     if run.step('scene', 'unity', 'scene step TracerScene.Build',
                 runner + ['step', '--method', f'{g.project}.EditorSteps.TracerScene.Build'], force=True) != 0:
         run.fail('the tracer scene (Logs/tracer/scene.log)')
+    # the art style's render pack (art-style.py use wrote Docs/RenderPack.json): every material, the post pass and the
+    # lighting preset in the build scenes, before the shot, the plays and the builds
+    if run.step('render-pack', 'unity', 'render pack RenderPackSetup.Apply (materials, post, lighting)',
+                runner + ['step', '--method', f'{g.project}.EditorTools.Render.RenderPackSetup.Apply'], force=True) != 0:
+        run.fail('the render pack (Logs/tracer/render-pack.log)')
     asset_checks(run, game, a, chosen)
     commit(run, game, 'commit-build', f"Add the tracer build: {a['genre']}, art style {style['id']}, character, kit, "
                                       'sounds and scene')
@@ -1231,6 +1236,13 @@ def go(run, a, path, style, guide, font, seed, title, view, layout, target_shape
     run.check('PlayMode tests pass (the character through the bridge; the loop to a win, a loss and a restart; the '
               'autopilot off in the saved scene)', code == 0 and tests['failed'] == 0 and tests['tracer'] >= 2,
               f"{tests['passed']} passed, {tests['failed']} failed, {tests['skipped']} skipped; tracer tests: {tests['tracer']}")
+    code = run.step('check-render', 'unity', 'render check RenderPackCheck.Run (the pack against the guide)',
+                    runner + ['step', '--render', '--method', f'{g.project}.EditorTools.Render.RenderPackCheck.Run'],
+                    force=True)
+    pngs = sorted((game / 'Logs' / 'render-check').glob(f"{style['id']}-*.png"))
+    run.check('render pack matches the guide', code == 0,
+              f'exit {code}; ' + (', '.join(f'Logs/render-check/{x.name}' for x in pngs if not x.stem.endswith('-plain'))
+                                  or 'no Logs/render-check PNG') + '; Logs/tracer/check-render.log')
     code = run.step('check-shot', 'unity', 'shot (the scene as saved)', runner + ['shot', '--scene', plan['scene']], force=True)
     run.check('scene renders', code == 0 and (game / 'Logs' / 'shots' / 'Tracer.png').is_file(), 'Logs/shots/Tracer.png')
     # the scripted plays use a development build: the player takes -scenario 2 and 3 and -shots only there

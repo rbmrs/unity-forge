@@ -12,6 +12,8 @@
           [--without <id>,<id>] [--color <material>=#RRGGBB ...] [--restyle <file.json>] [--height <metres>]
           [--feet a,b] [--hips x] [--root x]
           [--speed <slot>=<m/s> ...] [--used-for "<role>"] [--own] [--no-strip] [--force] [--update-tools]
+          [--outfit auto|<theme>|none] [--weapon auto|<kind>|none] [--style <id>]
+  python characters.py dress <game> [--name Player] [--genre <g>] [--outfit ...] [--weapon ...] [--style <id>] [--body <file>]
   python characters.py build <game> [--character <Name>] [--no-strip] [--update-tools]
   python characters.py override <game> --name <Override> --slot <id>=<clip> [...] [--character Player] [--prefab]
           [--animations <key or Assets/...> ...]
@@ -39,6 +41,11 @@ add is the one command: get, write Assets/Characters/<Name>/<Name>.character.jso
 restyle), then one Unity run that imports the model and clips, measures each locomotion clip's ground speed, builds
 the Animator Controller and the prefab, and renders a strip of poses to Logs/characters/<Name>_strip.png. A model or
 clip file under Assets/ must have a manifest entry (adopt it first), or be the game's own (--own).
+A pack's base body is dressed by default (tools/blender/char_dress.py): an outfit of the theme the art style calls
+(Docs/ArtStyle.md, or --style), its colours from the style's palette, a hairstyle of the pack, held props on a hand
+socket; the variant comes from a seed of the game's and the character's names, and is drawn again when another game
+under the games folder already has the same hero. The attack slot plays what the hands hold (empty hands: a jab).
+dress shows that outfit (a Blender picture in Logs/characters/<Name>_dress.png) without touching the game.
 build runs that Unity step again after you edit a spec (restyle, events, a slot's clip).
 gate-unity runs the Unity gates (C2 to C4, C13 to C25; skills/forge-characters/references/gates.md) on the characters
 as they are, building nothing: the avatar and its sides, import warnings, import settings, speeds against the blend
@@ -235,7 +242,8 @@ PACKS = {
         'about': 'one humanoid rig, 43 takes, all in place (the zip\'s UAL1_Standard_RM.fbx is the root-motion copy, not taken)',
         'slots': {'idle': ['Idle_Loop'], 'walk': ['Walk_Loop'], 'run': ['Jog_Fwd_Loop'], 'sprint': ['Sprint_Loop'],
                   'jump_start': ['Jump_Start'], 'jump_air': ['Jump_Loop'], 'jump_land': ['Jump_Land'],
-                  'attack': ['Sword_Attack', 'Punch_Jab'], 'attack_2': ['Punch_Cross'], 'attack_3': ['Punch_Jab'],
+                  # unarmed by default: a held prop's own attack comes from ARMED (add --weapon)
+                  'attack': ['Punch_Jab'], 'attack_2': ['Punch_Cross'], 'attack_3': ['Punch_Jab'],
                   'hit': ['Hit_Chest'], 'hit_2': ['Hit_Head'], 'death': ['Death01'], 'roll': ['Roll'],
                   'interact': ['Interact'], 'pickup': ['PickUp_Table'], 'crouch_idle': ['Crouch_Idle_Loop'],
                   'crouch_walk': ['Crouch_Fwd_Loop'], 'victory': ['Dance_Loop'], 'sit': ['Sitting_Idle_Loop'],
@@ -284,9 +292,507 @@ PACKS = {
         'extras': {'Superhero_Male_FullBody.fbx': ['T_Superhero_Male_Ligh.png'],
                    'Superhero_Female_FullBody.fbx': ['T_Superhero_Female_Light_BaseColor.png']},
         'licence_files': ['License*.txt'], 'clips': 0, 'access': ITCH,
+        # the hairstyles, rigged to the head bone, into <cache>/ubc-parts: the dress step (char_dress.py) takes them
+        'parts': {'files': ['Hair_*.fbx', 'Eyebrows_*.fbx'], 'prefer': 'rigged to head bone'},
         'about': 'two textured humanoid bodies (base colour, normal, roughness; a second skin texture each), the '
-                 'UAL rig; the zip\'s hairstyles are separate models, not taken'},
+                 'UAL rig; the zip\'s eight hairstyles (rigged to the head bone) go to the ubc-parts cache for dressing'},
+    'mcof': {
+        'name': 'Modular Character Outfits - Fantasy (Standard)', 'author': 'Quaternius', 'source': 'Quaternius',
+        'page': 'https://quaternius.com/packs/modularcharacteroutfitsfantasy.html',
+        'download': 'https://quaternius.itch.io/modular-character-outfits-fantasy',
+        'zip': 'Modular Character Outfits - Fantasy[Standard].zip', 'folder': 'Quaternius/ModularCharacterOutfitsFantasy',
+        'kind': 'outfit', 'rig': 'humanoid',
+        'files': ['Male_Ranger_*.fbx', 'Female_Ranger_*.fbx', 'Male_Peasant_*.fbx', 'Female_Peasant_*.fbx'],
+        'extras': {'*': ['T_Ranger_BaseColor.png', 'T_Ranger_Normal.png', 'T_Ranger_ORM.png',
+                         'T_Peasant_BaseColor.png', 'T_Peasant_Normal.png', 'T_Peasant_ORM.png']},
+        'licence_files': ['License*.txt'], 'clips': 0, 'access': ITCH,
+        'about': 'modelled outfit parts for the Universal Base Characters rig (Standard: ranger and peasant, male and '
+                 'female, 26 parts, one texture set each); the dress step fits them to the body and restyles them'},
 }
+# --- outfits and held props ------------------------------------------------------------------------------------------
+# A default character is dressed (tools/blender/char_dress.py): an outfit fitted to the pack's body, a hairstyle of the
+# pack, held props on a hand socket. The theme comes from the game's art style (its name, settings and moods; else its
+# family), the colours from the style's palette, the variant (which parts, their cut, which colour goes where, the body,
+# skin and hair) from a seed of the game's and the character's names. `add --outfit <theme|none> --weapon <kind|none>`.
+DRESSABLE = {'ubc': {'hair': {'Superhero_Male_FullBody.fbx': ['Hair_Buzzed', 'Hair_SimpleParted', 'Hair_Long'],
+                              'Superhero_Female_FullBody.fbx': ['Hair_BuzzedFemale', 'Hair_Buns', 'Hair_Long',
+                                                                'Hair_SimpleParted']},
+                     'beard': {'Superhero_Male_FullBody.fbx': 'Hair_Beard'},
+                     'hair_body': 'Superhero_Female_FullBody.fbx', 'hair_texture': 'T_Hair_1_BaseColor.png',
+                     'eye_texture': 'T_Eye_Brown.png',
+                     'skins': {'Superhero_Male_FullBody.fbx': ['T_Superhero_Male_Dark.png', 'T_Superhero_Male_Ligh.png'],
+                               'Superhero_Female_FullBody.fbx': ['T_Superhero_Female_Dark_BaseColor.png',
+                                                                 'T_Superhero_Female_Light_BaseColor.png']},
+                     'normal': {'Superhero_Male_FullBody.fbx': 'T_Superhero_Male_Normal.png',
+                                'Superhero_Female_FullBody.fbx': 'T_Superhero_Female_Normal.png'},
+                     'skin_material': {'Superhero_Male_FullBody.fbx': 'MI_Superhero_Male',
+                                       'Superhero_Female_FullBody.fbx': 'MI_Superhero_Female'}}}
+WEAPONS = ('none', 'sword', 'staff', 'pistol', 'rifle', 'tool', 'lantern')
+# what each held prop does to the slots: the clips its attack plays (first found wins), the slots it brings or takes
+# away, and the clip whose right-hand fingers close round its grip (the gear component holds that pose)
+ARMED = {
+    'none': {'attack': ['Punch_Jab'], 'combo': {'attack': 'Punch_Jab', 'attack_2': 'Punch_Cross', 'attack_3': 'Punch_Jab'},
+             'drop': ['shoot', 'reload', 'draw', 'holster', 'aim_idle', 'reload_empty']},
+    'sword': {'attack': ['Sword_Attack'], 'combo': {'attack': 'Sword_Attack'}, 'grip': 'Sword_Idle',
+              'drop': ['attack_2', 'attack_3', 'shoot', 'reload', 'draw', 'holster', 'aim_idle', 'reload_empty']},
+    'tool': {'attack': ['Sword_Attack'], 'combo': {'attack': 'Sword_Attack'}, 'grip': 'Sword_Idle',
+             'drop': ['attack_2', 'attack_3', 'shoot', 'reload', 'draw', 'holster', 'aim_idle', 'reload_empty']},
+    'staff': {'attack': ['Spell_Simple_Shoot'], 'combo': {'attack': 'Spell_Simple_Shoot'}, 'grip': 'Sword_Idle',
+              'drop': ['attack_2', 'attack_3', 'shoot', 'reload', 'draw', 'holster', 'aim_idle', 'reload_empty']},
+    'pistol': {'attack': ['Pistol_Shoot'], 'combo': {'attack': 'Pistol_Shoot'}, 'grip': 'Sword_Idle',
+               'drop': ['attack_2', 'attack_3']},
+    'rifle': {'attack': ['Pistol_Shoot'], 'combo': {'attack': 'Pistol_Shoot'}, 'grip': 'Pistol_Idle_Loop',
+              'drop': ['attack_2', 'attack_3']},
+    'lantern': {'attack': ['Punch_Jab'], 'combo': {'attack': 'Punch_Jab', 'attack_2': 'Punch_Cross', 'attack_3': 'Punch_Jab'},
+                'grip': 'Idle_Torch_Loop', 'drop': ['shoot', 'reload', 'draw', 'holster', 'aim_idle', 'reload_empty']},
+}
+# themes: the words of a style that call them (name, settings, moods), the family they stand in for, the held prop by
+# genre (first that fits; a platformer and a casual game default to empty hands)
+THEMES = {
+    'soldier': {'words': r'\bwar\b|war-torn|military|soldier|trench|battle|army|checkpoint|bunker|frontline|wartime|refugee',
+                'weapon': {'third-person': 'pistol', 'top-down': 'pistol', 'fps': 'pistol'}},
+    'frontier': {'words': r'frontier|western|wild west|ranch|prairie|cowboy|outlaw|homestead|countryside|gold rush',
+                 'weapon': {'third-person': 'pistol', 'top-down': 'pistol', 'fps': 'pistol'}},
+    'steampunk': {'words': r'steam|victorian|clockwork|airship|brass|gaslight|foundry',
+                  'weapon': {'third-person': 'tool', 'top-down': 'pistol', 'fps': 'pistol', 'platformer': 'tool'}},
+    'knight': {'words': r'medieval|castle|knight|kingdom|crusade|siege|keep|dungeon|tomb|gothic|dark fantasy|sword',
+               'weapon': {'third-person': 'sword', 'top-down': 'sword', 'fps': 'sword'}},
+    'mage': {'words': r'magic|mystic|wizard|arcane|enchanted|spirit|temple|shrine|fae|glowing forest|ritual',
+             'weapon': {'third-person': 'staff', 'top-down': 'staff', 'fps': 'staff'}},
+    'hero': {'words': r'hero|near-future|future|moon|space|orbital|sci-fi|high-tech|mecha|cyber|android|robot|alien|starship|planet',
+             'weapon': {'third-person': 'pistol', 'top-down': 'pistol', 'fps': 'pistol'}},
+    'noir': {'words': r'noir|detective|speakeasy|1940|gangster|mob\b|precinct|private eye',
+             'weapon': {'third-person': 'pistol', 'top-down': 'pistol', 'fps': 'pistol'}},
+    'street': {'words': r'street|urban|graffiti|alley|suburb|skate|subway|block party|downtown|rooftop|housing estate|city park|railway|tokyo|school',
+               'weapon': {}},
+    'survivor': {'words': r'horror|survival|zombie|outbreak|apocalyp|derelict|abandoned|rotting|fog-bound|fog|haunted|asylum|quarantine',
+                 'weapon': {'third-person': 'lantern', 'top-down': 'pistol', 'fps': 'pistol'}},
+    'martial': {'words': r'kung fu|martial|dojo|monk|samurai|ninja|wuxia|shaolin|karate|fighting arena|brawl',
+                'weapon': {}},
+    'explorer': {'words': r'jungle|ruin|expedition|explor|island|cave|mine|desert|wilderness|mountain|canyon|archaeolog',
+                 'weapon': {'third-person': 'tool', 'top-down': 'tool', 'fps': 'pistol'}},
+    'casual': {'words': r'toy|cute|playful|candy|felt|yarn|paper|clay|cosy|cozy|whimsical|picnic|garden',
+               'weapon': {}},
+}
+FAMILY_THEME = {'toon/cel': 'explorer', 'anime': 'hero', 'painterly': 'explorer', 'realistic': 'explorer',
+                'retro-hardware': 'explorer', 'craft/material': 'casual', 'graphic/flat': 'casual',
+                'noir/monochrome': 'noir', 'fine-art movement': 'explorer', 'sci-fi/neon': 'hero',
+                'design/architecture': 'street'}
+HAIR_COLOURS = ['#1c1612', '#2e2218', '#4a3020', '#6b4428', '#8a5a2e', '#b08850', '#d8c088', '#7a7670', '#3a2a22']
+
+
+def hexrgb(h):
+    h = h.lstrip('#')
+    return tuple(int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+
+
+def rgbhex(c):
+    return '#%02x%02x%02x' % tuple(max(0, min(255, int(round(x * 255)))) for x in c)
+
+
+def shade(h, k):
+    """A colour darker (k < 1) or lighter (k > 1), keeping its hue."""
+    c = hexrgb(h)
+    if k <= 1:
+        return rgbhex(tuple(x * k for x in c))
+    return rgbhex(tuple(x + (1 - x) * (k - 1) for x in c))
+
+
+def roles(palette):
+    """The palette by job: dark, light, the mids by lightness, the accent (most colourful) and a second accent."""
+    import colorsys
+    cols = [h for h in palette if re.match(r'^#[0-9a-fA-F]{6}$', h)] or ['#2a2a2a', '#6a6a6a', '#b0b0b0', '#a04030']
+
+    def luma(h):
+        c = hexrgb(h)
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+    def chroma(h):
+        c = hexrgb(h)
+        return max(c) - min(c)
+    by_l = sorted(cols, key=luma)
+    by_c = sorted(cols, key=chroma, reverse=True)
+    accent = by_c[0]
+    hue = lambda h: colorsys.rgb_to_hsv(*hexrgb(h))[0]
+    second = next((c for c in by_c[1:] if min(abs(hue(c) - hue(accent)), 1 - abs(hue(c) - hue(accent))) > 0.08), by_c[min(1, len(by_c) - 1)])
+    mids = by_l[1:-1] or by_l
+    metal = min(cols, key=lambda h: abs(hue(h) - 0.1) + abs(chroma(h) - 0.4) + abs(luma(h) - 0.5))   # a brass if any
+    # an earth colour (khaki, olive, brown) for work and field clothes: the mid nearest khaki
+    earth = min(mids, key=lambda h: sum((x - y) ** 2 for x, y in zip(hexrgb(h), (0.47, 0.44, 0.33))))
+    # a leather: the colour nearest a saddle brown (boots, belts, straps), darkened when it is light
+    leather = min(cols, key=lambda h: sum((x - y) ** 2 for x, y in zip(hexrgb(h), (0.40, 0.27, 0.17))))
+    if luma(leather) > 0.35:
+        leather = shade(leather, 0.6)
+    if chroma(leather) > 0.22:     # an oxblood or an orange is not a strap: halfway to its own grey
+        c = hexrgb(leather)
+        g = sum(c) / 3
+        leather = rgbhex(tuple(x + (g - x) * 0.55 for x in c))
+    return {'earth': earth, 'leather': leather, 'dark': by_l[0], 'light': by_l[-1], 'mid': mids[len(mids) // 2], 'mid_dark': mids[0], 'mid_light': mids[-1],
+            'accent': accent, 'second': second, 'metal': metal, 'all': cols, 'luma': luma, 'chroma': chroma}
+
+
+def game_style(game, given=None):
+    """The game's art style from styles.json: --style, else the id in Docs/ArtStyle.md's first line. None without one."""
+    styles = {x['id']: x for x in json.loads((KIT / 'docs' / 'art-styles' / 'styles.json').read_text(encoding='utf-8'))}
+    sid = given
+    bible = game / 'Docs' / 'ArtStyle.md'
+    if not sid and bible.is_file():
+        m = re.match(r'# Art style (\d{3})', bible.read_text(encoding='utf-8').splitlines()[0] if bible.read_text(encoding='utf-8') else '')
+        sid = m[1] if m else None
+    if sid and sid.zfill(3) not in styles:
+        die(f'--style {sid}: no such art style (python3 {KIT / "tools" / "art-style.py"} list)', 2)
+    return styles.get(sid.zfill(3)) if sid else None
+
+
+THEME_WEIGHTS = (('design', 4.0), ('name', 3.0), ('settings', 1.0), ('moods', 0.5))
+
+
+def theme_of(style, design=''):
+    """The theme whose words score most: the game's own design doc (its setting, in its words) weighs most, then the
+    style's name, then its settings, then its moods. Under 2 points: the style's family decides."""
+    texts = {'design': design.lower(), 'name': (style or {}).get('name', '').lower(),
+             'settings': ' '.join((style or {}).get('settings', [])).lower(), 'moods': ' '.join((style or {}).get('moods', [])).lower()}
+    best, score = None, 0.0
+    for name, t in THEMES.items():
+        n = sum(w * len(re.findall(t['words'], texts[k])) for k, w in THEME_WEIGHTS)
+        if n > score:
+            best, score = name, n
+    if score >= 2.0:
+        return best
+    return FAMILY_THEME.get((style or {}).get('family', ''), 'explorer')
+
+
+def design_setting(game):
+    """The words of the game's design doc that say where and when it is set: its feel intent and art direction."""
+    path = game / 'Docs' / 'Design.md'
+    if not path.is_file():
+        return ''
+    text = path.read_text(encoding='utf-8', errors='replace')
+    keep = []
+    for block in re.split(r'(?m)^#+ ', text):
+        head = block.split('\n', 1)[0].lower()
+        if not keep or any(w in head for w in ('feel', 'setting', 'story', 'world', 'art', 'premise', 'pitch')):
+            keep.append(block)
+    return ' '.join(keep)[:4000]
+
+
+MODERN = r'jungle|archaeolog|desert|safari|expedition|modern|city|urban|suburb|office|sci-fi|future|paris|café|cafe|circus|theatre'
+# an explorer wears the pack's ranger only where its setting is a fantasy wild (not a family's default explorer)
+WILDS = r'wilderness|highland|ruin|forest|mountain|cave|cavern|dungeon|castle|medieval|fantasy|myth|enchanted|kingdom|quest|elf|druid'
+
+
+def outfit_recipe(theme, style, genre, seed, weapon, body, pack=None):
+    """The parts of a theme's outfit for one seed: which parts, their cut and their colours. Deterministic. pack: the
+    cached outfit pack (mcof) folder: a fantasy theme (knight, mage, a ranger-like explorer) then wears its modelled
+    parts ('garment' rows: the part's file, its colours), with generated ones over them (plates, a hat, a bag)."""
+    import random
+    rng = random.Random(seed)
+    R = roles(style['palette'] if style else [])
+    pal = R['all']
+
+    def any_of(*names):
+        return rng.choice(names)
+
+    def col(role, k=None):
+        c = R[role] if role in R else role
+        k = k if k is not None else rng.uniform(0.9, 1.1)
+        return shade(c, k)
+
+    def other(*avoid):
+        left = [c for c in pal if c not in avoid] or pal
+        return rng.choice(left)
+    family = style.get('family', '') if style else ''
+    flat = family in ('toon/cel', 'anime', 'graphic/flat', 'craft/material', 'retro-hardware')
+    sm = 0.18 if flat else 0.3
+    P = []
+
+    def part(name, order, **kw):
+        kw.setdefault('smooth', sm)
+        P.append(dict(part=name, order=order, **kw))
+    leather = col('leather', 1.0)
+    sex = 'Female' if 'Female' in (body or '') else 'Male'
+    words = ' '.join([(style or {}).get('name', '')] + (style or {}).get('settings', [])).lower()
+    fantasy = pack is not None and Path(pack).is_dir() and (theme in ('knight', 'mage') or (
+        theme == 'explorer' and re.search(WILDS, words) and not re.search(MODERN, words)))
+
+    def garment(name, src, order, **kw):
+        # a pack's modelled part: the file for this body (male or female), its colours (the main cloth, the trim,
+        # details, metal)
+        f = {'Ranger_Acc_Pauldron': {'Male': 'Male_Ranger_Acc_Pauldron', 'Female': 'Female_Ranger_Acc_Pauldrons'},
+             'Ranger_Feet_KneePads': {'Male': 'Male_Ranger_Feet_KneePads', 'Female': 'Female_Ranger_Feet_Kneepads'}}.get(src, {}).get(sex, f'{sex}_{src}')
+        kw.setdefault('trim', leather)
+        if name in ('sleeves', 'hood'):     # close over the tunic: 7 mm off, a sleeve came 2.4 cm through it in a landing
+            kw.setdefault('gap', 0.002)
+        kw.setdefault('detail', shade(R['dark'], 0.9))
+        kw.setdefault('metal_colour', shade(R['metal'], 1.0) if theme in ('knight', 'mage') else '#8a8d90')
+        P.append(dict(part='garment', name=name, file=str(Path(pack) / f'{f}.fbx'), order=order, **kw))
+    if fantasy:
+        # the tunic under the sleeves (at the armhole a sleeve over the tunic held in a sword swing; under it, the
+        # sleeve's top came 2.2 cm through); its front opened below the belt (open_front: z over the hip, width, widening)
+        kit = 'Peasant' if theme == 'knight' and rng.random() < 0.4 else 'Ranger'
+        if theme == 'mage':
+            robe = col(any_of('second', 'dark', 'accent', 'mid_dark'))
+            garment('breeches', f'{kit}_Legs', 1, color=col(any_of('dark', 'mid_dark')))
+            garment('boots', f'{kit}_Feet_Boots', 2, color=col('leather', 0.8), trim=col('dark'))
+            garment('sleeves', f'{kit}_Arms', 4, color=robe)     # its trim colours the gloves: leather
+            # the trim of a pack's part colours large areas (a tunic's skirt): leather, never the palette's accent
+            garment('tunic', f'{kit}_Body', 3, open_front=[0.04, 0.11, 0.6], color=robe, detail=col('metal'))
+            garment('belts', f'{kit}_Body_Belts', 6, color=leather)
+            garment('hood', f'{kit}_Head_Hood', 9, color=shade(robe, 0.8))
+        elif theme == 'knight':
+            tunic = col(any_of('accent', 'second', 'mid'))
+            garment('breeches', f'{kit}_Legs', 1, color=col(any_of('dark', 'mid_dark')))
+            garment('boots', f'{kit}_Feet_Boots' if kit == 'Ranger' else 'Peasant_Feet', 2, color=col('leather', 0.85), trim=col('dark'))
+            garment('sleeves', f'{kit}_Arms', 4, color=tunic)
+            garment('tunic', f'{kit}_Body', 3, open_front=[0.04, 0.11, 0.6], color=tunic, detail=col('metal'))
+            if kit == 'Ranger':
+                garment('belts', 'Ranger_Body_Belts', 6, color=leather)
+            plate = shade(any_of('#9a9ea4', '#b0b4b8', R['mid_light']), 1.0)
+            # pauldrons and greaves over the modelled tunic: a generated breastplate hid its lacing and kept the body's
+            # anatomy
+            part('plates', 8, color=plate, metal=0.85, smooth=0.55, chest=False, pauldrons=True, bracers=False,
+                 greaves=rng.random() < 0.5)
+            if kit == 'Ranger' and rng.random() < 0.5:
+                garment('hood', 'Ranger_Head_Hood', 9, color=col(any_of('dark', 'mid_dark')))
+        else:      # a ranger-like explorer
+            tunic = col(any_of('mid', 'second', 'mid_dark', 'earth'))
+            garment('breeches', 'Ranger_Legs', 1, color=col(any_of('mid_dark', 'dark', 'earth')))
+            garment('boots', 'Ranger_Feet_Boots', 2, color=col('leather'), trim=col('dark'))
+            garment('sleeves', 'Ranger_Arms', 4, color=col(any_of('mid_light', 'light', 'mid')))
+            garment('tunic', 'Ranger_Body', 3, open_front=[0.04, 0.11, 0.6], color=tunic)
+            garment('belts', 'Ranger_Body_Belts', 6, color=leather)
+            if rng.random() < 0.6:
+                garment('bracers', 'Ranger_Arms_Bracer', 5, color=leather)
+            if rng.random() < 0.4:
+                garment('pauldron', 'Ranger_Acc_Pauldron', 8, color=leather)
+            if rng.random() < 0.55:
+                garment('hood', 'Ranger_Head_Hood', 9, color=col(any_of('mid_dark', 'dark', 'second')))
+            elif rng.random() < 0.5:
+                part('hat', 10, style='wide', color=col(any_of('leather', 'earth', 'mid_dark')), band=col('dark'))
+        grade(P, theme, style)
+        return P
+    if theme == 'soldier':
+        base = col('earth')
+        camo = rng.random() < 0.6
+        cm = [shade(R['mid_dark'], 0.95), shade(R['mid_light'], 0.95)]
+        part('shirt', 0, color=base, sleeve=any_of(0.97, 0.97, 0.6), tucked=True, collar='crew',
+             pattern='camo' if camo else 'plain', camo=cm)
+        part('trousers', 1, color=base, baggy=rng.uniform(0.4, 0.8), pockets=True, pocket=shade(base, 0.85),
+             pattern='camo' if camo else 'plain', camo=cm)
+        part('boots', 2, color=col('dark', 1.0), height=any_of('mid', 'mid', 'knee'), kind='leather', smooth=0.4)
+        if rng.random() < 0.7:
+            part('gloves', 3, color=leather, kind='leather', cuff=0.9)
+        part('vest', 4, color=col(any_of('mid_dark', 'dark')), open=False, pockets=True, pocket=col('mid_dark'))
+        part('helmet', 5, color=shade(R['mid'], 0.85), style=any_of('dome', 'dome', 'brim'), kind='metal', metal=0.25,
+             smooth=0.3, band=col('dark') if rng.random() < 0.5 else None)
+        part('belt', 6, color=leather, pouches=rng.choice([2, 4]), buckle=col('mid_light'))
+        if rng.random() < 0.6:
+            part('back', 7, kind='rifle', colors={'wood': shade(R['dark'], 1.6), 'metal': '#3a3a3a', 'dark': '#222222'},
+                 strap=leather)
+        else:
+            part('bag', 7, style='backpack', color=col('mid_dark'), strap=leather)
+    elif theme == 'frontier':
+        shirt = col(any_of('light', 'mid_light', 'second'))
+        part('shirt', 0, color=shirt, sleeve=any_of(0.97, 0.75), tucked=True, collar=any_of('crew', 'v'))
+        part('trousers', 1, color=col(any_of('mid_dark', 'dark', 'mid')), baggy=rng.uniform(0.1, 0.35))
+        part('boots', 2, color=col('leather'), height=any_of('mid', 'knee'), kind='leather', cuff=True, smooth=0.35)
+        if rng.random() < 0.45:
+            part('gloves', 3, color=shade(R['mid'], 0.8), kind='leather', cuff=0.85)
+        coat = rng.random() < 0.55
+        if rng.random() < 0.75 or not coat:
+            part('vest', 4, color=col(any_of('dark', 'mid_dark')), open=True, opening=0.035)
+        if coat:
+            part('coat', 5, color=col(any_of('mid', 'mid_light')), length='hip', open=True, collar=True,
+                 sleeve=0.95, flare=0.06)
+        part('hat', 6, style=any_of('wide', 'wide', 'bowler'), color=col(any_of('dark', 'mid_dark'), 1.2),
+             band=col('dark', 0.8))
+        part('belt', 7, color=leather, pouches=rng.choice([0, 1, 2]), buckle=col('metal'))
+        if rng.random() < 0.4:
+            part('scarf', 8, color=col(any_of('accent', 'second')))
+        if rng.random() < 0.35 and not coat:     # a bag on the hip fights a coat's skirt
+            part('bag', 9, style='satchel', color=col('mid_dark', 1.3), strap=leather, side=any_of(1, -1))
+    elif theme == 'steampunk':
+        part('shirt', 0, color=col(any_of('light', 'mid_light')), sleeve=0.97, tucked=True, collar='high')
+        part('trousers', 1, color=col(any_of('dark', 'mid_dark')), baggy=rng.uniform(0.1, 0.3))
+        part('boots', 2, color=col('leather', 0.9), height='knee', kind='leather', cuff=True, smooth=0.45)
+        part('gloves', 3, color=col('mid', 0.9), kind='leather', cuff=any_of(0.9, 0.75))
+        part('vest', 4, color=col(any_of('accent', 'second', 'mid')), open=False, trim=col('metal'))
+        if rng.random() < 0.7:
+            part('coat', 5, color=col(any_of('dark', 'mid_dark', 'second')), length='hip',
+                 open=True, collar=True, sleeve=0.93, trim=col('metal'), flare=0.05)
+        if rng.random() < 0.55:
+            part('hat', 6, style=any_of('top', 'bowler'), color=col('dark', 0.9), band=col('metal'))
+        part('goggles', 7, frame=col('metal'), lens=shade(R['second'], 0.8), strap=leather)
+        part('belt', 8, color=leather, pouches=rng.choice([2, 3, 4]), buckle=col('metal'))
+    elif theme in ('knight', 'mage'):
+        mage = theme == 'mage' or weapon == 'staff'
+        tunic = col(any_of('accent', 'second', 'mid'))
+        part('shirt', 0, color=tunic, sleeve=0.97, tucked=False, collar='crew', loose=0.6)
+        part('trousers', 1, color=col(any_of('dark', 'mid_dark')), baggy=0.15)
+        part('boots', 2, color=col('leather', 0.85), height='knee', kind='leather', cuff=True)
+        if mage:
+            part('coat', 5, color=col(any_of('dark', 'mid_dark', 'second')), length='hip', open=True, collar=False,
+                 sleeve=0.97, flare=0.09, trim=col('accent'))
+            part('hood', 6, color=col(any_of('dark', 'mid_dark', 'second')))
+            part('belt', 7, color=leather, pouches=rng.choice([1, 2]), buckle=col('metal'))
+        else:
+            part('gloves', 3, color=col('mid', 0.8), kind='leather', cuff=0.75)
+            plate = shade(any_of('#9a9ea4', '#b0b4b8', R['mid_light']), 1.0)
+            part('plates', 8, color=plate, metal=0.85, smooth=0.55, chest=True, pauldrons=True,
+                 bracers=rng.random() < 0.6, greaves=rng.random() < 0.5)
+            part('belt', 9, color=leather, pouches=rng.choice([0, 1]), buckle=col('metal'))
+            if rng.random() < 0.35:
+                part('hood', 6, color=col(any_of('dark', 'mid_dark')))
+    elif theme == 'hero':
+        suit = col(any_of('second', 'mid_dark', 'dark'))
+        trim = col('accent')
+        part('shirt', 0, color=suit, sleeve=0.97, tucked=True, collar='high')
+        part('trousers', 1, color=suit, baggy=0.05)
+        part('boots', 2, color=col(any_of('light', 'accent')), height=any_of('mid', 'knee'), kind='plastic', smooth=0.6, cuff=True)
+        part('gloves', 3, color=col(any_of('light', 'accent')), kind='plastic', smooth=0.6, cuff=0.85)
+        part('plates', 8, color=trim, metal=0.2, smooth=0.75, kind='plastic', chest=rng.random() < 0.7, pauldrons=True,
+             bracers=rng.random() < 0.5, greaves=False)
+        part('belt', 9, color=col('dark'), pouches=rng.choice([0, 2]), buckle=trim, width=0.035)
+    elif theme == 'noir':
+        part('shirt', 0, color=col('light'), sleeve=0.97, tucked=True, collar='crew')
+        part('trousers', 1, color=col(any_of('dark', 'mid_dark')), baggy=0.2)
+        part('boots', 2, color=col('dark', 0.9), height='ankle', kind='leather', smooth=0.5)
+        if rng.random() < 0.5:
+            part('gloves', 3, color=col('dark', 0.8), kind='leather', cuff=0.9)
+        part('coat', 5, color=col(any_of('mid', 'mid_dark', 'mid_light')), length='hip', open=True,
+             collar=True, sleeve=0.95, flare=0.05)
+        part('hat', 6, style='bowler', color=col('dark', 1.1), band=col('dark', 0.7))
+        part('belt', 7, color=col('dark'), pouches=0, buckle=col('mid_light'))
+    elif theme == 'street':
+        hood = rng.random() < 0.6
+        part('shirt', 0, color=col(any_of('light', 'accent', 'second')), sleeve=0.5, tucked=False, collar='crew', loose=0.5)
+        part('trousers', 1, color=col(any_of('mid_dark', 'dark', 'mid')), baggy=rng.uniform(0.5, 0.9), tucked=False)
+        part('boots', 2, color=col(any_of('light', 'accent')), height='ankle', kind='plastic', smooth=0.4)
+        part('jacket', 5, color=col(any_of('accent', 'second', 'mid')), length='hip', open=rng.random() < 0.5,
+             collar=not hood, sleeve=0.95)
+        if hood:
+            part('hood', 6, color=P[-1]['color'])
+        elif rng.random() < 0.5:
+            part('hat', 6, style='cap', color=col(any_of('accent', 'second', 'dark')))
+        part('bag', 7, style=any_of('backpack', 'satchel'), color=col(any_of('dark', 'mid_dark', 'accent')),
+             strap=col('dark'), side=any_of(1, -1))
+    elif theme == 'survivor':
+        part('shirt', 0, color=col(any_of('mid_light', 'light', 'second')), sleeve=0.97, tucked=False, collar='crew', loose=0.3)
+        part('trousers', 1, color=col(any_of('mid_dark', 'dark', 'second')), baggy=rng.uniform(0.2, 0.5), tucked=False)
+        part('boots', 2, color=col('leather', 0.8), height=any_of('ankle', 'mid'), kind='leather', cuff=True)
+        part('jacket', 5, color=col(any_of('earth', 'mid', 'mid_dark')), length='hip', open=True, collar=True, sleeve=0.95)
+        if rng.random() < 0.5:
+            part('gloves', 3, color=col('dark'), kind='leather', cuff=0.9)
+        part('bag', 7, style='backpack', color=col(any_of('mid_dark', 'earth')), strap=col('dark'))
+        part('belt', 8, color=col('leather'), pouches=rng.choice([0, 1]), buckle=col('mid_light'))
+    elif theme == 'martial':
+        gi = col(any_of('light', 'accent', 'second', 'dark'))
+        part('shirt', 0, color=gi, sleeve=any_of(0.62, 0.97), tucked=False, collar='v', loose=0.8)
+        part('trousers', 1, color=col(any_of('dark', 'mid_dark')) if rng.random() < 0.6 else gi, baggy=rng.uniform(0.7, 1.0),
+             tucked=False)
+        part('boots', 2, color=col('dark', 0.8), height='ankle', kind='cloth')
+        part('belt', 6, color=col(any_of('accent', 'dark', 'second')), pouches=0, buckle=col('dark'), width=0.06)
+        if rng.random() < 0.5:
+            part('gloves', 3, color=col('light', 0.95), kind='cloth', cuff=0.88)
+    elif theme == 'casual':
+        part('shirt', 0, color=col(any_of('accent', 'second', 'light')), sleeve=any_of(0.35, 0.5), tucked=False, loose=0.4)
+        part('trousers', 1, color=col(any_of('mid', 'mid_dark', 'second')), length=any_of('shorts', 'long'), baggy=0.3,
+             tucked=False)
+        part('boots', 2, color=col(any_of('light', 'accent', 'dark')), height='ankle', kind='plastic', smooth=0.4)
+        if rng.random() < 0.5:
+            part('hat', 6, style='cap', color=col(any_of('accent', 'second')))
+        if rng.random() < 0.5:
+            part('bag', 7, style='backpack', color=col(any_of('second', 'accent', 'mid')), strap=col('dark'))
+    else:   # explorer
+        part('shirt', 0, color=col(any_of('light', 'mid_light')), sleeve=any_of(0.6, 0.97), tucked=True, collar='v')
+        part('trousers', 1, color=col(any_of('mid', 'mid_dark')), baggy=rng.uniform(0.3, 0.6), pockets=rng.random() < 0.6,
+             pocket=col('mid_dark'))
+        part('boots', 2, color=col('leather'), height='mid', kind='leather', cuff=True)
+        if rng.random() < 0.5:
+            part('gloves', 3, color=col('mid', 0.75), kind='leather', cuff=0.88)
+        if rng.random() < 0.6:
+            part('jacket', 5, color=col(any_of('mid', 'second', 'mid_dark')), length='hip', open=True, sleeve=any_of(0.6, 0.93))
+        else:
+            part('vest', 4, color=col(any_of('mid', 'second', 'mid_dark')), open=True, pockets=True, pocket=col('mid_dark'))
+        if rng.random() < 0.6:
+            part('hat', 6, style='wide', color=col(any_of('mid_light', 'mid')), band=col('dark'))
+        part('belt', 7, color=leather, pouches=rng.choice([1, 2, 3]), buckle=col('metal'))
+        if rng.random() < 0.5:
+            part('scarf', 8, color=col(any_of('accent', 'second')))
+        part('bag', 9, style=any_of('satchel', 'backpack'), color=col('mid_dark', 1.2), strap=leather, side=any_of(1, -1))
+    if any(p['part'] == 'coat' for p in P):
+        # a belt goes under a coat, out of sight: over it, the coat's front came 3.8 cm through the belt in a jog
+        P[:] = [p for p in P if p['part'] != 'belt']
+    grade(P, theme, style)
+    contrast(P, R['luma'])
+    return P
+
+
+# moods that call for muted clothes: the palette's accents stay for small things (a band, a scarf, a trim)
+SOMBRE = r'brood|melanchol|tense|grim|bleak|oppress|desperat|claustro|somber|sombre|gloom|dread|noir|lonely|cold'
+
+
+def grade(P, theme, style):
+    """Large parts (trousers, a tunic, a coat, a robe, sleeves, a hood) wear the palette's colours muted, in every
+    style: a saturated accent goes only to trim and small parts (magenta breeches under mustard sleeves made a knight
+    garish). A noir hero, or a sombre mood, mutes everything further, coats and trousers darker: a 'tech-noir'
+    palette's neon orange made a detective's coat read as a safety vest."""
+    import colorsys
+    moods = ' '.join((style or {}).get('moods', [])).lower()
+    sombre = theme == 'noir' or bool(re.search(SOMBRE, moods))
+    keep = 0.22 if theme == 'noir' else 0.45 if sombre else 1.0     # the share of saturation left on a big part
+    big = ('shirt', 'trousers', 'coat', 'jacket', 'vest', 'hood', 'robe', 'tunic', 'breeches', 'sleeves', 'helmet', 'hat')
+    for p in P:
+        name = p.get('name') or p['part']
+        for key in ('color', 'trim', 'pocket', 'band', 'strap', 'detail'):
+            c = p.get(key)
+            if not isinstance(c, str) or not re.match(r'^#[0-9a-fA-F]{6}$', c):
+                continue
+            h, l, sat = colorsys.rgb_to_hls(*hexrgb(c))
+            if key == 'color' and name in big:
+                sat = min(sat * keep, 0.2)
+                if name not in ('shirt', 'sleeves'):  # a white shirt is fine; a pale hat or coat read as unfinished
+                    l = min(max(l, 0.1), 0.62)
+            else:
+                sat *= min(1.0, keep * 2.2)
+            dark = 0.82 if theme == 'noir' and name in ('coat', 'trousers', 'jacket', 'hat') and l > 0.3 else 1.0
+            p[key] = rgbhex(colorsys.hls_to_rgb(h, min(l * dark, 0.88), sat))
+
+
+def contrast(P, luma):
+    """Layers that touch must read apart: an outer layer within 0.1 of the lightness of the one under it is moved
+    darker (or lighter, when it is dark already). Shirt / vest / jacket / coat, trousers / coat, trousers / boots."""
+    by = {p['part']: p for p in P}
+
+    def skinlike(h):
+        r, g, b = hexrgb(h)
+        return r > g > b and 0.12 < r - b < 0.5 and 0.3 < luma(h) < 0.75
+    # a sleeve the colour of skin reads as a bare arm: such a shirt goes nearly white
+    for name in ('shirt', 'gloves'):
+        if name in by and skinlike(by[name].get('color', '#000000')):
+            by[name]['color'] = shade(by[name]['color'], 1.7 if name == 'shirt' else 0.45)
+    pairs = [('shirt', 'vest'), ('shirt', 'jacket'), ('shirt', 'coat'), ('vest', 'coat'), ('vest', 'jacket'),
+             ('trousers', 'coat'), ('trousers', 'boots'), ('trousers', 'shirt')]
+    for under, over in pairs:
+        if under in by and over in by and 'color' in by[under] and 'color' in by[over]:
+            a, b = by[under]['color'], by[over]['color']
+            if abs(luma(a) - luma(b)) < 0.1:
+                # away from the layer under it, the way it already leans (dark boots under dark trousers get darker)
+                darker = luma(b) < luma(a) or (luma(b) == luma(a) and luma(a) > 0.3) or over == 'boots'
+                by[over]['color'] = shade(b, 0.62) if darker and luma(b) > 0.06 else shade(b, 1.55)
+
+
+def prop_recipe(kind, theme, R, rng):
+    """A held prop's shape and colours."""
+    metal = '#9ea3a8' if theme not in ('steampunk',) else R['metal']
+    style = {'pistol': 'revolver' if theme in ('frontier', 'steampunk', 'noir') else 'modern',
+             'tool': 'wrench' if theme in ('steampunk', 'street', 'hero') else 'pick'}.get(kind, '')
+    return {'kind': kind, 'style': style, 'hand': 'right', 'name': kind.title(),
+            'colors': {'metal': metal, 'dark': shade(R['dark'], 0.9), 'wood': shade(R['dark'], 1.7) if theme != 'hero' else R['mid_dark'],
+                       'accent': R['metal'] if theme in ('steampunk', 'knight', 'frontier', 'mage') else R['accent'],
+                       'gem': R['accent'], 'glass': '#ffd66b'}}
+
+
 # A pack with no slot table: the first clip whose name matches, shortest name first. (slot, has, has not)
 GUESS = [
     ('idle', r'(^|_)idle', r'crouch|sit|talk|torch|pistol|sword|swim|aim|spell|combat|rifle|bow|block|jump|air'),
@@ -604,6 +1110,10 @@ def cmd_seed(a):
         # for no engine in particular, else any
         where = rel.lower()
         rank = 0 if 'unity' in where else 2 if re.search(r'godot|unreal|(^|[^a-z])ue([^a-z]|$)|gltf', where) else 1
+        if '/legacy/' in '/' + where:      # an older version kept beside the current one (the outfits zip's Legacy/)
+            return
+        if pack.get('parts', {}).get('prefer') and pack['parts']['prefer'] in where:
+            rank -= 1
         if low not in members or rank < members[low][0]:
             members[low] = (rank, base, read)
 
@@ -632,21 +1142,21 @@ def cmd_seed(a):
     for _, base, read in models:
         data = read()
         keep |= {n for n in images_in(data) if n in members}
-        keep |= {n.lower() for n in pack.get('extras', {}).get(base, []) if n.lower() in members}
+        keep |= {n.lower() for n in pack.get('extras', {}).get(base, []) + pack.get('extras', {}).get('*', []) if n.lower() in members}
         if base.lower().endswith('.gltf'):
             keep |= {n for n in buffers_in(data) if n in members}
-    missing = sorted(n for _, base, _r in models for n in pack.get('extras', {}).get(base, []) if n.lower() not in members)
+    missing = sorted({n for _, base, _r in models for n in pack.get('extras', {}).get(base, []) + pack.get('extras', {}).get('*', [])
+                      if n.lower() not in members})
     folder = cache_root() / a.key
-    if folder.exists():
-        shutil.rmtree(folder)
-    folder.mkdir(parents=True)
-    files = {}
-    for low in sorted(keep):
-        _, base, read = members[low]
-        (folder / base).write_bytes(read())
-        files[base] = sha256(folder / base)
-    info = {'key': a.key, 'name': pack['name'], 'seeded_from': src.name, 'seeded': time.strftime('%Y-%m-%d'), 'files': files}
-    write_text(folder / 'pack.json', json.dumps(info, indent=2) + '\n')
+    files = seed_folder(folder, a.key, pack['name'], src.name, [members[low] for low in sorted(keep)])
+    if pack.get('parts'):
+        extra = [m for m in members.values() if named(m[1], pack['parts']['files'])]
+        textures = set()
+        for _, base, read in extra:
+            textures |= {n for n in images_in(read()) if n in members}
+        extra += [members[n] for n in sorted(textures)] + licences
+        got = seed_folder(cache_root() / f'{a.key}-parts', f'{a.key}-parts', pack['name'] + ', parts', src.name, extra)
+        print(f'{a.key}-parts: {sum(f.lower().endswith(MODELS) for f in got)} models (hairstyles) for the dress step')
     size = sum((folder / f).stat().st_size for f in files)
     n_models = sum(f.lower().endswith(MODELS) for f in files)
     n_images = sum(f.lower().endswith(('.png', '.jpg', '.jpeg', '.tga')) for f in files)
@@ -655,6 +1165,27 @@ def cmd_seed(a):
           f'{folder} ({time.time() - t:.1f} s); {takes}')
     if missing:
         print(f'note: {src.name} lacks {", ".join(missing)}: the body keeps the skin its file names')
+
+
+def seed_folder(folder, key, name, seeded_from, members):
+    """Writes members (rank, base name, read) into a cache folder with its pack.json; a folder that already holds the
+    same files is left as it is (a game may be reading it)."""
+    data = {base: read() for _, base, read in members}
+    digests = {base: hashlib.sha256(b).hexdigest() for base, b in data.items()}
+    try:
+        old = json.loads((folder / 'pack.json').read_text(encoding='utf-8'))
+        if old.get('files') == digests and all((folder / b).is_file() for b in digests):
+            return digests
+    except (OSError, ValueError):
+        pass
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    for base, b in data.items():
+        (folder / base).write_bytes(b)
+    info = {'key': key, 'name': name, 'seeded_from': seeded_from, 'seeded': time.strftime('%Y-%m-%d'), 'files': digests}
+    write_text(folder / 'pack.json', json.dumps(info, indent=2) + '\n')
+    return digests
 
 
 def cmd_packs(a):
@@ -685,6 +1216,8 @@ def fetch_pack(game, key, used_for):
     if base not in PACKS:
         die(f'unknown pack {base}: known keys are {", ".join(PACKS)} (a pack of your own: characters.py adopt)', 2)
     pack = PACKS[base]
+    if pack['kind'] == 'outfit':
+        die(f'{base} is an outfit pack: the dress step takes its parts (characters.py add --outfit <theme>), it is not a body', 2)
     info = cached(base)
     if not info:
         die(how_to_seed(base))
@@ -1169,6 +1702,305 @@ def lite_body(game, key, model, cls, used_for):
     return rel
 
 
+# --- dressing -------------------------------------------------------------------------------------------------------
+
+DRESS_SCRIPTS = ('char_dress.py', 'char_measure.py', 'rigmap.py')
+
+
+# The skin textures' own colour (the median of their skin texels, measured once: the pack's dark and light textures
+# hold the same tone) and the tints the body's material takes over them: the skin tone of a character.
+SKIN_MEAN = '#aa7451'
+SKIN_TINTS = ['#ffe9de', '#f2d3c0', '#d9ad8f', '#b88262', '#8f5e43', '#6b4532']
+SIMILAR = 0.8      # two heroes whose features overlap this much are the same hero: draw again
+
+
+def features(recipe):
+    """What makes a hero look like itself, as a set: body, skin, hair, held prop, each part with its cut, and each
+    part's colour quantised (4 levels a channel)."""
+    out = {f'theme {recipe["theme"]}', f'body {recipe["body"]}', f'tint {recipe.get("tint")}', f'weapon {recipe["weapon"]}',
+           f'hair {recipe["hair"]["name"]}', f'beard {recipe["hair"]["beard"]}'}
+    for p in recipe['parts']:
+        cut = [p.get('name') or p['part']] + [f'{k}={p[k] if not isinstance(p[k], float) else round(p[k] * 3) / 3:.3g}' if isinstance(p[k], float)
+                             else f'{k}={p[k]}' for k in sorted(p) if k in ('sleeve', 'length', 'style', 'height', 'open', 'collar',
+                                                                        'tucked', 'baggy', 'pockets', 'pouches', 'hood', 'cuff')]
+        out.add(' '.join(map(str, cut)))
+        if p.get('color'):
+            q = tuple(int(x * 3.999) for x in hexrgb(p['color']))
+            out.add(f'{p.get("name") or p["part"]} colour {q}')
+    return out
+
+
+def similarity(a, b):
+    return len(a & b) / max(1, len(a | b))
+
+
+def signatures(game, name):
+    """The outfit features of every other character under the games folder (and of this game's other ones)."""
+    out = []
+    root = games_folder()
+    seen = set()
+    for spec in list(root.glob('*/Assets/Characters/*/*.character.json')) + list(game.glob('Assets/Characters/*/*.character.json')):
+        spec = spec.resolve()
+        if spec in seen or (spec.parent.name == name and game.resolve() in spec.parents):
+            continue      # this character's own spec, written again
+        seen.add(spec)
+        try:
+            f = json.loads(spec.read_text(encoding='utf-8')).get('outfit', {}).get('features')
+        except (OSError, ValueError):
+            continue
+        if f:
+            out.append(set(f))
+    return out
+
+
+def dress_plan(game, name, genre, body, style, outfit, weapon, pick_body=True):
+    """The dress recipe of a character: theme, parts, hair, body, skin, props and seed. Drawn again (a new seed) while
+    another hero under the games folder shares SIMILAR of its features, so two games never get the same hero."""
+    import random
+    design = design_setting(game)
+    theme = outfit if outfit and outfit != 'auto' else theme_of(style, design)
+    if theme not in THEMES:
+        die(f'--outfit {outfit}: the themes are {", ".join(THEMES)}, or none', 2)
+    taken = signatures(game, name)
+    if not (cache_root() / 'ubc-parts' / 'pack.json').is_file():
+        print(f'note: no hairstyles in the cache: the character gets none. Run seed ubc "<the zip>" once more (it now '
+              f'keeps them in {cache_root() / "ubc-parts"})')
+    D = DRESSABLE['ubc']
+    parts_cache = cache_root() / 'ubc-parts'
+    best = None
+    for attempt in range(16):
+        seed = int(hashlib.sha256(f'{game.name}/{name}/{attempt}'.encode('utf-8')).hexdigest()[:8], 16)
+        rng = random.Random(seed ^ 0x5bd1e995)
+        # the body from the game's seed: one body for every character of a game (they share clip files, and a
+        # clip's footstep events are measured on one body: gate C19d failed a second body's), another across games
+        b_ = random.Random(int(hashlib.sha256(game.name.encode('utf-8')).hexdigest()[:8], 16)).choice(sorted(D['hair'])) \
+            if pick_body else body
+        kind = weapon if weapon and weapon != 'auto' else THEMES[theme]['weapon'].get(genre, 'none')
+        mcof = cache_root() / 'mcof'
+        parts = outfit_recipe(theme, style, genre, seed, kind, b_, mcof if (mcof / 'pack.json').is_file() else None)
+        head = {p.get('name') or p['part'] for p in parts}
+        hairs = list(D['hair'][b_])
+        if head & {'hood'}:
+            hairs = []
+        elif head & {'helmet', 'hat'}:      # only a buzz cut goes under a hat or a helmet: nothing comes through
+            hairs = [h for h in hairs if 'Buzzed' in h]
+        hair = rng.choice(hairs) if hairs else None
+        beard = D['beard'].get(b_) if rng.random() < 0.4 and 'hood' not in head else None
+        if not (parts_cache / 'pack.json').is_file():     # seeded before the kit kept the hairstyles
+            hair = beard = None
+        R = roles(style['palette'] if style else [])
+        props = [prop_recipe(kind, theme, R, rng)] if kind != 'none' else []
+        skirt = any(p['part'] == 'coat' or (p['part'] == 'jacket' and p.get('length') in ('thigh', 'knee')) for p in parts)
+        if kind == 'pistol':      # on the hip; under a coat (its skirt would cover a hip holster) inside the coat
+            props[0]['holster'] = 'chest' if skirt else 'hip'
+            props[0]['colors']['holster'] = R['leather']
+        elif kind in ('sword', 'staff'):      # across the back, in the hand only to strike: an unarmed hit or death
+            props[0]['holster'] = 'back'      # clip swung a held sword's hilt 4.2 cm into the chest
+        elif kind == 'tool':
+            props[0]['holster'] = 'belt'
+        skin = rng.choice(D['skins'][b_])
+        tint = rng.choice(SKIN_TINTS)
+        skin_rgb = tuple(a * b for a, b in zip(hexrgb(SKIN_MEAN), hexrgb(tint)))
+        for p in parts:      # cloth the colour of this skin reads as bare skin: away from it
+            c = p.get('color')
+            if c and p['part'] in ('shirt', 'trousers', 'gloves', 'vest', 'jacket', 'coat', 'hood', 'garment') and \
+                    sum((x - y) ** 2 for x, y in zip(hexrgb(c), skin_rgb)) ** 0.5 < 0.2:
+                p['color'] = shade(c, 1.75) if p['part'] in ('shirt',) else shade(c, 0.5)
+        recipe = {'seed': seed, 'theme': theme, 'weapon': kind, 'style': style['id'] if style else '', 'body': b_,
+                  'skin': skin, 'tint': tint, 'parts': parts, 'props': props, 'design_words': bool(design),
+                  'hair': {'name': hair, 'beard': beard, 'color': rng.choice(HAIR_COLOURS),
+                           'file': str(parts_cache / f'{hair}.fbx') if hair else None,
+                           'beard_file': str(parts_cache / f'{beard}.fbx') if beard else None,
+                           'ref': str(cache_root() / 'ubc' / D['hair_body']),
+                           'texture': str(cache_root() / 'ubc' / D['hair_texture'])},
+                  'eye_texture': str(cache_root() / 'ubc' / D['eye_texture'])}
+        kits = sorted({'Ranger' if '_Ranger_' in p['file'] else 'Peasant' for p in parts if p['part'] == 'garment'})
+        if kits:      # one texture set per hero: its parts come from one of the pack's outfits
+            recipe['garment_textures'] = {k: str(cache_root() / 'mcof' / f'T_{kits[0]}_{n}.png')
+                                          for k, n in (('base', 'BaseColor'), ('normal', 'Normal'), ('orm', 'ORM'))}
+        recipe['features'] = sorted(features(recipe))
+        recipe['signature'] = hashlib.sha256(json.dumps(recipe['features']).encode('utf-8')).hexdigest()[:16]
+        near = max([similarity(set(recipe['features']), t) for t in taken], default=0.0)
+        recipe['attempt'], recipe['nearest'] = attempt, round(near, 3)
+        if best is None or near < best['nearest']:
+            best = recipe
+        if near < SIMILAR:
+            return recipe
+    return best
+
+
+def dressed_build(recipe, check_files, check_clips, steps):
+    """The dressed body, built in Blender once per recipe and kept in the cache (<cache>/ubc-dressed/<hash>/): the
+    FBX, the atlas, the props, the report (with the poke-through check on the clips given). None without Blender and
+    cache."""
+    body = cache_root() / 'ubc' / recipe['body']
+    blend = dict(recipe)
+    blend['hair'] = dict(recipe['hair'])
+    blend['hair']['file'] = recipe['hair']['file']
+    blend['hair']['beard'] = recipe['hair']['beard_file']
+    h = hashlib.sha256(json.dumps(blend, sort_keys=True).encode('utf-8'))
+    for name in DRESS_SCRIPTS:
+        h.update((HERE.parent / 'blender' / name).read_bytes())
+    garments = [Path(p['file']) for p in recipe['parts'] if p['part'] == 'garment'] + \
+        [Path(x) for x in recipe.get('garment_textures', {}).values()]
+    for f in [body] + [Path(x) for x in (blend['hair']['file'], blend['hair']['beard'], blend['hair'].get('ref'),
+                                         blend['hair'].get('texture'), blend.get('eye_texture')) if x and Path(x).is_file()] \
+            + [f for f in garments if f.is_file()] + [Path(f) for f in check_files]:
+        h.update(f.name.encode('utf-8'))
+        h.update(sha256(f).encode('utf-8'))
+    h.update(','.join(sorted(check_clips)).encode('utf-8'))
+    folder = cache_root() / 'ubc-dressed' / h.hexdigest()[:16]
+    stem = 'Dressed'
+    if (folder / 'dress.json').is_file() and (folder / f'{stem}.fbx').is_file():
+        got = json.loads((folder / 'dress.json').read_text(encoding='utf-8'))
+        got['folder'] = str(folder)
+        print(f'  dressed body: from the cache ({folder})')
+        return got
+    b = blender_path()
+    if not b:
+        return None
+    work = folder.with_name(folder.name + '.work')
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    write_text(work / 'recipe.json', json.dumps(blend, indent=1) + '\n')
+    t = time.time()
+    cmd = [b, '-b', '--factory-startup', '--python-exit-code', '2', '-P', str(HERE.parent / 'blender' / 'char_dress.py'), '--',
+           str(body), '--recipe', str(work / 'recipe.json'), '--out', str(work), '--stem', stem, '--json',
+           str(work / 'dress.json'), '--preview', str(work / 'preview.png')]
+    if check_files:
+        cmd += ['--clips'] + [str(f) for f in check_files] + ['--check', ','.join(check_clips)]
+    with open(work / 'dress.log', 'w', encoding='utf-8') as log:
+        code = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT).returncode
+    if code != 0 or not (work / 'dress.json').is_file():
+        lines = (work / 'dress.log').read_text(encoding='utf-8', errors='replace').strip().splitlines()
+        said = [x for x in lines if x.startswith('error:')] or lines[-6:]
+        die('char_dress.py: %s (exit code %d; log: %s)' % (' | '.join(said), code, work / 'dress.log'), 2)
+    if folder.exists():
+        shutil.rmtree(folder)
+    base = folder.parent
+    olds = sorted((d for d in base.iterdir() if d.is_dir() and not d.name.endswith('.work')), key=lambda d: d.stat().st_mtime)
+    for old in olds[:-24]:      # keep the last few dozen outfits
+        shutil.rmtree(old)
+    work.rename(folder)
+    got = json.loads((folder / 'dress.json').read_text(encoding='utf-8'))
+    got['folder'] = str(folder)
+    steps.add(f'blender: dress the body ({", ".join(got["parts"])}) and check it in {len(check_clips)} clips', time.time() - t)
+    return got
+
+
+def lite_dressed(got, cls):
+    """A phone game's dressed body: char_lite.py on the dressed FBX (fingers merged, decimated to 80 % of the class's
+    budget), cached beside it. The file, or None."""
+    tris = int(MOBILE_TRIS.get(cls, MOBILE_TRIS['hero']) * 0.8)
+    script = HERE.parent / 'blender' / 'char_lite.py'
+    folder = Path(got['folder']) / f'lite-{tris}-{hashlib.sha256(script.read_bytes()).hexdigest()[:10]}'
+    out = folder / 'Dressed_Mobile.fbx'
+    if out.is_file() and (folder / 'lite.json').is_file():
+        return out
+    b = blender_path()
+    if not b:
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run([b, '-b', '--factory-startup', '-P', str(HERE.parent / 'blender' / 'char_lite.py'), '--',
+                        str(Path(got['folder']) / 'Dressed.fbx'), '--out', str(out), '--tris', str(tris), '--json',
+                        str(folder / 'lite.json')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if r.returncode != 0 or not out.is_file():
+        print(f'note: the mobile dressed body could not be built (exit code {r.returncode})')
+        return None
+    return out
+
+
+def install_dressed(game, name, recipe, got, used_for, mobile_fbx=None):
+    """The dressed body, its atlas and its props into Assets/Characters/<Name>/Outfit/, with a manifest entry and a
+    notice. Returns (model, {prop name: path}, atlas, metallic map)."""
+    folder = Path(got['folder'])
+    dest = game / 'Assets' / 'Characters' / name / 'Outfit'
+    dest.mkdir(parents=True, exist_ok=True)
+    pairs = [(mobile_fbx or folder / 'Dressed.fbx', f'{name}.fbx'), (folder / 'Dressed_Outfit.png', 'Dressed_Outfit.png'),
+             (folder / 'Dressed_Outfit_MS.png', 'Dressed_Outfit_MS.png'), (folder / 'Dressed_Outfit_N.png', 'Dressed_Outfit_N.png')]
+    if got.get('garment'):
+        pairs += [(folder / f'Dressed_Garment{x}.png', f'Dressed_Garment{x}.png') for x in ('', '_N', '_MS')]
+    props = {}
+    for pr in got.get('props', []):
+        src = folder / Path(pr['file']).name
+        pairs.append((src, f'{name}_{pr["name"]}.fbx'))
+        props[pr['name']] = f'{name}_{pr["name"]}.fbx'
+    rels = []
+    for src, out in pairs:
+        if not (dest / out).is_file() or sha256(dest / out) != sha256(src):
+            shutil.copyfile(str(src), str(dest / out))
+        rels.append((dest / out).relative_to(game).as_posix())
+    kept = {k: v for k, v in recipe.items() if k not in ('hair', 'eye_texture')}
+    kept['hair'] = {k: recipe['hair'][k] for k in ('name', 'beard', 'color')}
+    write_text(dest / f'{name}.dress.json', json.dumps(kept, indent=1) + '\n')
+    rels.append((dest / f'{name}.dress.json').relative_to(game).as_posix())
+    hair = ', '.join(x for x in (recipe['hair']['name'], recipe['hair']['beard']) if x) or 'none'
+    mcof = PACKS['mcof']
+    part_rows = [{'part': p['part'], 'source': 'generated by unity-forge tools/blender/char_dress.py', 'licence': 'CC0 1.0'}
+                 if p['part'] != 'garment' else
+                 {'part': f'{p["name"]}: {Path(p["file"]).name}', 'source': f'{mcof["author"]}, {mcof["name"]} ({mcof["page"]})',
+                  'licence': 'CC0 1.0', 'changes': 'fitted to the body in Blender (moved to its rest pose, pushed out of it, '
+                  'weights from the body under it), texture restyled to the art style'}
+                 for p in recipe['parts']]
+    part_rows += [{'part': f'hair: {hair}', 'source': 'Quaternius, Universal Base Characters (Standard)', 'licence': 'CC0 1.0'},
+                  {'part': f'body: {recipe["body"]}', 'source': 'Quaternius, Universal Base Characters (Standard)', 'licence': 'CC0 1.0'}]
+    part_rows += [{'part': f'prop: {p["kind"]}', 'source': 'generated by unity-forge tools/blender/char_dress.py', 'licence': 'CC0 1.0'}
+                  for p in recipe['props']]
+    made = [p['part'] for p in recipe['parts'] if p['part'] != 'garment']
+    taken = [p['name'] for p in recipe['parts'] if p['part'] == 'garment']
+    changes = (f'the Quaternius body ({recipe["body"]}, skin {recipe["skin"]}) and hairstyle ({hair}) dressed by unity-forge '
+               f'tools/blender/char_dress.py: {", ".join(made) or "nothing"} generated in Blender and '
+               f'fitted to the body (covered body faces removed, weights from the body), one atlas'
+               + (f'; {", ".join(taken)} from Quaternius\' {mcof["name"]} (CC0 1.0), fitted to the body and restyled '
+                  f'(Dressed_Garment.png)' if taken else '')
+               + (f'; held props generated: {", ".join(p["kind"] for p in recipe["props"])}' if recipe['props'] else '')
+               + ('; then lightened for a phone (char_lite.py)' if mobile_fbx else ''))
+    pack = PACKS['ubc']
+    entry = {'name': f'{pack["name"]}, dressed: {name}', 'source': pack['source'], 'url': pack['page'], 'author': pack['author'] +
+             ' (body, hair' + (', outfit parts' if taken else '') + '); unity-forge (outfit, props)', 'licence': CC0['licence'], 'licence_url': CC0['licence_url'],
+             'store': False, 'version': f'built {time.strftime("%Y-%m-%d")} from the cached ubc and ubc-parts', 'files': rels,
+             'used_for': used_for, 'changes': changes, 'kind': 'character', 'rig': 'humanoid', 'clips': 0,
+             'redistribution': 'public', 'parts': part_rows}
+    record(game, entry, lambda files: (f"\n## {entry['name']}\n\n{entry['author']}, {pack['page']}. {CC0['licence']} "
+                                       f"({CC0['licence_url']}). Files: {', '.join('`' + r + '`' for r in files)}. Used for "
+                                       f"{used_for}. Changes: {changes}.\n"))
+    prop_rels = {k: (dest / v).relative_to(game).as_posix() for k, v in props.items()}
+    return rels[0], prop_rels, rels[1], rels[2], part_rows
+
+
+def cmd_dress(a):
+    """The outfit add would give a character, built in Blender (cached) and pictured, without touching the game."""
+    steps = Steps()
+    game = find_game(a.game)
+    pack = PACKS['ubc']
+    if not cached('ubc'):
+        die(how_to_seed('ubc'))
+    if not (cache_root() / 'ubc-parts' / 'pack.json').is_file():
+        die(f'no hairstyles in the cache: run seed ubc "<the zip>" again (it now keeps them in {cache_root() / "ubc-parts"})')
+    body = a.body or default_body(game, pack)
+    style = game_style(game, a.style)
+    recipe = dress_plan(game, a.name, a.genre, body, style, a.outfit, a.weapon, pick_body=not a.body)
+    got = dressed_build(recipe, [], [], steps)
+    if got is None:
+        die('Blender was not found (forge.py blender)', 2)
+    out = _logs(game) / f'{a.name}_dress.png'
+    shutil.copyfile(str(Path(got['folder']) / 'preview.png'), str(out))
+    print(f'{a.name}: {recipe["theme"]} on {body} (skin {recipe["skin"]}), art style {recipe["style"] or "none"}, seed {recipe["seed"]}')
+    for p in recipe['parts']:
+        print('  ' + p['part'] + ': ' + ', '.join(f'{k} {v}' for k, v in p.items() if k not in ('part', 'order')))
+    print(f'  hair: {recipe["hair"]["name"] or "none"}' + (f' + {recipe["hair"]["beard"]}' if recipe['hair']['beard'] else '')
+          + f', {recipe["hair"]["color"]}; held: {recipe["weapon"]}')
+    print(f'  {got["tris_total"]} triangles, bare skin {got["skin_left"] * 100:.0f} %; picture: {out}')
+    steps.table()
+
+
+def _logs(game):
+    folder = game / 'Logs' / 'characters'
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 def cmd_add(a):
     steps = Steps()
     game = find_game(a.game)
@@ -1208,7 +2040,39 @@ def cmd_add(a):
         return model, PACKS[split_key(ref)[0]].get('slots', {})
 
     model, _ = bring(a.character, 'character')
-    if (game / 'Platform.json').is_file() and not a.character.replace('\\', '/').startswith('Assets/') and not a.full_body:
+    body_key = split_key(a.character)[0]
+    own_model = a.character.replace('\\', '/').startswith('Assets/')
+    dressable = not own_model and body_key in DRESSABLE and Path(model).name in DRESSABLE[body_key]['hair']
+    if a.outfit not in ('auto', 'none') and not dressable:
+        die(f'--outfit {a.outfit}: {a.character} cannot be dressed (only a base body of {", ".join(DRESSABLE)} can). Leave '
+            f'--outfit out, or dress the model yourself and add it with --own.', 2)
+    if a.weapon not in ('auto', 'none') and not dressable:
+        die(f'--weapon {a.weapon}: a held prop comes with a dressed body, and {a.character} is not one. For its clip alone: '
+            f'--slot attack={ARMED.get(a.weapon, ARMED["none"])["attack"][0]}', 2)
+    dressing = a.outfit != 'none' and dressable
+    if dressing and not blender_path():
+        print('note: Blender was not found: the character cannot be dressed and stays the bare base body, with empty '
+              f'hands (gate C27 fails it). python3 {KIT / "tools" / "forge.py"} blender says how to install Blender.')
+        dressing = False
+    recipe = None
+    if dressing:
+        style = game_style(game, a.style)
+        recipe = dress_plan(game, a.name, a.genre, Path(model).name, style, a.outfit, a.weapon,
+                            pick_body=split_key(a.character)[1] == '')
+        print(f'  outfit: {recipe["theme"]} (art style {style["id"] + " " + style["name"] if style else "none: Docs/ArtStyle.md is missing"}), '
+              f'{", ".join(p.get("name") or p["part"] for p in recipe["parts"])}; hair {recipe["hair"]["name"] or "none"}'
+              + (f' and {recipe["hair"]["beard"]}' if recipe['hair']['beard'] else '') + f'; held: {recipe["weapon"]}'
+              + (f' (seed tried {recipe["attempt"] + 1} times: another game had the same hero)' if recipe['attempt'] else ''))
+    elif a.outfit != 'none' and body_key in DRESSABLE:
+        print(f'note: {Path(model).name} cannot be dressed (no hairstyle set for it): it stays a bare body')
+    if not recipe and a.weapon not in ('auto', 'none'):
+        die(f'--weapon {a.weapon}: a held prop comes with a dressed body (this one is not: --outfit none, or no Blender). For '
+            f'its clip alone: --slot attack={ARMED.get(a.weapon, ARMED["none"])["attack"][0]}', 2)
+    kind = recipe['weapon'] if recipe else 'none'
+    if kind not in ARMED:
+        die(f'--weapon {kind}: the kinds are {", ".join(WEAPONS)}', 2)
+    if (game / 'Platform.json').is_file() and not a.character.replace('\\', '/').startswith('Assets/') and not a.full_body \
+            and not dressing:
         lite = None if a.no_build else steps.run('a mobile body', lite_body, game, a.character, model, a.cls, used_for)
         if lite:
             model = lite
@@ -1239,6 +2103,15 @@ def cmd_add(a):
             die(f"--speed wants <slot>=<m/s>, not '{pair}'")
     without = {s for part in a.without for s in part.split(',') if s}
     unknown = [s for s in list(chosen) + list(speeds) + sorted(without) if s not in SLOTS]
+    armed = ARMED[kind]
+    held_drop = [s for s, _t in slot_list(a.genre, a.tier) if s in armed['drop'] and s not in chosen and s not in without
+                 and SLOTS[s][0] != 'later']
+    if held_drop:
+        print(f'note: held: {kind}: no {", ".join(held_drop)} (they need {"a gun" if kind != "pistol" else "a second clip"}); '
+              f'--slot <slot>=<clip> brings one back')
+        without |= set(held_drop)
+    if 'attack' not in chosen:
+        table['attack'] = list(armed['attack']) + [c for c in table.get('attack', []) if c not in armed['attack']]
     if unknown:
         die(f'unknown slot(s) {", ".join(unknown)}: see `characters.py sets --genre {a.genre} --tier {a.tier}`')
     wanted = [(s, tier) for s, tier in slot_list(a.genre, a.tier) if s not in without]
@@ -1248,10 +2121,10 @@ def cmd_add(a):
     names = [(src, clip_names(game / src)) for src in sources]
     combo = [x for x in ('attack', 'attack_2', 'attack_3') if x in wired and wiring(a.genre, a.tier, x)[0] == 'action']
     if len(combo) > 1:
-        # a combo plays one weapon's hits: a pack's combo table wins over its single attack
+        # a combo plays one weapon's hits: the held prop's combo (empty hands: jab, cross, jab), then a pack's own
         for key in [split_key(r)[0] for r in a.animations if r in PACKS or split_key(r)[0] in PACKS]:
-            for slot, clip in PACKS[key].get('combo', {}).items():
-                if slot in combo:
+            for slot, clip in list(PACKS[key].get('combo', {}).items()) + list(armed['combo'].items()):
+                if slot in combo and slot not in chosen:
                     table[slot] = [clip] + [c for c in table.get(slot, []) if c != clip]
     found = resolve_slots(wired, names, table, chosen)
     missing_m = [s for s, tier in wanted if tier == 'm' and s in found and not found[s] and s not in optional]
@@ -1345,6 +2218,67 @@ def cmd_add(a):
         if layer == 'upper':
             upper.append(s)
     absent = [s for s in wired if s not in [r['id'] for r in slots]]
+    outfit, props, dressed_rows = None, [], []
+    if recipe:
+        t = time.time()
+        check = sorted({(r['clip'], r['source']) for r in slots})
+        check_files = sorted({str(game / src) for _c, src in check})
+        got = dressed_build(recipe, check_files, [c for c, _s in check], steps)
+        if got is None:
+            print('note: Blender was not found and this outfit is not cached: the character stays a bare body '
+                  f'(python3 {KIT / "tools" / "forge.py"} blender says how to install it)')
+        else:
+            mobile = None
+            if (game / 'Platform.json').is_file() and not a.full_body:
+                mobile = steps.run('a mobile dressed body', lite_dressed, got, a.cls)
+                if mobile is None:
+                    die('the phone body of the dressed character could not be built (char_lite.py; see its log)', 2)
+            model, prop_files, atlas, ms, part_rows = steps.run('get the dressed body', install_dressed, game, a.name,
+                                                                 recipe, got, used_for, mobile)
+            pack_folder = Path(PACKS[body_key]['folder'])
+            tex = lambda f: (Path('Assets/ThirdParty') / pack_folder / f).as_posix()
+            D = DRESSABLE[body_key]
+            skin_mat = D['skin_material'][recipe['body']]
+            dressed_rows = [
+                {'match': skin_mat, 'color': recipe.get('tint', '#FFFFFF'), 'baseMap': tex(recipe['skin']),
+                 'normalMap': tex(D['normal'][recipe['body']]), 'smoothness': 0.3},
+                {'match': 'Outfit', 'color': '#FFFFFF', 'baseMap': atlas, 'metallicMap': ms,
+                 'normalMap': atlas.replace('_Outfit.png', '_Outfit_N.png')}]
+            if got.get('garment'):
+                g = atlas.replace('_Outfit.png', '_Garment.png')
+                dressed_rows.append({'match': 'Garment', 'color': '#FFFFFF', 'baseMap': g, 'metallicMap': g.replace('.png', '_MS.png'),
+                                     'normalMap': g.replace('.png', '_N.png')})
+            for need in (recipe['skin'], D['normal'][recipe['body']]):
+                if not (game / tex(need)).is_file():
+                    shutil.copyfile(str(cache_root() / body_key / need), str(game / tex(need)))
+            poke = got.get('poke', {})
+            grip_clip = ARMED[recipe['weapon']].get('grip')
+            grip_src = next((src for src, ns in names if grip_clip in ns), '') if grip_clip else ''
+            for pr in got.get('props', []):
+                holster = next((x.get('holster') or '' for x in recipe['props'] if x['kind'] == pr['kind']), '')
+                props.append({'kind': pr['kind'], 'name': pr['name'], 'model': prop_files[pr['name']], 'hand': pr['hand'],
+                              'holster': holster, 'socket': 'HandSocket_' + ('R' if pr['hand'] == 'right' else 'L'),
+                              'grip': grip_clip if grip_src else '', 'gripSource': grip_src, 'gripTime': 0.0})
+            dfm = poke.get('deform', {})
+            outfit = {'preset': recipe['theme'], 'style': recipe['style'], 'seed': recipe['seed'],
+                      'signature': recipe['signature'], 'features': recipe['features'], 'weapon': recipe['weapon'],
+                      'skinMaterials': [skin_mat], 'parts': part_rows, 'skinLeft': got.get('skin_left', 1.0),
+                      'pokeWorstCm': poke.get('body_worst', -1.0), 'pokeLost': dfm.get('lost', -1.0),
+                      'followCm': dfm.get('drift', -1.0), 'thickMm': dfm.get('thin_mm', -1.0),
+                      'insideShare': dfm.get('pen_share', -1.0), 'pokeLayersCm': poke.get('layers_worst', -1.0),
+                      'pokeClips': sorted(poke.get('clips', {})), 'pokeRegions': [f'{k} {v}' for k, v in sorted(poke.get('body_cm', {}).items())],
+                      'triangles': got.get('tris_total', 0)}
+            shutil.copyfile(str(Path(got['folder']) / 'preview.png'), str(_logs(game) / f'{a.name}_dress.png'))
+            print(f'  dressed: {got["tris_total"]} triangles, bare skin {got.get("skin_left", 0) * 100:.0f} % of the body; '
+                  f'in {len(poke.get("clips", {}))} clips: body through cloth {poke.get("body_worst", 0):.2f} cm, cloth '
+                  f'through cloth {poke.get("layers_worst", 0):.2f} cm, follows its body to {dfm.get("drift", 0):.2f} cm, '
+                  f'{dfm.get("pen_share", 0) * 100:.1f} % inside the body, thinnest {dfm.get("thin_mm", 0):.1f} mm (gate C28); '
+                  f'Blender picture: Logs/characters/{a.name}_dress.png ({time.time() - t:.1f} s)')
+    if outfit is None and body_key in DRESSABLE and not own_model:
+        # a pack's base body left bare (--outfit none, or no Blender): recorded, so gate C27 fails it
+        outfit = {'preset': 'none', 'skinMaterials': [DRESSABLE[body_key]['skin_material'].get(Path(model).name.replace('_Mobile', ''), '*')]}
+        print('WARNING: the bare base body' + (' (--outfit none)' if a.outfit == 'none' else '') + '. Gate C27 fails it: '
+              'no shipped game shows a mannequin.')
     layers = [{'name': 'UpperBody', 'blending': 'override', 'weight': 1.0, 'mask': UPPER_MASK, 'slots': upper}] if upper else []
     colours = []
     for pair in a.color:
@@ -1359,13 +2293,18 @@ def cmd_add(a):
             restyle['materials'] = [dict(m) for m in given.get('materials', [])]
         except (OSError, ValueError, AttributeError) as e:
             die(f'--restyle {a.restyle}: {e} (it holds {{"shader": "...", "materials": [{{"match": "...", "color": "#RRGGBB"}}]}})')
-    restyle['materials'] = colours + restyle['materials']   # --color first: the first rule that matches a material applies
+    # --color first, then the dressed body's own rows, then --restyle: the first rule that matches a material applies
+    restyle['materials'] = colours + dressed_rows + restyle['materials']
     spec = {
         'schema': 'forge-character/v1', 'name': a.name, 'genre': a.genre, 'tier': a.tier, 'class': a.cls, 'rig': rig, 'model': model,
         'scale': 1.0, 'height': a.height, 'clipSources': sources,
         'generic': {'root': a.root, 'hips': a.hips, 'feet': [f for f in a.feet.split(',') if f]},
         'profile': GENRES[a.genre]['profile'], 'slots': slots, 'restyle': restyle, 'layers': layers,
     }
+    if outfit:
+        spec['outfit'] = outfit
+    if props:
+        spec['props'] = props
     write_text(spec_path, json.dumps(spec, indent=2) + '\n')
     steps.add('write the spec', time.time() - t)
     mirrored = [r['id'] for r in slots if r['mirror']]
@@ -2000,7 +2939,21 @@ def main():
     c.add_argument('--rebuild-gaits', action='store_true', help='the pack\'s forward run and sprint rebuilt in Blender '
                    '(played backward twice: facing +Z, foot-locked) instead of turned straight by a rotation offset')
     c.add_argument('--strict', action='store_true', help='a failed [P] gate stops the run too (else it warns)')
+    c.add_argument('--outfit', default='auto', help=f'dress the body: auto (from the art style), a theme '
+                   f'({", ".join(THEMES)}), or none (the bare base body: gate C27 fails it)')
+    c.add_argument('--weapon', default='auto', help=f'the held prop: auto (from the theme and genre), or one of {", ".join(WEAPONS)}; '
+                   'the attack slot plays its clip (none: a jab)')
+    c.add_argument('--style', help='an art style id for the outfit (default: the one in Docs/ArtStyle.md)')
     c.set_defaults(fn=cmd_add)
+    c = sub.add_parser('dress', help='Blender: the outfit add would give a character, pictured (nothing in the game changes)')
+    c.add_argument('game')
+    c.add_argument('--name', default='Player')
+    c.add_argument('--genre', choices=sorted(GENRES), default='third-person')
+    c.add_argument('--outfit', default='auto')
+    c.add_argument('--weapon', default='auto')
+    c.add_argument('--style', help='an art style id (default: the one in Docs/ArtStyle.md)')
+    c.add_argument('--body', help='a body of the ubc pack (default: chosen by the game\'s name)')
+    c.set_defaults(fn=cmd_dress)
     c = sub.add_parser('build', help='run the Unity step again for the specs in Assets/Characters')
     c.add_argument('game')
     c.add_argument('--character', help='one spec by name (default: all)')

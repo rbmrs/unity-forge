@@ -420,9 +420,16 @@ namespace __PROJECT__.EditorSteps
                 checks["fog"] = "linear past the walls (the backdrop)";
             }
             checks["shadows"] = Shadows(plan.look, topDown);
-            var volume = new GameObject("Post").AddComponent<Volume>();
-            volume.isGlobal = true;
-            volume.sharedProfile = PostProfile(plan.look);
+            // the art style's render pack owns tonemapping, bloom and the grade (the pipeline's default profile, set by
+            // RenderPackSetup.Apply): a global Volume here would override it, so with a pack there is none
+            if (File.Exists("Docs/RenderPack.json")) checks["post"] = "the render pack's (no scene Volume)";
+            else
+            {
+                var volume = new GameObject("Post").AddComponent<Volume>();
+                volume.isGlobal = true;
+                volume.sharedProfile = PostProfile(plan.look);
+                checks["post"] = "Tracer_Post";
+            }
 
             // sound
             var cues = new List<TracerAudio.Cue>();

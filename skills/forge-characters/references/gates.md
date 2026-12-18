@@ -1,4 +1,4 @@
-# Gates for characters and clips: Blender (C1 to C12), Unity (C13 to C26)
+# Gates for characters and clips: Blender (C1 to C12), Unity (C13 to C30)
 
 `blender -b --factory-startup -P tools/blender/char_gates.py -- <file> --class hero|npc|crowd --platform pc|mobile`
 prints this table as PASS / FAIL / SKIP. Exit code 1 = a gate failed, 2 = bad input or a crash (one line, or a
@@ -90,7 +90,7 @@ Worse in any of these: `adapt` exits 1, and `add` leaves the clip out with a not
 the body's, not the clip's: they run but are not judged here. Built in-place loops get a foot lock (each planted ball
 held on the ground's line by leg IK), so they slide less than their source.
 
-# Unity gates (C13 to C26, with the budgets C2 to C4 on the prefab)
+# Unity gates (C13 to C30, with the budgets C2 to C4 on the prefab)
 
 `python3 "<forge>/tools/characters.py" gate-unity <game> [--character <Name>] [--class hero|npc|crowd] [--platform pc|mobile]`
 runs them on a game's characters as they are, building nothing: the model, clips, controller and prefab after a hand
@@ -137,7 +137,12 @@ fix below).
 | C23 | Foot slide in Unity | the planted feet carry the body within 20 degrees and 15 % of the velocity at each child's place, 25 degrees and 40 % between neighbours (and idle to the first gait); at a child, drift per contact <= the clip's own + 0.5 cm, and a planted foot's lowest vertex <= 1 cm above its rest height | `CharacterAnimator.Move` drives the trees (the crouch tree too) while the body moves at that velocity. Low frames slower than the body give the velocity the feet carry; planted frames (low, slower than 0.2 of the body's speed) make the contacts. The clip's own drift is Blender's C9 rule on the clip alone through the Animator, read the same way | P |
 | C24 | Renderers | 1 to 3 skinned meshes, <= 3 materials (the research says 1, 2 with a separate head: the default body has 3) | the prefab | P |
 | C25 | Licences | no private-only pack in a public repo | `characters.py check` | fixed |
-| C26 | Visual review | - | a person or an agent looks at the strips | SKIP |
+| C26 | Visual review | - | a person or an agent looks at the strips and `<Name>_turnaround.png` | SKIP |
+| C27 | Dressed | <= 35 % of the body seen from 8 sides is bare skin, and a pack's base body wears an outfit (`--outfit none` fails) | the prefab in its idle pose, baked; 64 x 128 rays from each of 8 sides (12 degrees above); a hit on a material the spec's `outfit.skinMaterials` names is skin. SKIP without an outfit record (the game's own model) | P |
+| C28 | Outfit deforms | in every clip the slots play: a kept body edge comes through the cloth by <= 1 cm; every layer vertex stays within 1.5 cm of where the body under it would carry it; <= 3 % of layer vertices go inside the body; no layer is thinner than 1 mm at rest; cloth comes through cloth by <= 2 cm (1.80 m body); every clip played was checked | `char_dress.py` at dress time, the **whole body** (before its covered faces go) posed beside the outfit, every clip sampled at 10 moments, linear blend skinning as Unity does. **Body edge**: each kept body vertex under a cloth face at rest (within 3.5 cm, behind it, facing the same way, inside its footprint) must stay behind the nearest cloth face of that part over it; one that slipped out from under every face is scored against the face it is nearest beside (it fails when it stands in front of it); the share that slipped is printed. **Follow**: each layer vertex against its place skinned with the weights of the body point it grew from (a rigid or blurred layer leaves it). **Inside**: signed distance to the posed whole body, deeper than 0.5 cm and deeper than at rest; a share, because creases (a knee, a squat) fold the body into itself too. **Thickness**: the 1st percentile of each layer vertex's distance to the body at rest. **Cloth through cloth**: an inner layer's kept vertices against the faces of the layers over it, as the body edge; a coat's skirt must stay 1 cm off the legs. Hair, eyes and rigid items (hats, pouches, bags) are not cloth. Limits in `CharacterGates.cs` | P |
+| C29a | Prop on its socket | each held prop under its socket under its bone: a hand, or where it rests (HolsterSocket_R on the right thigh, HolsterSocket_C on the chest, BackSocket on the chest, BeltSocket_L on the left thigh) | the prefab | fixed |
+| C29 | Prop gripped | each finger tip within 4.5 cm of the grip axis (11 cm hand, scaled; a gun's index may instead lie along the frame, 6 cm above the grip) in 5 moments of every clip the prop is in the hand for (a prop put away: attack, shoot, reload), the socket fixed on the hand, the prop <= 2 cm into the body; a prop put away (holster, back, belt) <= 2 cm into the body in every other clip, the arms left out (an arm brushes a holster as it swings, or a tool on the belt in a crouch), and a hip holster's own leather (the outfit within 8 cm of the socket: it wraps the gun); HolsterSocket_C is out of sight and not judged. A body with finger bones and no grip pose fails. No finger bones (a phone body): the finger test is left out | the clip sampled, `CharacterGear.Draw` and `ApplyGrip`, the tips 0.6 of a distal bone past its head; each prop vertex against the nearest vertex of the body and outfit (the holding hand left out) and its normal; then the prop on its rest socket, 5 moments of each other clip, each prop vertex within 3 cm of a body or outfit vertex judged against its normal (5 cm off a curved surface, its tangent plane put an outside point 4 cm in); the row names the clip, the mesh and the bone of the worst point | P |
+| C30 | No moonwalk | the body travels faster than 0.2 m/s only on legs that take >= 90 % of their pose from locomotion; a planted foot's contact slides <= 3 cm; the body walks away within 6 s | the bridge drives the attack (else the first one-shot that roots the body) standing and while walking, movement asked through it (from 0.25 s, standing), the motor moving by what `Move` returns (the bridge's `BeforeAnimator`/`AfterAnimator` around each step): the legs' share is the base layer's weight on Locomotion or Crouch less what a weighted `<Layer>Still` copy overrides | P |
 
 The build's own checks (ground speed found, every state has a motion, layers and masks, humanoid clips, action events
 on the clips, the prefab's Animator and bridge, materials, the strip, no console error) run in the same pass and print
@@ -183,3 +188,9 @@ Without Blender and cache the full body stays and C2 and C3 warn, naming this fi
   the bridge does (`stillFade`). Without the bridge (C19b fails), the parameters are set directly, without its damping
   and without its turn onto a diagonal.
 - Not built: C20, C22's "hips never below half height".
+- C28 is measured in Blender on the full dressed body; a phone game plays the decimated copy (`char_lite.py`). Its
+  pairing (one face of one part, within its footprint) misses a vertex that slides under another part.
+- C28's regression cases (`FORGE_DRESS_FAULT=rigid|blur|thin` on `char_dress.py` breaks the shirt that way: a shirt made rigid on the chest, its weights blurred 15 rings, made 1.2 mm thin): each
+  fails (follow 65 cm and cloth through cloth 7.5 cm; follow 4.6 cm and 3.1 cm; 0 mm thick), the same outfit as built
+  passes (follow 0.66 cm, 1.1 % inside, 1.4 mm, 1.4 cm). The inside share alone does not tell them apart (1.1 to 2.5
+  %): it catches gross failures only.

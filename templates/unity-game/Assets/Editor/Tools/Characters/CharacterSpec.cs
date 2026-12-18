@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEngine;
+using __PROJECT__.Characters;
 
 namespace __PROJECT__.EditorTools.Characters
 {
@@ -44,6 +45,13 @@ namespace __PROJECT__.EditorTools.Characters
         /// <summary>Layers above the base layer, each with its AvatarMask (built by script) and the slots it plays:
         /// the upper-body layer plays actions (a combo, shoot, reload, equip) while the legs keep the base layer.</summary>
         public Layer[] layers = Array.Empty<Layer>();
+        /// <summary>What the character wears (characters.py add dresses a pack's base body): the theme, the parts and
+        /// their licences, the skin materials, and the poke-through check of char_dress.py. Null: no record (a model
+        /// the game made, or a spec from before outfits).</summary>
+        public Outfit outfit;
+        /// <summary>Held props: each on a hand socket the prefab gets (HandSocket_R, HandSocket_L), with the clip whose
+        /// fingers close round its grip (CharacterGear holds that pose over every clip).</summary>
+        public Prop[] props = Array.Empty<Prop>();
 
         /// <summary>The override controllers of this character (Overrides/<Name>.override.json): not in the spec file.</summary>
         [NonSerialized] public List<Override> overrides = new List<Override>();
@@ -104,6 +112,16 @@ namespace __PROJECT__.EditorTools.Characters
             spec.restyle = spec.restyle ?? new Restyle();
             spec.restyle.materials = spec.restyle.materials ?? Array.Empty<MaterialRule>();
             spec.layers = spec.layers ?? Array.Empty<Layer>();
+            spec.props = spec.props ?? Array.Empty<Prop>();
+            if (spec.outfit != null && string.IsNullOrEmpty(spec.outfit.preset)) spec.outfit = null;
+            if (spec.outfit != null)
+            {
+                spec.outfit.skinMaterials = spec.outfit.skinMaterials ?? Array.Empty<string>();
+                spec.outfit.pokeClips = spec.outfit.pokeClips ?? Array.Empty<string>();
+                spec.outfit.parts = spec.outfit.parts ?? Array.Empty<OutfitPart>();
+            }
+            foreach (var p in spec.props)
+                if (string.IsNullOrEmpty(p.model)) throw new Exception($"{path}: a prop needs a \"model\"");
             foreach (var l in spec.layers)
             {
                 l.mask = l.mask ?? Array.Empty<string>();
@@ -291,6 +309,10 @@ namespace __PROJECT__.EditorTools.Characters
         public float metallic = -1f;
         /// <summary>#RRGGBB emission colour. Empty: none.</summary>
         public string emission = "";
+        /// <summary>Empty keeps the imported normal map, "none" drops it, else a texture path (imported as a normal map).</summary>
+        public string normalMap = "";
+        /// <summary>A metallic map (R metallic, A smoothness) inside the project; empty: none.</summary>
+        public string metallicMap = "";
         /// <summary>A shader for this material only (the game's toon or outline shader).</summary>
         public string shader = "";
         /// <summary>Any other shader properties, by name.</summary>
@@ -329,6 +351,74 @@ namespace __PROJECT__.EditorTools.Characters
         /// its pelvis turn, a moving one keeps the legs walking.</summary>
         public bool fullBodyWhenStill = true;
         public const string StillSuffix = "Still";
+    }
+
+    /// <summary>The outfit record of a spec (written by characters.py add).</summary>
+    [Serializable]
+    public class Outfit
+    {
+        /// <summary>The theme (soldier, frontier, steampunk, knight, mage, hero, noir, street, explorer, casual), or
+        /// "none": the bare base body, which gate C27 fails.</summary>
+        public string preset = "";
+        public string style = "";
+        public long seed;
+        public string signature = "";
+        public string weapon = "";
+        /// <summary>The materials that are bare skin (the body's own), for the coverage gate C27.</summary>
+        public string[] skinMaterials = Array.Empty<string>();
+        public OutfitPart[] parts = Array.Empty<OutfitPart>();
+        /// <summary>The share of the body's surface left bare (Blender, rest pose).</summary>
+        public float skinLeft = 1f;
+        /// <summary>char_dress.py's check over every clip played (cm and shares on a 1.80 m body; -1: not run). Gate C28
+        /// holds them to CharacterGates' limits: a kept body edge through the cloth, the share of those edge vertices
+        /// no cloth face is over any more, how far a layer leaves the place the body under it would carry it, the
+        /// share of layer vertices inside the body, the thinnest layer at rest (mm), cloth through cloth.</summary>
+        public float pokeWorstCm = -1f;
+        public float pokeLost = -1f;
+        public float followCm = -1f;
+        public float insideShare = -1f;
+        public float thickMm = -1f;
+        public float pokeLayersCm = -1f;
+        /// <summary>What makes the hero look like itself (characters.py compares heroes by them).</summary>
+        public string[] features = Array.Empty<string>();
+        public string[] pokeClips = Array.Empty<string>();
+        public string[] pokeRegions = Array.Empty<string>();
+        public int triangles;
+    }
+
+    [Serializable]
+    public class OutfitPart
+    {
+        public string part = "";
+        public string source = "";
+        public string licence = "";
+    }
+
+    [Serializable]
+    public class Prop
+    {
+        public string kind = "";
+        public string name = "";
+        /// <summary>The prop's model inside the project: its origin is the grip, +Y along the grip (out of the thumb
+        /// side of the fist), +Z where the knuckles point (a barrel, a lantern's body).</summary>
+        public string model = "";
+        public string hand = "right";
+        public string socket = "HandSocket_R";
+        /// <summary>The clip whose fingers close round the grip, its file, and the moment (seconds).</summary>
+        public string grip = "";
+        public string gripSource = "";
+        public float gripTime;
+        /// <summary>Where the prop rests when not in use: "" (always in the hand), "hip" (a holster on the right hip,
+        /// HolsterSocket_R), "chest" (out of sight inside a coat, HolsterSocket_C), "back" (a blade or a staff across
+        /// the back, BackSocket) or "belt" (a tool hanging on the left hip, BeltSocket_L). It comes to the hand while a
+        /// state tagged Use plays (attack, shot, reload) and goes back after it: a hit or a death never finds it in
+        /// the hand (an unarmed reaction's fists fly to the chest: a sword's hilt went 4.2 cm into the body).</summary>
+        public string holster = "";
+        public bool Holstered => holster == "hip" || holster == "chest" || holster == "back" || holster == "belt";
+        /// <summary>The socket the prop rests in (its own hand socket when it is never put away).</summary>
+        public string Home => holster == "hip" ? CharacterGear.Holster : holster == "chest" ? CharacterGear.Hidden
+            : holster == "back" ? CharacterGear.Back : holster == "belt" ? CharacterGear.Belt : socket;
+        public bool Right => hand != "left";
     }
 
     /// <summary>What one run found and made. Logs/characters/<Name>.report.json.</summary>

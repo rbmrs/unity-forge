@@ -29,7 +29,20 @@ Take one when the game strafes a lot (a lock-on shooter, a twin-stick); `add` us
 | Key | Zip (Standard, free) | Taken by `seed` | Left out |
 |---|---|---|---|
 | `ual1` | 15 MB: Unity, Unreal-Godot folders, setup pictures | `UAL1_Standard.fbx` (43 takes, in place: idle, walk, jog, sprint, crouch, jump start / loop / land, roll, sword, punches, hits, death, pistol, spells, sit, swim, dance, interact ...) and `License.txt` | the `_RM` root-motion copy, the GLB copies, pictures |
-| `ubc` | 122 MB: 2 bodies, 8 hairstyles, per engine | `Superhero_Male_FullBody.fbx`, `Superhero_Female_FullBody.fbx` (the UAL rig, about 1.8 m), the 12 textures they name (Unity's OpenGL normal maps), the second skin texture of each, `License_Standard.txt` | the hairstyles (separate models), the glTF and Unreal copies |
+| `ubc` | 122 MB: 2 bodies, 8 hairstyles, per engine | `Superhero_Male_FullBody.fbx`, `Superhero_Female_FullBody.fbx` (the UAL rig, about 1.8 m), the 12 textures they name (Unity's OpenGL normal maps), the second skin texture of each, `License_Standard.txt`; into `ubc-parts/`: the 8 hairstyles and 2 eyebrow sets rigged to the head bone, their textures, the licence (for the dress step) | the hairstyles at the origin, the glTF and Unreal copies |
+
+## Outfits and gear
+
+`add` dresses the default body with an outfit made in Blender (references/outfits.md): no download. With the
+Modular Character Outfits pack seeded (`seed mcof "<zip>"`, key `mcof`), fantasy themes wear its modelled parts,
+fitted and restyled. CC0 packs, read 2026-12 (none is fetched by the kit; a person downloads):
+
+| Pack | Licence | Fits the UBC rig | Notes |
+|---|---|---|---|
+| **Quaternius Modular Character Outfits, Fantasy** (quaternius.com/packs/modularcharacteroutfitsfantasy.html, itch.io: quaternius.itch.io/modular-character-outfits-fantasy) | CC0 1.0 | yes: made for the Universal Base Characters, Humanoid rig, UAL compatible | **taken by the kit (key `mcof`)**. The Standard zip (v2.0, about 280 MB) holds 2 of the 12 outfits: ranger and peasant, male and female, 26 parts (FBX for Unity, glTF), one texture set each (base colour, 2 more colourways, normal, ORM), on the slimmer "Regular" body (not in the UBC Standard zip): the dress step moves each part to the Superhero body. `seed` takes the current FBX parts and the textures (its Legacy folder is left out). Fantasy only |
+| Quaternius Universal Base Characters, Source | paid | yes | 20 hairstyles (the Standard zip has 8) and the skin and eye shaders |
+| KayKit (Kay Lousberg) character packs | CC0 1.0 | no: their own small rigs | chunky stylised bodies with their own clips; `adopt ... --rig generic` or their own Humanoid mapping |
+| Kenney character packs | CC0 1.0 | no | blocky low-poly figures; downloads behind a donation page |
 
 ## What the tool knows by key
 

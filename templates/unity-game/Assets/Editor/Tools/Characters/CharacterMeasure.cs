@@ -621,11 +621,13 @@ namespace __PROJECT__.EditorTools.Characters
                 var h = rig.Hips;
                 for (var e = 0; e < rig.ends.Length; e++) { q[e, i] = rig.End(e); p[e, i] = q[e, i] - h; }
             }
-            // the end that moves the most: its top speed
-            int best = 0, peak = 1;
+            // the end that moves the most: its top speed, after the blend into the action (the bridge drops an event
+            // while its clip weighs 0.5 or less, so a hit measured inside the blend-in would never fire)
+            var from = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max(0f, spec.profile.actionIn) / dt) + 1, 1, n - 2);
+            int best = 0, peak = from;
             float top = 0f;
             for (var e = 0; e < rig.ends.Length; e++)
-                for (var i = 1; i < n; i++)
+                for (var i = from; i < n; i++)
                 {
                     var v = (p[e, i] - p[e, i - 1]).magnitude / dt;
                     if (v > top) { top = v; best = e; peak = i; }
@@ -636,7 +638,7 @@ namespace __PROJECT__.EditorTools.Characters
             if (attack)
             {
                 var start = peak;
-                while (start > 1 && Speed(start - 1) >= 0.5f * top) start--;
+                while (start > from && Speed(start - 1) >= 0.5f * top) start--;
                 var end = peak;
                 while (end < n - 1 && Speed(end + 1) >= 0.5f * top) end++;
                 var contact = peak;

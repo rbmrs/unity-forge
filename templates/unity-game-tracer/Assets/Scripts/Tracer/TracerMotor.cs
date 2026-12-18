@@ -54,6 +54,8 @@ namespace __PROJECT__.Tracer
         float releasedAt;
         const float bufferSeconds = 0.3f;
         System.Reflection.PropertyInfo isActing, canCancel;
+        Action cancelAction;                            // the bridge's CancelAction, when its version has it
+        Func<Vector3, float, Vector3> moveReturning;     // the bridge's Move that returns the velocity to travel by
         int locomotionHash;
         bool hasLocomotion;
         string phase = "idle";
@@ -96,6 +98,12 @@ namespace __PROJECT__.Tracer
             var t = character.GetType();
             isActing = t.GetProperty("IsActing");
             canCancel = t.GetProperty("CanCancel");
+            var cancelInfo = t.GetMethod("CancelAction", Type.EmptyTypes);
+            if (cancelInfo != null && cancelInfo.ReturnType == typeof(void))
+                cancelAction = (Action)Delegate.CreateDelegate(typeof(Action), character, cancelInfo);
+            var moveInfo = t.GetMethod("Move", new[] { typeof(Vector3), typeof(float) });
+            if (moveInfo != null && moveInfo.ReturnType == typeof(Vector3))
+                moveReturning = (Func<Vector3, float, Vector3>)Delegate.CreateDelegate(typeof(Func<Vector3, float, Vector3>), character, moveInfo);
             locomotionHash = Animator.StringToHash("Locomotion");
         }
 
@@ -172,7 +180,8 @@ namespace __PROJECT__.Tracer
             if (cancel)
             {
                 // movement asked in the recovery window: the action blends out into locomotion; travel ramps up with it
-                character.Interrupt();
+                if (cancelAction != null) cancelAction();         // the bridge's cancel blend into locomotion
+                else character.Interrupt();
                 travel = 0f;
                 if (LogPhases) Debug.Log("[tracer] motor cancel: the action's recovery blends into locomotion");
             }
@@ -220,11 +229,20 @@ namespace __PROJECT__.Tracer
             }
             vertical += gravity * dt;
             var flat = wish.sqrMagnitude > 1e-4f ? wish.normalized * speed : Vector3.zero;
-            body.Move((flat + Vector3.up * vertical) * dt);
-            GroundSpeed = speed;
-
-            var v = body.velocity;
-            character.Move(new Vector3(v.x, 0f, v.z), dt);
+            if (moveReturning != null)
+            {
+                // the bridge says how far the body may travel (0 while an action plays, ramped after it): move by that
+                flat = moveReturning(flat, dt);
+                body.Move((flat + Vector3.up * vertical) * dt);
+                GroundSpeed = new Vector3(flat.x, 0f, flat.z).magnitude;
+            }
+            else
+            {
+                body.Move((flat + Vector3.up * vertical) * dt);
+                GroundSpeed = speed;
+                var v = body.velocity;
+                character.Move(new Vector3(v.x, 0f, v.z), dt);
+            }
             character.SetGrounded(body.isGrounded, vertical);
             if (!Frozen && !Turning && input.Attack)
             {
