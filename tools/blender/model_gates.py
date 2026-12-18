@@ -217,12 +217,17 @@ def texture_checks(R, mside, folder, cls, platform, mode, cover=None):
     if alb is not None and mside.get('kind') != 'palette':
         lum = kit.luma(alb[..., :3]) * 255.0
         sel = np.ones(lum.shape, bool) if cover is None or cover.shape != lum.shape else cover
+        if mside.get('alpha_clip') and alb.shape[-1] == 4:     # texels a cutout's alpha hides are never seen
+            sel = sel & (alb[..., 3] >= mside.get('cutoff', 0.5))
         metal = (mask[..., 0] > 0.5) if mask is not None and mask.shape[:2] == lum.shape else np.zeros(lum.shape, bool)
         non = sel & ~metal
         soft = mode != 'realistic'
         if non.any():
             share = float(((lum >= 30) & (lum <= 240))[non].mean())
-            R.check('G15', 'albedo range', share >= 0.98, f'{share * 100:.1f}% in 30-240 sRGB', '>= 98%',
+            # the source's share outside, before normalise fitted it (only a scan at most 5 % outside is fitted)
+            src = mside.get('albedo_outside')
+            was = '' if src is None else f" (source {src * 100:.1f}% outside{', fitted' if mside.get('albedo_fitted') else ''})"
+            R.check('G15', 'albedo range', share >= 0.98, f'{share * 100:.1f}% in 30-240 sRGB{was}', '>= 98%',
                     name + (' (a style palette may sit outside the physical range)' if soft and share < 0.98 else ''), soft=soft)
         if (sel & metal).sum() > 0.01 * sel.sum():
             share = float((lum >= 180)[sel & metal].mean())
@@ -462,17 +467,18 @@ def gate_asset(sidecar, a):
         err = max(abs(d - w) for d, w in zip(sorted(dims), sorted(want)))
         R.check('G3', 'size as specified', err <= tol, f'{err * 1000:.1f} mm off {fmt(want)}', f'<= {tol * 1000:.1f} mm')
     grid = side.get('grid') or 0
-    if cls == 'modular' and grid:
+    if cls == 'modular' and grid and not side.get('backdrop'):
         on = sum(1 for d in dims if abs(d / grid - round(d / grid)) * grid <= 0.001 and round(d / grid) >= 1)
         R.check('G3', 'on the grid', on >= 2, f'{on} of 3 dims multiples of {grid} m', '>= 2')
 
     # G4 budget, G5 LODs
-    budget = kit.tri_budget(cls, mode, platform)
+    backdrop = bool(side.get('backdrop'))           # a far silhouette past the walls: no LODs, a hero's budget
+    budget = kit.tri_budget('hero_prop' if backdrop else cls, mode, platform)
     R.check('G4', 'triangles LOD0', m0['tris'] <= budget, m0['tris'], f'<= {budget}')
     tris = [kit.tri_count(o) for o in lods]
-    need = kit.LOD_LEVELS[cls] if tris[0] >= kit.LOD_MIN_TRIS else 0
+    need = kit.LOD_LEVELS[cls] if tris[0] >= kit.LOD_MIN_TRIS and not backdrop else 0
     R.check('G5', 'LOD levels', len(lods) - 1 >= need, f'{len(lods) - 1} reduced ({"/".join(map(str, tris))})',
-            f'>= {need}' + ('' if need else f' (LOD0 under {kit.LOD_MIN_TRIS} tris)'))
+            f'>= {need}' + ('' if need else ' (a backdrop: seen far only)' if backdrop else f' (LOD0 under {kit.LOD_MIN_TRIS} tris)'))
     for i in range(1, len(lods)):
         r = tris[i] / max(tris[i - 1], 1)
         R.check('G5', f'LOD{i} reduction', r <= 0.55, f'{r:.2f} of LOD{i - 1}', '<= 0.55')
@@ -528,6 +534,8 @@ def gate_asset(sidecar, a):
         else:
             err = max(max(abs(cl[i] - lo[i]), abs(ch[i] - hi[i])) / max(dims[i], 0.4) for i in range(3))
             R.check('G18', 'collider fits', err <= 0.05, f'{err * 100:.1f}% off the render bounds', '<= 5%')
+        if side.get('collider_fallback'):
+            R.check('G18', 'collider fallback', False, side['collider_fallback'], 'a convex hull', soft=True)
         for c, ty in zip(cols, ctypes):
             n = kit.tri_count(c)
             limit = 255 if ty == 'convex' else max(64, int(0.05 * m0['tris'])) if ty == 'mesh' else 12

@@ -49,7 +49,7 @@ secondary install path, and $UNITY_HUB_EDITORS; $UNITY_EDITOR names one editor b
 Unity locks a project: close any editor that has it open first. Logs go to <game>/Logs/forge/.
 Python 3.9+, standard library only.
 """
-import argparse, json, os, platform, re, shlex, shutil, subprocess, sys, time, traceback, urllib.request
+import argparse, hashlib, json, os, platform, re, shlex, shutil, subprocess, sys, time, traceback, urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -402,6 +402,75 @@ def player(g):
     return (exe if exe.is_file() else None), folder
 
 
+REVIEW_WORDS = (('amber', 'brass', 'cedar', 'coral', 'dusky', 'ember', 'frost', 'gold', 'hazel', 'indigo', 'jade',
+                 'lemon', 'maple', 'misty', 'noble', 'olive', 'pearl', 'quiet', 'rapid', 'ruby', 'sandy', 'silver',
+                 'steel', 'sunny', 'tawny', 'umber', 'velvet', 'windy', 'young', 'zesty', 'copper', 'mossy'),
+                ('fox', 'owl', 'heron', 'otter', 'badger', 'lynx', 'raven', 'wolf', 'hare', 'crane', 'bison', 'moose',
+                 'finch', 'gecko', 'ibis', 'koala', 'lemur', 'mole', 'newt', 'orca', 'panda', 'quail', 'robin', 'seal',
+                 'tiger', 'viper', 'whale', 'yak', 'zebra', 'eagle', 'falcon', 'goose'))
+
+
+def review_runs():
+    return Path(os.environ.get('UNITY_FORGE_CACHE') or Path.home() / '.cache' / 'unity-forge') / 'review-runs.jsonl'
+
+
+def review_code(*parts):
+    """Two words and two digits from a hash of the parts (amber-fox-07): easy to say about a window on screen."""
+    h = hashlib.sha1('|'.join(str(p) for p in parts).encode('utf-8')).digest()
+    return f'{REVIEW_WORDS[0][h[0] % 32]}-{REVIEW_WORDS[1][h[1] % 32]}-{h[2] % 100:02d}'
+
+
+def review_entry(g, exe, a, log):
+    """A rendered play's code name, recorded in <cache>/review-runs.jsonl (forge.py whois <code> prints it)."""
+    agent = os.environ.get('FORGE_AGENT', '')
+    started = time.strftime('%Y-%m-%dT%H:%M:%S')
+    built = time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(exe.stat().st_mtime))
+    code = review_code(g.root, built, agent, started, a.scenario)
+    genre = style = ''
+    try:
+        plan = json.loads((g.root / 'Docs' / 'Tracer.json').read_text(encoding='utf-8'))
+        genre = {'third-person': 'third-person', 'top-down': 'top-down', 'platformer': 'platformer'}.get(plan.get('view'), plan.get('view', ''))
+    except (OSError, ValueError):
+        pass
+    try:
+        m = re.search(r'^# Art style (.+)$', (g.root / 'Docs' / 'ArtStyle.md').read_text(encoding='utf-8'), re.M)
+        style = m[1].strip() if m else ''
+    except OSError:
+        pass
+    # the forge checkout that made it: this file's when it is the kit's own tools/forge.py, else FORGE_KIT (the tracer
+    # sets it), else unknown (a game's Scripts/forge.py copy run by hand)
+    kit = HERE.parent.parent if (HERE.parent.parent / 'templates').is_dir() else Path(os.environ.get('FORGE_KIT') or HERE.parent)
+    rev = subprocess.run(['git', '-C', str(kit), 'rev-parse', '--short', 'HEAD'], stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, text=True).stdout.strip()
+    dirty = subprocess.run(['git', '-C', str(kit), 'status', '--porcelain'], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True).stdout.strip()
+    entry = {'code': code, 'time': started, 'game': str(g.root), 'slug': g.root.name, 'genre': genre, 'style': style,
+             'kit': f"{kit} @ {rev or '?'}{' (uncommitted changes)' if dirty else ''}", 'agent': agent,
+             'scenario': a.scenario, 'built': built, 'log': str(log)}
+    path = review_runs()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(entry) + '\n')
+    return entry
+
+
+def cmd_whois(a):
+    path = review_runs()
+    found = []
+    if path.is_file():
+        for line in path.read_text(encoding='utf-8').splitlines():
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get('code') == a.code:
+                found.append(e)
+    if not found:
+        die(f'no run named {a.code} in {path}', 1)
+    for e in found:
+        print(json.dumps(e, indent=2))
+
+
 def cmd_play(a):
     g = find_game(a.game)
     exe, folder = player(g)
@@ -413,9 +482,17 @@ def cmd_play(a):
     if log.exists():
         log.unlink()
     args = [str(exe), '-logFile', str(log)]
-    args += ['-screen-fullscreen', '0', '-screen-width', '1280', '-screen-height', '720'] if a.render else ['-batchmode', '-nographics']
+    args += ['-screen-fullscreen', '0', '-screen-width', '1280', '-screen-height', '800'] if a.render else ['-batchmode', '-nographics']
+    if a.render and not getattr(a, 'no_review_window', False):
+        args += ['-review-window']          # the player moves its window to the laptop's built-in screen
+    if a.render:
+        # a code name on the window (development builds draw it) and in the registry: "the window amber-fox-07"
+        e = review_entry(g, exe, a, log)
+        args += ['-review-code', e['code'], '-review-slug', e['slug']]
+        print(f"review: {e['code']} · {e['slug']} (forge.py whois {e['code']})")
     if a.scenario > 0:
         args += ['-scenario', str(a.scenario)]
+    args += ['-sound'] if getattr(a, 'sound', False) else ['-mute']     # a scripted run is silent unless --sound
     args += shlex.split(a.extra, posix=True)
     p = subprocess.Popen(resolved(args), cwd=str(folder), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -896,6 +973,8 @@ def main():
     c.add_argument('--unity', help='an installed Unity 6 version (default as new-game)')
     c.add_argument('--no-remote', action='store_true', help='no GitHub repo (by default it is made and pushed at the end, '
                    'when every check passed)')
+    c.add_argument('--sound', action='store_true', help='audio on in the editor, tests and scripted plays (default: silent)')
+    c.add_argument('--set', choices=['steampunk','frontier','scifi','medieval','war','urban','nature'], help="the setting: its kit set, targets and props (default from the style's words)")
     c.add_argument(*flag('name'), default='Player', help="the character's name (Assets/Characters/<Name>/)")
     c.add_argument(*flag('font'), help="a local .ttf or .otf instead of the guide's font from google/fonts; needs --font-url "
                    'and --font-licence')
@@ -938,6 +1017,11 @@ def main():
     c.add_argument(*flag('render'), action='store_true', help='a 1280x720 window instead of batchmode')
     c.add_argument(*flag('seconds'), type=int, default=60, help='stop it after this long (exit 124)')
     c.add_argument(*flag('extra'), default='', help='more player arguments, e.g. "-shots"')
+    c.add_argument(*flag('sound'), action='store_true', help='play with sound (default: the player gets -mute)')
+    c.add_argument(*flag('no-review-window'), action='store_true',
+                   help='--render: leave the window where macOS puts it (default: -review-window, on the built-in screen)')
+    c = command('whois', cmd_whois, game=False, help='which rendered play a code name on a window came from')
+    c.add_argument('code', help='the code name shown on the window, e.g. amber-fox-07')
     c = command('shot', cmd_shot, help='render scenes from their main camera to Logs/shots/')
     c.add_argument(*flag('scene'), help='one scene, e.g. Assets/Scenes/Main.unity')
     c.add_argument(*flag('width'), type=int, default=1920)

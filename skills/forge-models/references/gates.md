@@ -105,6 +105,7 @@ on a kit material.
 | G23 palette distance | `palette_mix` too low or `keep_value` too high; the palette lacks a tone for the material (`style --add-tones`) |
 | G23 grain | `blur` too small or `detail` too high for a download |
 | G24 | a scan far over the class budget: pick a lighter asset (`search` marks those over 10x) |
+| G17 on a download | `get` merges extra slots into one atlas; it refuses a slot whose faces repeat a texture across UV tiles |
 | G18 fit | a hull reduced too far; a box collider on an L-shaped piece: use `collider_boxes` |
 | G22 | the profile changed: `models.py restyle <game>` |
 
@@ -118,7 +119,13 @@ on a kit material.
 - **G13** band for unique textures widened from 0.8 to 1.25 to 0.7 to 1.42: texture sides are powers of two, so a
   narrower band has gaps no size can hit. An asset at its class texture cap passes below the band.
 - **G15** is WARN in stylised mode: a style palette may sit outside the physical range on purpose. Built assets are
-  clamped to 30 to 240 anyway.
+  clamped to 30 to 240 anyway; in realistic mode `get` fits a scan's albedo into the range by a smooth curve (darks
+  lifted, brights compressed, order and detail kept) only when at most 5 % of the used texels are outside; further
+  outside it is left as it came and G15 fails it. The row shows the source share. Texels a cutout's alpha hides do
+  not count.
+- **G18** shows a WARN row when a download's hull stayed over 255 triangles and `get` used boxes by height band.
+- **G3, G4, G5** for a `backdrop` sidecar (`model_sets.backdrop`): no grid, a hero prop's budget, no LODs; it is only
+  ever seen far past the walls.
 - **G21** is measured by rasterising outlines on the three axes, not by rendering.
 - **G22** is new: the style stamp. **G23** measures what the stamp only promises: a stamped download can still read
   as photo-sourced. Limits were set on the proof game: built kit assets measure 3 to 4 dE00 from the palette, a

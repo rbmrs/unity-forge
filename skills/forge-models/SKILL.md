@@ -61,7 +61,14 @@ licence, author, downloads. Read the size: a 0.3 m "crate" is a box for a shelf.
 and the library's licence page, downloads once into `~/.cache/unity-forge` (`UNITY_FORGE_CACHE`), then in Blender:
 real scale from the library's dimensions, pivot at the centre of the base, LOD0 reduced to the class budget (and
 measured against the source: gate G24 fails a cut over 10x or a lost silhouette), LODs, a convex collider, maps repacked (`_BaseMap`, `_Normal`, `_Mask` = R metallic, G occlusion, A smoothness) at the scene's
-texel density, restyled by the profile. A texture set becomes a tiling material (`--size-m` when the library gives
+texel density, restyled by the profile. A material with no colour texture takes a flat colour from its factors;
+more material slots than the class allows are merged into one atlas (glass made opaque, dark and glossy); a cutout's
+hidden texels take their visible neighbours' colour; a realistic scan at most 5 % outside 30 to 240 sRGB is fitted
+by a smooth curve, one further outside is left to fail G15 (the share is in the sidecar and the G15 row). A hull over
+255 triangles becomes boxes by height band (a G18 WARN row). Each key's gate verdict per mode is kept in
+`<cache>/models/gates/<src>_<slug>.json` with the hash of the normalise, gates and kit scripts and, stylised, the
+palette key: a picker trusts it only while both match, and a fail for 30 days (`models.gate_known`). A crash, a kill
+or an out-of-memory in Blender is never recorded. A texture set becomes a tiling material (`--size-m` when the library gives
 no size); an HDRI becomes a sky material (a cubemap with reflection mips). The import does not touch the scene: set
 `RenderSettings.skybox` (and `customReflectionTexture`) in a scene step. It records each asset in
 `assets.manifest.json` and `Docs/ThirdPartyNotices.md`: keep both true when you change or drop a file.
@@ -78,6 +85,11 @@ One script per kit in `<game>/Art/Scripts/`, starting from `references/example_k
 - Kit pieces: `pal.map_uvs`, one small palette texture for the whole kit, no bake. Props: `pal.bake`, unique UVs and
   baked colour, AO and chamfer light. Tiling surfaces: `kit.uv_box` with a downloaded material (`K.material_ref`).
 - `K.export` makes the LODs and the collider. When the collapse stalls, build the far level from fewer parts.
+- A place that must read as its setting at first look: `model_sets.build(K, '<set>')` (steampunk, frontier, scifi,
+  medieval, war, urban, nature) writes a boundary wall, a landmark, set pieces, ground patches (irregular, on the
+  0.1 m grid) and backdrops (modular, no LODs, no collider: gates G4 and G5 treat a `backdrop` sidecar as far-only) in
+  the palette's material tones, and `target_paints` gives a target the set's own body and band metal; `model_sets.piece` builds any asset from parts at every LOD and keeps the chain whose
+  outline stays nearest LOD0 (gate G21). Parts thinner than three chamfers stop the bevel (G8).
 - Helpers and their arguments: `references/pipeline.md`.
 
 ## 6. Gates, then look

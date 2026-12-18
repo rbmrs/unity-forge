@@ -1,6 +1,8 @@
 // Tracer starter (forge-game, "Tracer build"): plays the tracer loop by itself through the same TracerInput a person
 // uses: walk to the nearest standing target, face it, attack until it breaks, next. Scenario 2 and the PlayMode smoke
 // test use it to prove the loop runs from start to a win in the real scene, with the real character and its events.
+// It plans around the motor's rule that animation drives movement: after a swing it waits for the action to end, the
+// body turns to the next target in place, then walks; none of that counts as "no headway".
 // When it makes no headway for a moment it steps aside, then tries again. A target standing higher than the body (on a
 // platform) is reached by running at it and jumping a couple of metres out. A game keeps it as its -autoplay for the
 // performance audit, or replaces it.
@@ -70,7 +72,13 @@ namespace __PROJECT__.Tracer
                     input.Move = motor.InputFor(sidestep);
                     return;
                 }
-                if (Time.time >= checkAt)
+                if (motor.Acting || motor.Turning)
+                {
+                    // held by an action or turning before it moves: not stuck, so the headway clock waits too
+                    checkAt = Time.time + 1f;
+                    bestDistance = distance;
+                }
+                else if (Time.time >= checkAt)
                 {
                     // no headway in the last second: step aside (left or right of the line) for a moment
                     if (distance > bestDistance - 0.2f)

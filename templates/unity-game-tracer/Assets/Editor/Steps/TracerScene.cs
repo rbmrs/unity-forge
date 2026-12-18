@@ -8,7 +8,11 @@
 //            rows), "clusters" (landmark in a corner, targets in groups), "platforms" (a platformer: each target on a
 //            platform, reached by a jump)
 //   landmark one large prop (the thing a player remembers); targets: TracerTarget objectives from the target prefabs
-//   decor    props in clusters of two to four along the walls, clear of the start, the targets and the landmark
+//   decor    props in clusters of two to four along the walls (more clusters in a bigger arena), clear of the start,
+//            the targets and the landmark
+//   set      the setting's set pieces beside the play path (the autopilot's nearest-first route from the start through
+//            the targets), never on it; ground dressing patches over the arena and past the walls; a ring of
+//            backdrop silhouettes outside the walls, scaled up, casting no shadow, so the arena never ends in a void
 //   player   CharacterController + TracerInput + TracerMotor + TracerAutopilot (off), the character prefab as a child
 //   camera   Main Camera with a CinemachineBrain; a CinemachineCamera with OrbitalFollow (third person, turned by
 //            TracerOrbit) or Follow (top-down), and a RotationComposer
@@ -87,6 +91,10 @@ namespace __PROJECT__.EditorSteps
             public float timeLimit = 90f;
             public string ground, wall, landmark, platform, sky, font;
             public string[] decor = new string[0];
+            public string set = "";
+            public string[] setPieces = new string[0];
+            public string[] patches = new string[0];
+            public string[] backdrops = new string[0];
             public string[] targets = new string[0];
             public int targetCount = 6;
             public int targetHealth = 3;
@@ -129,7 +137,7 @@ namespace __PROJECT__.EditorSteps
             {
                 var tile = Size(ground);
                 var step = Mathf.Max(1f, Mathf.Min(tile.x, tile.z));
-                var reach = half + (topDown ? 16f : 30f);
+                var reach = half + (topDown ? 18f : 42f);   // under the backdrop ring too
                 var n = Mathf.CeilToInt(reach / step);
                 for (var ix = -n; ix < n; ix++)
                 for (var iz = -n; iz < n; iz++)
@@ -255,7 +263,8 @@ namespace __PROJECT__.EditorSteps
             {
                 var anchors = new List<Vector3>();
                 var inset = half - 1.8f;
-                for (var k = 0; k < 5; k++)
+                var clusters = Mathf.Max(5, Mathf.RoundToInt(plan.arena * 0.35f));    // 26 m: 9, 18 m: 6
+                for (var k = 0; k < clusters; k++)
                 {
                     var side = rng.Next(4);
                     anchors.Add(Quaternion.Euler(0f, side * 90f, 0f) * new Vector3(Rand(-inset + 2f, inset - 2f), 0f, inset));
@@ -277,6 +286,7 @@ namespace __PROJECT__.EditorSteps
                 }
             }
             checks["decor"] = props;
+            PlaceSet(plan, level, rng, half, start, spots, landmarkPos, landmarkRadius, checks, failed);
 
             // the player: motor and collider on the root, the character prefab under it
             var character = Need<GameObject>(plan.character, "character", failed);
@@ -332,13 +342,17 @@ namespace __PROJECT__.EditorSteps
             vcam.Lens.FarClipPlane = cam.farClipPlane;
             TracerOrbit orbit = null;
             Vector3 camPos;
+            var topPitch = 58f;
             if (topDown)
             {
+                // a fixed pitch, no aim: the body sits low in the frame and the far end of the arena (the landmark)
+                // stays in view ahead of it; the frame never swings as the body turns
                 var follow = vcamGo.AddComponent<CinemachineFollow>();
-                follow.FollowOffset = new Vector3(0f, 13f, -8.5f);
+                follow.FollowOffset = new Vector3(0f, 15f, -6.5f);
                 follow.TrackerSettings.BindingMode = BindingMode.WorldSpace;
                 follow.TrackerSettings.PositionDamping = new Vector3(0.6f, 0.6f, 0.6f);
                 camPos = aim.position + follow.FollowOffset;
+                cam.fieldOfView = vcam.Lens.FieldOfView = 45f;
             }
             else
             {
@@ -361,12 +375,17 @@ namespace __PROJECT__.EditorSteps
                 camPos = aim.position + Quaternion.Euler(16f, 0f, 0f) * new Vector3(0f, 0f, -orbital.Radius);
                 Set(motor, "viewTransform", camGo.transform);
             }
-            var composer = vcamGo.AddComponent<CinemachineRotationComposer>();
-            composer.TargetOffset = new Vector3(0f, topDown ? 0f : height * 0.25f, 0f);   // the body sits low in the frame
-            composer.Damping = new Vector2(0.3f, 0.3f);
-            // the saved scene's view (forge.py shot) is the camera's first pose
-            var lookAt = aim.position + composer.TargetOffset;
-            camGo.transform.SetPositionAndRotation(camPos, Quaternion.LookRotation(lookAt - camPos));
+            if (topDown)
+                camGo.transform.SetPositionAndRotation(camPos, Quaternion.Euler(topPitch, 0f, 0f));
+            else
+            {
+                var composer = vcamGo.AddComponent<CinemachineRotationComposer>();
+                composer.TargetOffset = new Vector3(0f, height * 0.25f, 0f);   // the body sits low in the frame
+                composer.Damping = new Vector2(0.3f, 0.3f);
+                // the saved scene's view (forge.py shot) is the camera's first pose
+                var lookAt = aim.position + composer.TargetOffset;
+                camGo.transform.SetPositionAndRotation(camPos, Quaternion.LookRotation(lookAt - camPos));
+            }
             vcamGo.transform.SetPositionAndRotation(camGo.transform.position, camGo.transform.rotation);
 
             // light, sky, fog and post, from the style
@@ -390,6 +409,16 @@ namespace __PROJECT__.EditorSteps
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogDensity = plan.look.fogDensity;
             RenderSettings.fogColor = Hex(plan.palette.horizon);
+            if (!plan.look.fog && checks.TryGetValue("backdrops", out var drops) && (int)drops > 0)
+            {
+                // a style without fog still gets air between the arena and its backdrop: linear fog that starts past
+                // the walls, so the arena stays clear and the silhouettes blend toward the horizon colour
+                RenderSettings.fog = true;
+                RenderSettings.fogMode = FogMode.Linear;
+                RenderSettings.fogStartDistance = half + 10f;
+                RenderSettings.fogEndDistance = half + 110f;
+                checks["fog"] = "linear past the walls (the backdrop)";
+            }
             checks["shadows"] = Shadows(plan.look, topDown);
             var volume = new GameObject("Post").AddComponent<Volume>();
             volume.isGlobal = true;
@@ -437,6 +466,114 @@ namespace __PROJECT__.EditorSteps
             if (failed.Count > 0) checks["failed"] = failed.ToArray();
             ForgeLog.Row("tracer.scene", plan.scene, checks, status: failed.Count == 0 ? "ok" : "failed");
             if (failed.Count > 0) EditorApplication.Exit(1);
+        }
+
+        // --- the set: pieces beside the play path, ground dressing, a backdrop ring -----------------------------------
+
+        static void PlaceSet(Plan plan, Transform level, System.Random rng, float half, Vector3 start, List<Vector3> spots,
+                             Vector3 landmarkPos, float landmarkRadius, Dictionary<string, object> checks, List<string> failed)
+        {
+            float Rand(float lo, float hi) => lo + (float)rng.NextDouble() * (hi - lo);
+            checks["set"] = string.IsNullOrEmpty(plan.set) ? "none" : plan.set;
+            // the play path: the autopilot's route, nearest target first from the start
+            var path = new List<Vector3> { start };
+            var left = new List<Vector3>(spots);
+            while (left.Count > 0)
+            {
+                var at = path[path.Count - 1];
+                var next = left.OrderBy(p => (p - at).sqrMagnitude).First();
+                path.Add(new Vector3(next.x, 0f, next.z));
+                left.Remove(next);
+            }
+            float ToPath(Vector3 p)
+            {
+                var best = float.MaxValue;
+                for (var i = 0; i + 1 < path.Count; i++)
+                {
+                    var a = path[i];
+                    var ab = path[i + 1] - a;
+                    var t = Mathf.Clamp01(Vector3.Dot(p - a, ab) / Mathf.Max(ab.sqrMagnitude, 1e-4f));
+                    best = Mathf.Min(best, (a + ab * t - p).magnitude);
+                }
+                return path.Count > 1 ? best : (p - start).magnitude;
+            }
+            var used = new List<(Vector3 pos, float radius)>();
+            foreach (var t in spots) used.Add((t, 1.2f));
+            used.Add((start, 2.5f));
+            used.Add((landmarkPos, landmarkRadius + 0.8f));
+            foreach (Transform t in level)
+                if (t.name == "Decor") used.Add((t.position, 0.8f));
+
+            // set pieces: beside the path (their edge 1.6 to 4 m from it), facing it, more in a bigger arena
+            var pieces = plan.setPieces.Select(p => Need<GameObject>(p, "set piece", failed)).Where(p => p != null).ToArray();
+            var placed = 0;
+            var want = Mathf.Clamp(Mathf.RoundToInt(plan.arena * plan.arena / 110f), 3, 8);
+            for (var tries = 0; pieces.Length > 0 && placed < want && tries < 600; tries++)
+            {
+                var prefab = pieces[placed % pieces.Length];
+                var size = Size(prefab);
+                var r = Mathf.Max(size.x, size.z) / 2f;
+                var seg = rng.Next(Mathf.Max(1, path.Count - 1));
+                var a = path[seg];
+                var b = path.Count > 1 ? path[seg + 1] : start + Vector3.forward * 6f;
+                var along = a + (b - a) * Rand(0.2f, 0.8f);
+                var side = Vector3.Cross(Vector3.up, (b - a).normalized) * (rng.NextDouble() < 0.5 ? -1f : 1f);
+                var pos = along + side * (r + Rand(1.6f, 4f));
+                if (Mathf.Abs(pos.x) > half - r - 0.8f || Mathf.Abs(pos.z) > half - r - 0.8f) continue;
+                if (ToPath(pos) < r + 1.5f) continue;
+                if (used.Any(u => (u.pos - pos).magnitude < u.radius + r + 0.6f)) continue;
+                var face = along - pos;
+                Place(prefab, level, pos, Mathf.Atan2(face.x, face.z) * Mathf.Rad2Deg + Rand(-15f, 15f), $"SetPiece{placed + 1}");
+                used.Add((pos, r));
+                placed++;
+            }
+            checks["set_pieces"] = placed;
+            if (pieces.Length > 0 && placed == 0) failed.Add("no set piece found room beside the path");
+
+            // ground dressing: flat patches of a second surface, in the arena and past the walls
+            var patches = plan.patches.Select(p => Need<GameObject>(p, "patch", failed)).Where(p => p != null).ToArray();
+            var laid = 0;
+            // top-down has no backdrop ring: the dressing reaches further past the walls instead (the camera sees ground)
+            var reach = plan.view == "top-down" ? 14f : 6f;
+            var wantPatches = Mathf.RoundToInt((plan.arena + 2f * reach) * (plan.arena + 2f * reach) / 46f);
+            for (var tries = 0; patches.Length > 0 && laid < wantPatches && tries < 1600; tries++)
+            {
+                var pos = new Vector3(Rand(-half - reach, half + reach), 0.005f + 0.002f * (laid % 4), Rand(-half - reach, half + reach));
+                var inside = Mathf.Abs(pos.x) < half && Mathf.Abs(pos.z) < half;
+                if (inside && (spots.Any(t => (t - pos).magnitude < 1.8f) || (pos - landmarkPos).magnitude < landmarkRadius + 1f)) continue;
+                if (Mathf.Abs(Mathf.Abs(pos.x) - half) < 1.4f || Mathf.Abs(Mathf.Abs(pos.z) - half) < 1.4f) continue;   // not under a wall
+                var go = Place(patches[rng.Next(patches.Length)], level, pos, rng.Next(4) * 90f + Rand(-8f, 8f), $"Patch{laid + 1}");
+                go.transform.localScale = new Vector3(Rand(0.8f, 1.3f), 1f, Rand(0.8f, 1.3f));
+                laid++;
+            }
+            checks["patches"] = laid;
+
+            // the backdrop: silhouettes in two rings outside the walls (a near one and a far, larger one, their gaps
+            // apart), facing in, casting no shadow, each a little taller or lower; none in top-down (the camera looks
+            // at the ground: the dressing covers past the walls instead)
+            var drops = plan.backdrops.Select(p => Need<GameObject>(p, "backdrop", failed)).Where(p => p != null).ToArray();
+            var ring = 0;
+            if (drops.Length > 0 && plan.view != "top-down")
+            {
+                var width = Mathf.Max(2f, Size(drops[0]).x);
+                foreach (var (gap, scale, turn) in new[] { (22f, 2.0f, 0f), (40f, 3.0f, 0.5f) })
+                {
+                    var radius = half + gap;
+                    var count = Mathf.CeilToInt(2f * Mathf.PI * radius / (width * scale * 0.85f));
+                    for (var i = 0; i < count; i++)
+                    {
+                        var ang = (i + turn + Rand(-0.2f, 0.2f)) / count * Mathf.PI * 2f;
+                        var r = radius + Rand(0f, 6f);
+                        var pos = new Vector3(Mathf.Sin(ang) * r, 0f, Mathf.Cos(ang) * r);
+                        var go = Place(drops[rng.Next(drops.Length)], level, pos, Mathf.Atan2(-pos.x, -pos.z) * Mathf.Rad2Deg + Rand(-12f, 12f), $"Backdrop{ring + 1}");
+                        var k = scale * Rand(0.85f, 1.15f);
+                        go.transform.localScale = new Vector3(k * (rng.NextDouble() < 0.5 ? -1f : 1f), k * Rand(0.7f, 1.3f), k);
+                        foreach (var rend in go.GetComponentsInChildren<Renderer>()) rend.shadowCastingMode = ShadowCastingMode.Off;
+                        ring++;
+                    }
+                }
+            }
+            checks["backdrops"] = ring;
         }
 
         // --- the UI ---------------------------------------------------------------------------------------------------

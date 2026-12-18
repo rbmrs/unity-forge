@@ -96,6 +96,7 @@ Everything after it (menus, settings, depth, levels, the shippable game) grows f
 ```
 python3 "<forge>/tools/forge.py" tracer --slug <slug> --genre third-person|top-down|platformer --style <id> \
     [--title "<Title>"] [--no-remote] [--ground acg:<Id>] [--sky ph:<slug>] [--props ph:<slug> ...] \
+    [--set steampunk|frontier|scifi|medieval|war|urban|nature] \
     [--landmark beacon|obelisk|arch|monolith|tower|ph:<slug>] [--target-shape drum|totem|crate|orb|urn] \
     [--layout ring|lanes|clusters|platforms] [--sfx <cue>=fs:<id>[,fs:<id>] ...] [--targets 6] [--seconds 90] \
     [--font <file.ttf> --font-url <its page> --font-licence <Font-OFL.txt>]
@@ -105,11 +106,37 @@ python3 "<forge>/tools/forge.py" tracer --resume <game folder or slug>
 - `--genre` is the forge-characters set (tier m) and the starter: third person (an orbit camera, a brawl loop), top-down
   (a high follow camera), platformer (each target on a platform, reached by a jump). Casual and fps are refused with
   the reason: a casual game is a touch phone game (forge-mobile), an fps needs its own motor and arms rig. Desktop only.
-- The seed is the slug and the style. From the style's settings and moods it picks the kit's shape family (target:
-  drum, totem, crate, orb, urn; landmark: beacon, obelisk, arch, monolith, tower), a layout (ring, lanes, clusters;
-  platforms for a platformer) and 4 CC0 Poly Haven props, scattered in clusters. Every flag overrides its pick.
-- The environment: `Art/Scripts/tracer_kit.py` (ground, boundary wall, column, a target with a glowing rim so it reads
-  apart from the decor, a landmark, a platformer's platform; every colour from the palette) built in Blender, plus the
+- **The setting.** The style's name, settings and moods choose one of seven settings (`steampunk`, `frontier`,
+  `scifi`, `medieval`, `war`, `urban`, `nature`; `--set` overrides; the run prints why). Words match whole words only
+  ("court" never in "courtyard"); a few styles whose words mislead are set by hand (`SETTING_OVERRIDES` in
+  `tools/tracer.py`). The setting decides the
+  kit's signature set, the target shapes, the footstep surface and the props. The seed (the slug and the style) picks
+  the target shape and the layout (ring, lanes, clusters; platforms for a platformer). Every flag overrides its pick.
+- **Props by fit, not by keyword hits.** CC0 Poly Haven models are ranked by the setting's weighted tags and
+  categories, their size against the arena (about arena / 18 reads best), how hard the class budget would cut them,
+  and the gate record (`<cache>/models/gates/`: a model that passed here comes first, one that failed in this mode is
+  out; a record from other gate scripts, another palette or a fail over 30 days old counts as unknown). A model must
+  carry a strong tag of the setting or one of its categories. Out before ranking: a word of the setting's deny list
+  (no plastic, safety or office items in a period setting, no chairs, tables or animal figures in an open arena),
+  lamps that hang from a ceiling or wall, models too small to read, and any cut over 10x (gate G24). No Poly Haven
+  list (offline, none cached): the run goes on without props and fails that row; the list is refreshed weekly. A kind already picked counts less, so four props are not four barrels. The props lane
+  takes the first 4 that pass their gates. `Docs/Tracer.json` `why` records the setting, why each prop was chosen and
+  examples refused; the run prints the top 8.
+- The environment: `Art/Scripts/tracer_kit.py` builds the ground (in the set's tones), a target with a glowing rim so
+  it reads apart from the decor, a platformer's platform, and the setting's signature set from
+  `tools/blender/model_sets.py`: a boundary wall or fence, a landmark, three set pieces, a ground patch and a backdrop
+  (steampunk: a riveted wall with brass pipes, a boiler tower, a boiler, meshed gears, a valve riser; frontier: a
+  split-rail fence, a water tower, a covered wagon, hay bales, a trough). Every colour is the palette colour nearest
+  the material it stands for (brass, timber, stone); every piece passes the gates, LODs chosen by measured outline.
+  The target's body and bands are the set's materials (copper and brass, wood and iron), never a palette accent.
+  Open ground (frontier, war, nature, medieval) is one seamless slab; a factory or station floor keeps thin seams.
+  The scene step puts the set pieces beside the play path (the autopilot's route, never on it), irregular patches
+  (flagstones, grass, dirt, wagon ruts) over the arena and past the walls, more decor clusters in a bigger arena, and
+  two rings of backdrop silhouettes (near and far, varied heights, no shadows, dim windows) with linear fog past the
+  walls when the style has none, so the arena never ends in a void. Top-down has no ring: a fixed-pitch camera keeps
+  the far end in view and the patches reach further past the walls. A scripted play that hangs after its result
+  (exit 124) is run once more; a "state=Won" line and the result shot then pass it (the player also ends itself 5 s
+  after Application.Quit). Plus the
   downloads: props, a ground surface (`--ground`, tiled on the built slab; take one whose tile is about 2 m, as
   `models.py search --type texture` shows: a 1k map then lands on the third-person texel density, gate G13; without
   it, palette panels), a sky (`--sky`;
@@ -126,6 +153,15 @@ python3 "<forge>/tools/forge.py" tracer --resume <game folder or slug>
   `Docs/Tracer.json` is written. Fix the cause, then `tracer --resume <game>`: it skips the steps recorded ok, runs the
   rest, and runs every check again. The GitHub repo is made and pushed only when every check passed (`--no-remote`:
   never); a resumed run that passes makes it.
+- **Silent by default.** The tracer sets `m_DisableAudio: 1` in `ProjectSettings/AudioManager.asset` (no audio in the
+  editor, the PlayMode tests or the players) and every scripted play gets `-mute` (`AudioListener.volume` 0; a
+  scenario or the autopilot mutes too). `forge.py tracer --sound` and `forge.py play --sound` opt in. The release
+  build is silent too: before the person plays it, set `m_DisableAudio: 0` and build again (or run with `--sound`).
+- **Review windows.** A rendered play (`forge.py play --render`, the tracer's scenario plays) opens windowed, about
+  1280x800 points, centred on the laptop's built-in screen (`-review-window`; `--no-review-window` leaves it where
+  macOS puts it). A development build draws the run's code name at the top left (`amber-fox-07 · gear-works`); each
+  rendered play appends a line to `~/.cache/unity-forge/review-runs.jsonl` (game, slug, genre, style, kit checkout,
+  `FORGE_AGENT`, scenario, log). `forge.py whois <code>` prints it: when the person names a window, look it up.
 - The scripted plays use a development build: the player takes `-scenario 2` (autopilot) and `3` and `-shots` only
   there, so a release build cannot be won by a flag. The release build comes last; it is the one the person plays.
 - The guide's shader-level recipe (a custom toon, ink or pixel shader, outlines, a full-screen pass) is not written by
@@ -135,13 +171,13 @@ python3 "<forge>/tools/forge.py" tracer --resume <game folder or slug>
 
 | File | Is | The game grows it into |
 |---|---|---|
-| `Assets/Scripts/Tracer/TracerMotor.cs` | CharacterController motor, third person (camera-relative) or top-down; clip speeds, jump, attack, damage on the `Contact` event | its own motor and feel; keep the bridge calls |
+| `Assets/Scripts/Tracer/TracerMotor.cs` | CharacterController motor, third person (camera-relative) or top-down; clip speeds, jump, attack, damage on the `Contact` event; animation drives movement (no translation while an action plays, turn in place before moving off, facing within 40 degrees of the move; `actionLocksMovement = false` opts out) | its own motor and feel; keep the bridge calls and the rule |
 | `TracerInput.cs` | Input System actions made in code (keyboard, mouse, gamepad); `Scripted` lets a script drive | an Input Actions asset, rebinding |
 | `TracerOrbit.cs` | turns the Cinemachine 3 orbital camera from the look input | the game's camera rig |
 | `TracerGame.cs` | Title -> Playing -> Won / Lost -> restart; Escape pause (Q quits); scenarios 1 to 3; `-shots` in-play captures | its state machine, menus, settings, save |
 | `TracerTarget.cs`, `TracerAutopilot.cs` | breakable objectives with feedback; an autopilot through the same input (it jumps onto platforms) | enemies, pick-ups; the `-autoplay` of the performance audit |
 | `TracerAudio.cs`, `TracerHud.cs` | a cue bank (takes, pitch, level); title, HUD and result cards in TextMeshPro | ScriptableObject cue banks and an AudioMixer; the menus and HUD |
-| `Assets/Editor/Steps/TracerScene.cs` | the scene step: reads `Docs/Tracer.json`, places ground, walls, landmark, targets, decor, player, cameras, light, post, UI, sound | the game's level steps |
+| `Assets/Editor/Steps/TracerScene.cs` | the scene step: reads `Docs/Tracer.json`, places ground, walls, landmark, targets, decor, set pieces, patches, backdrop, player, cameras, light, post, UI, sound | the game's level steps |
 | `Assets/Tests/PlayMode/Tracer/TracerLoopTests.cs` | the smoke test: autopilot win, clock loss, restart, pause; the saved scene has the autopilot off | the game's own loop tests |
 
 Edit `Docs/Tracer.json` (layout, palette roles, look, cues) and run

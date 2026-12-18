@@ -263,8 +263,9 @@ def sidecars(paths, models=True, materials=False):
     return out
 
 
-def run_gates(files, game=None, cls=None, mode=None, plat=None):
-    """(number of assets with a FAIL, {sidecar name: 'pass'|'fail'})."""
+def run_gates(files, game=None, cls=None, mode=None, plat=None, failed_rows=None):
+    """(number of assets with a FAIL, {sidecar name: 'pass'|'fail'}); failed_rows, a dict, gets {sidecar name:
+    ['G24 LOD0 cut from source', ...]} (each failed gate's id and title)."""
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / 'gates.json'
         args = ['--json', out]
@@ -276,6 +277,9 @@ def run_gates(files, game=None, cls=None, mode=None, plat=None):
             die('the gate run itself failed (see above)', 3)
         reports = json.loads(out.read_text(encoding='utf-8'))
     verdict = {Path(f).name: ('fail' if r['failed'] else 'pass') for f, r in zip(files, reports)}
+    if failed_rows is not None:
+        for f, r in zip(files, reports):
+            failed_rows[Path(f).name] = [f"{x['gate']} {x['title']}" for x in r.get('rows', []) if x.get('status') == 'FAIL']
     return sum(1 for r in reports if r['failed']), verdict
 
 
@@ -622,6 +626,94 @@ def move_asset(game, entry, kit, name):
     return f'{old_kit}/{old_name}'
 
 
+class NormaliseError(ValueError):
+    """The download could not be brought to the kit's shape: a fact about the asset (recorded), not the network.
+    why: Blender's own error line ('' when Blender crashed, was killed or ran out of memory: nothing to record)."""
+    def __init__(self, msg, why=''):
+        super().__init__(msg)
+        self.why = why
+
+
+GATE_TOOLS = ('model_normalise.py', 'model_gates.py', 'model_kit.py')
+GATE_FAIL_DAYS = 30          # a recorded fail is trusted this long; then the asset is tried again
+
+
+def tools_hash():
+    """The scripts a gate verdict depends on (normalise, gates, kit): a verdict from other scripts is unknown."""
+    h = hashlib.sha1()
+    for n in GATE_TOOLS:
+        try:
+            h.update((BLENDER_DIR / n).read_bytes())
+        except OSError:
+            h.update(n.encode('utf-8'))
+    return h.hexdigest()[:12]
+
+
+def palette_key(mode, palette):
+    """What a stylised verdict depends on besides the scripts: the palette the asset is restyled to (gate G23)."""
+    keep = [mode, sorted(p.lower() for p in palette or [])]
+    return hashlib.sha1(json.dumps(keep).encode('utf-8')).hexdigest()[:12]
+
+
+def guide_palette(text, add_tones=True):
+    """The palette `style --add-tones` writes into Docs/ModelStyle.json from an art-style guide."""
+    pal = re.search(r'\*\*Palette:\*\*(.*)', text or '')
+    palette = re.findall(r'#[0-9a-fA-F]{6}', pal[1]) if pal else []
+    if add_tones and palette:
+        palette = palette + list(missing_tones(palette).values())
+    return palette
+
+
+def gate_record(key, mode, verdict, fails, cls=None, tris_in=None, style=None):
+    """<cache>/models/gates/<src>_<slug>.json: what the gates said about a key on this machine, per mode, so a picker
+    (forge.py tracer) can prefer what passed and skip what failed without downloading it again. Each verdict carries
+    the hash of the scripts that gave it and, in stylised mode, the palette key (palette_key): gate_known treats a
+    verdict from other scripts or another palette as unknown, and a fail older than GATE_FAIL_DAYS as unknown. One file
+    per key: parallel gets never write the same file."""
+    m = KEY.fullmatch(key)
+    if not m:
+        return None
+    path = cache_dir() / 'gates' / f'{m[1]}_{m[2]}.json'
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        data = {}
+    data['key'] = key
+    data[mode] = {'verdict': verdict, 'fails': fails, 'date': time.strftime('%Y-%m-%d'), 'class': cls, 'tris_in': tris_in,
+                  'tools': tools_hash(),
+                  'style': palette_key(mode, (style or {}).get('palette')) if mode == 'stylised' else None}
+    write_text(path, json.dumps(data, indent=1) + '\n')
+    return path
+
+
+def gate_known(key, mode, style_key=None, tools=None):
+    """(record or None, why): the recorded verdict for key in mode when it still holds (same scripts, the same palette
+    key in stylised mode, a fail under GATE_FAIL_DAYS old); else None and why it does not."""
+    m = KEY.fullmatch(key)
+    if not m:
+        return None, 'no key'
+    try:
+        data = json.loads((cache_dir() / 'gates' / f'{m[1]}_{m[2]}.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None, 'never gated here'
+    rec = data.get(mode)
+    if not rec:
+        other = [k for k in data if k not in ('key', mode)]
+        return None, f'only gated in {other[0]} mode' if other else 'never gated here'
+    if rec.get('tools') != (tools or tools_hash()):
+        return None, 'gated by other scripts'
+    if mode == 'stylised' and style_key and rec.get('style') != style_key:
+        return None, 'gated on another palette'
+    if rec.get('verdict') == 'fail':
+        try:
+            age = (time.time() - time.mktime(time.strptime(rec.get('date', ''), '%Y-%m-%d'))) / 86400.0
+        except ValueError:
+            age = GATE_FAIL_DAYS + 1
+        if age > GATE_FAIL_DAYS:
+            return None, f"a fail {age:.0f} days old"
+    return rec, 'recorded'
+
+
 def get_one(a, game, key, style, offline=False, manifest=None):
     """One key from licence to gated files in the game. Returns (manifest entry, sidecar path or None, step times).
     offline: everything from the machine cache (restyle): the licence and record as get kept them, no network."""
@@ -712,7 +804,9 @@ def get_one(a, game, key, style, offline=False, manifest=None):
             with timed('normalise', quiet=True) as t:
                 code, lines = blender(BLENDER_DIR / 'model_normalise.py', ['--job', Path(tmp) / 'job.json'], show=False)
             if code != 0 or not Path(job['result']).is_file():
-                raise ValueError('normalise failed in Blender (its output is above)')
+                why = next((l.split(':', 1)[1].strip() for l in reversed(lines) if re.match(r'^\w*Error: ', l)
+                            and not l.startswith('Error: script failed')), '')
+                raise NormaliseError('normalise failed in Blender' + (f': {why}' if why else ' (its output is above)'), why)
             result = json.loads(Path(job['result']).read_text(encoding='utf-8'))
         for label, sec in result.get('steps', []):
             print(f'    {label:<26}{sec:7.1f} s')
@@ -796,6 +890,8 @@ def get(a):
                 entry, sidecar, _ = get_one(a, game, key, style, manifest=manifest)
             except (ValueError, KeyError, zipfile.BadZipFile, urllib.error.URLError, OSError) as e:
                 failed.append(key)
+                if isinstance(e, NormaliseError) and e.why:      # a fact about the asset; a crash or a kill is not
+                    gate_record(key, style.get('mode') or 'realistic', 'fail', [f'normalise: {e.why}'], style=style)
                 reason = getattr(e, 'reason', None) if isinstance(e, urllib.error.URLError) and not isinstance(e, urllib.error.HTTPError) else None
                 print(f'  FAIL {key}: ' + (f'network error: {reason}' if reason is not None else str(e)))
                 continue
@@ -805,10 +901,18 @@ def get(a):
             per.append((key, time.time() - t1))
             print(f"  {'this asset, before gates':<28}{time.time() - t1:7.1f} s")
         if cars and not a.no_gate:
+            rows = {}
             with timed('gates'):
-                bad, verdict = run_gates([c for _, c in cars], game=str(game))
+                bad, verdict = run_gates([c for _, c in cars], game=str(game), failed_rows=rows)
             for e, c in cars:
                 e['gates'] = f"{verdict.get(c.name, 'fail')}@{time.strftime('%Y-%m-%d')}"
+                if e.get('kind') == 'model':
+                    try:
+                        side = json.loads(c.read_text(encoding='utf-8'))
+                    except (OSError, ValueError):
+                        side = {}
+                    gate_record(e['key'], side.get('mode') or style.get('mode') or 'realistic', verdict.get(c.name, 'fail'),
+                                rows.get(c.name, []), side.get('class'), (side.get('source') or {}).get('tris'), style)
         models = [c for _, c in cars if c.name.endswith('.model.json')]
         if models and not a.no_sheet:
             with timed('contact sheets'):

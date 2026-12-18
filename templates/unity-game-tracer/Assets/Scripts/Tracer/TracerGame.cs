@@ -7,6 +7,13 @@
 //   2  the autopilot plays to a win; the player quits with 0 on Won, 1 on Lost (development builds and the editor)
 //   3  nobody plays and the time is 3 s: the player quits with 0 on Lost, 1 on Won (development builds and the editor)
 // -shots saves JPG frames (start, first hit, result) beside the player (macOS: next to the .app); development builds.
+// A scripted play makes no sound: -mute, a scenario or the autopilot mutes the AudioListener unless -sound is given
+// (Scripts/forge.py play passes -mute; play --sound opts in).
+// -review-window (Scripts/forge.py play --render passes it; --no-review-window does not) moves the window onto the
+// laptop's built-in screen ("Built-in" or "Color LCD"; else a screen that is not the main one), about 1280x800 points,
+// centred, so a person working on the main screen can glance at a scripted play.
+// -review-code <code> -review-slug <slug> (forge.py play --render passes them) draws "amber-fox-07 · gear-works" at the
+// top left over everything, in development builds only: the person names the window, forge.py whois <code> finds the run.
 // A release build ignores 2, 3 and -shots: a player could otherwise win by a command-line flag. The tracer makes its
 // scripted plays on a development build (Scripts/forge.py build --development), then the release build.
 // Escape pauses (the clock and the world stop, the cursor is free); Q in the pause quits.
@@ -37,6 +44,8 @@ namespace __PROJECT__.Tracer
         TracerInput input;
         float resultAt, timeLeft, nextTrace;
         bool shots, struckShot;
+        string reviewLabel;
+        GUIStyle reviewStyle;
         int scenario;
 
         public static TracerGame Instance { get; private set; }
@@ -51,6 +60,8 @@ namespace __PROJECT__.Tracer
         /// <summary>Seconds a round lasts; set before StartPlay.</summary>
         public float TimeLimit { get => timeLimit; set => timeLimit = value; }
         public event Action<Phase> Changed;
+        /// <summary>No sound out (a scripted play, -mute): AudioListener.volume is 0.</summary>
+        public static bool Muted { get; private set; }
 
         void Awake()
         {
@@ -60,6 +71,20 @@ namespace __PROJECT__.Tracer
             var i = Array.IndexOf(args, "-scenario");
             if (i >= 0 && i + 1 < args.Length) int.TryParse(args[i + 1], out scenario);
             shots = Array.IndexOf(args, "-shots") >= 0;
+            var c = Array.IndexOf(args, "-review-code");
+            if (Debug.isDebugBuild && c >= 0 && c + 1 < args.Length)
+            {
+                var sl = Array.IndexOf(args, "-review-slug");
+                reviewLabel = args[c + 1] + (sl >= 0 && sl + 1 < args.Length ? " \u00b7 " + args[sl + 1] : "");
+                Debug.Log($"[tracer] review code {reviewLabel}");
+            }
+            Muted = Array.IndexOf(args, "-mute") >= 0 || (scenario > 0 && Array.IndexOf(args, "-sound") < 0);
+            if (Muted)
+            {
+                AudioListener.volume = 0f;
+                Debug.Log("[tracer] audio muted: AudioListener.volume 0 (-sound to hear it)");
+            }
+            TracerMotor.LogPhases = scenario >= 2;
             if (!Debug.isDebugBuild && (scenario >= 2 || shots))
             {
                 Debug.Log($"[tracer] a release build ignores -scenario {scenario} and -shots (development builds only)");
@@ -76,6 +101,8 @@ namespace __PROJECT__.Tracer
 
         void Start()
         {
+            if (!Application.isEditor && Array.IndexOf(Environment.GetCommandLineArgs(), "-review-window") >= 0)
+                StartCoroutine(ReviewWindow());
             targets = new List<TracerTarget>(TracerTarget.All).ToArray();
             foreach (var t in targets) t.Broke += OnBroke;
             player.Struck += OnStruck;
@@ -83,6 +110,11 @@ namespace __PROJECT__.Tracer
             if (scenario >= 1) StartPlay();
             else Enter(Phase.Title);
             if (scenario == 2) autopilot.enabled = true;
+            if (autopilot.enabled && Array.IndexOf(Environment.GetCommandLineArgs(), "-sound") < 0)
+            {
+                Muted = true;              // the autopilot plays by itself: nobody listens
+                AudioListener.volume = 0f;
+            }
             if (scenario == 3) input.Scripted = true;   // nobody plays
         }
 
@@ -198,8 +230,73 @@ namespace __PROJECT__.Tracer
             if (scenario < 2) yield break;
             yield return new WaitForSecondsRealtime(1f);
             var expected = scenario == 2 ? Phase.Won : Phase.Lost;
-            Debug.Log($"[tracer] scenario {scenario} done: {(result == expected ? "pass" : "FAIL")}");
-            Application.Quit(result == expected ? 0 : 1);
+            var code = result == expected ? 0 : 1;
+            Debug.Log($"[tracer] scenario {scenario} done: {(code == 0 ? "pass" : "FAIL")}");
+            Console.Out.Flush();
+            // a player launched in the background can hang in Application.Quit (no window to close): a watchdog on
+            // its own thread, in real time, ends the process with the same exit code 5 s later
+            var watchdog = new System.Threading.Thread(() =>
+            {
+                System.Threading.Thread.Sleep(5000);
+                Console.Out.Flush();
+                Environment.Exit(code);
+            }) { IsBackground = true, Name = "tracer-quit-watchdog" };
+            watchdog.Start();
+            Application.Quit(code);
+        }
+
+        /// <summary>The run's code name over everything, top left (development builds, -review-code).</summary>
+        void OnGUI()
+        {
+            if (string.IsNullOrEmpty(reviewLabel)) return;
+            GUI.depth = -1000;
+            var k = Mathf.Max(1f, Screen.height / 800f);
+            if (reviewStyle == null || reviewStyle.fontSize != Mathf.RoundToInt(18 * k))
+                reviewStyle = new GUIStyle(GUI.skin.label)
+                {
+                    fontSize = Mathf.RoundToInt(18 * k), fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Overflow,
+                    normal = { textColor = Color.white }, padding = new RectOffset(Mathf.RoundToInt(8 * k), Mathf.RoundToInt(8 * k), 0, 0)
+                };
+            var size = reviewStyle.CalcSize(new GUIContent(reviewLabel));
+            // below the HUD's top-left card would hide it: the very corner, on a solid black plate
+            var rect = new Rect(4f * k, 4f * k, size.x, 28f * k);
+            var was = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.85f);
+            GUI.DrawTexture(rect, Texture2D.whiteTexture);
+            GUI.color = was;
+            GUI.Label(rect, reviewLabel, reviewStyle);
+        }
+
+        /// <summary>The window onto the built-in screen (else a screen that is not the main one), about 1280x800 points,
+        /// windowed and centred; the choice goes to the player log.</summary>
+        IEnumerator ReviewWindow()
+        {
+            yield return null;
+            var displays = new List<DisplayInfo>();
+            Screen.GetDisplayLayout(displays);
+            if (displays.Count == 0)
+            {
+                Debug.Log("[tracer] review window: no display layout");
+                yield break;
+            }
+            var main = Screen.mainWindowDisplayInfo;
+            var pick = displays.FindIndex(d => d.name.Contains("Built-in") || d.name.Contains("Color LCD"));
+            if (pick < 0) pick = displays.FindIndex(d => d.name != main.name || d.workArea.x != main.workArea.x);
+            if (pick < 0) pick = 0;
+            var display = displays[pick];
+            // DisplayInfo is in pixels; a Retina screen (over 2500 px wide) has two pixels to a point
+            var scale = display.width > 2500 ? 2 : 1;
+            var w = Mathf.Min(1280 * scale, display.workArea.width - 40);
+            var h = Mathf.Min(800 * scale, display.workArea.height - 60);
+            Screen.SetResolution(w, h, FullScreenMode.Windowed);
+            yield return null;
+            var at = new Vector2Int((display.workArea.width - w) / 2, (display.workArea.height - h) / 2);
+            var move = Screen.MoveMainWindowTo(display, at);
+            yield return move;
+            Debug.Log($"[tracer] review window: on \"{display.name}\" ({display.width}x{display.height}, work area " +
+                      $"{display.workArea}), {w}x{h} at {at}; displays: " +
+                      string.Join(", ", displays.ConvertAll(d => $"\"{d.name}\" {d.width}x{d.height}")) +
+                      $"; now on \"{Screen.mainWindowDisplayInfo.name}\", window {Screen.width}x{Screen.height}");
         }
 
         IEnumerator Shot(string label, float delay)

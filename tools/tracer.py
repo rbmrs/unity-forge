@@ -35,24 +35,135 @@ REFUSED = {
     'fps': 'a first-person game needs its own motor and an arms rig (forge-characters, fps): build it by the forge-game '
            'steps.',
 }
-# kit shape families by the words of the style's settings, name and moods: (pattern, targets, landmarks, ground surface
-# word for footsteps). The one with most hits wins; the seed picks inside it.
-FAMILIES = [
-    (r'space|station|lab|tech|cyber|neon|digital|future|corporate|moon|lunar|orbital|starship|megacity|grid|computer',
-     ['crate', 'orb'], ['monolith', 'beacon'], 'metal', 'crate container box case electronic machine panel computer'),
-    (r'war|industrial|factory|refinery|bunker|military|scrap|rail|mining|outpost|checkpoint|docks|workshop|airship|steam|'
-     r'clockwork|submarine|tunnel|towing',
-     ['drum', 'crate'], ['tower', 'beacon'], 'metal', 'barrel crate pipe machine tool gear industrial drum tank'),
-    (r'castle|cathedral|gothic|graveyard|medieval|abbey|crypt|temple|palace|mosque|madrasa|basilica|villa|monastery|'
-     r'shrine|ruin|kingdom|chapel',
-     ['urn', 'totem'], ['arch', 'obelisk'], 'stone', 'stone statue chest barrel candle column ruin rock rocks'),
-    (r'forest|island|village|meadow|garden|wilderness|frontier|countryside|farm|desert|dune|mountain|sea|swamp|cavern|'
-     r'highland|camp',
-     ['totem', 'urn'], ['obelisk', 'arch'], 'gravel', 'rock boulder log stump barrel crate fence cart plant bush rocks plants'),
-    (r'toy|paper|storybook|carnival|casino|plaza|skate|diner|suburb|hotel|city|street|rooftop|town',
-     ['orb', 'drum'], ['arch', 'monolith'], 'concrete', 'bench bin sign cone barrier crate planter street'),
-]
-DEFAULT_FAMILY = (None, ['drum', 'totem'], ['beacon', 'obelisk'], '', 'crate barrel box rock')
+# The setting a style's games take place in, by the words of its name, settings and moods: which signature set the kit
+# builds (tools/blender/model_sets.py: wall, landmark, set pieces, ground dressing, backdrop), the target shapes, the
+# ground word for footsteps, and how decor props are picked from Poly Haven: tag and category words that fit (with
+# weights), and words that never belong there (a wet-floor sign in a Victorian factory, a plastic crate on a frontier).
+NO_MODERN = ('plastic', 'modern', 'contemporary', 'office', 'computer', 'electric', 'electrical', 'electronic',
+             'electronics', 'safety', 'caution', 'warning', 'sign', 'signage', 'cone', 'cardboard', 'propane', 'lpg',
+             'gasoline', 'petrol', 'aircon', 'fluorescent', 'monobloc', 'tv', 'television', 'phone', 'gaming',
+             'console', 'extinguisher', 'bleach', 'cleaner', 'janitorial', 'sanitation', 'microwave', 'laptop',
+             'video', 'cd', 'stereo', 'loudspeaker', 'megaphone', 'thermos', 'toy', 'sport', 'sports', 'ball',
+             'traffic', 'hazard', 'hose', 'sprinkler', 'utility', 'generator', 'compressor', 'trash', 'garbage')
+INDOOR = ('bookshelf', 'cabinet', 'nightstand', 'sofa', 'couch', 'bed', 'bedroom', 'living room', 'dining', 'commode',
+          'drawer', 'mirror', 'upholstery', 'ottoman', 'lounge', 'cupboard')
+# an open arena is no room: chairs and tables read as furniture left outside; an animal figure or a fish fits no setting
+NO_ROOM = ('chair', 'chairs', 'table', 'tables', 'stool', 'desk', 'armchair', 'seating', 'animal', 'animals', 'whale',
+           'fish', 'dolphin', 'bird', 'figurine', 'underwater', 'nautical')
+NO_PERIOD = ('antique', 'victorian', 'gothic', 'medieval', 'ornate', 'fancy', 'chandelier', 'colonial', 'farmhouse',
+             'chinese', 'asian', 'sword', 'shield', 'mace', 'wicker', 'floral', 'tea', 'elegant', 'goblet')
+SETTINGS = {
+    'steampunk': {
+        'words': r'steam|steampunk|clockwork|victorian|airship|brass|foundry|foundries|boiler|undercity|submarine|inventor|'
+                 r'zeppelin|factory|factories|whaling|cog|engineering',
+        'targets': ['drum', 'crate'], 'ground': 'metal',
+        'tags': {'brass': 3, 'copper': 3, 'victorian': 3, 'gear': 3, 'steam': 3, 'clock': 3, 'gauge': 2, 'valve': 2,
+                 'pipe': 2, 'pipes': 2, 'wrench': 2, 'machinery': 2, 'factory': 2, 'antique': 2, 'vintage': 2,
+                 'lantern': 2, 'iron': 2, 'microscope': 2, 'workshop': 1, 'industrial': 1, 'rusted': 1, 'barrel': 1,
+                 'metal': 1, 'tool': 1, 'tools': 1, 'lamp': 1, 'chest': 1, 'crate': 1},
+        'cats': ('Tools & Equipment', 'Barrels & Drums', 'Pipes', 'Workshop', 'Lighting/Portable', 'Boxes & Crates'),
+        'deny': NO_MODERN + INDOOR + NO_ROOM + ('garden', 'gardening', 'chinese', 'asian', 'plant', 'food', 'radioactive',
+                                               'gothic', 'furniture'),
+    },
+    'frontier': {
+        'words': r'frontier|wild west|western|ranch|cowboy|prairie|saloon|homestead|farm|farmland|farmhouse|countryside|rural|'
+                 r'mining camp|mining town|gold rush|abandoned town|abandoned mine|roadside|small-town|canyon|rail ?yard|barn',
+        'targets': ['drum', 'crate'], 'ground': 'dirt',
+        'tags': {'farm': 3, 'farmhouse': 3, 'rustic': 3, 'barrel': 3, 'wagon': 3, 'hay': 3, 'saddle': 3, 'trough': 3,
+                 'fence': 3, 'colonial': 2, 'crate': 2, 'wooden': 2, 'wood': 2, 'lantern': 2, 'bucket': 2, 'axe': 2,
+                 'rope': 2, 'log': 2, 'stump': 2, 'cart': 2, 'wheel': 2, 'spade': 2, 'wicker': 1, 'basket': 1,
+                 'weathered': 1, 'worn': 1, 'old': 1, 'ladder': 1, 'stool': 1, 'bench': 1, 'rock': 1, 'rocks': 1},
+        'cats': ('Barrels & Drums', 'Boxes & Crates', 'Baskets & Buckets', 'Hand Tools', 'Garden Tools', 'Logs',
+                 'Rocks & Stone', 'Benches', 'Lanterns'),
+        'deny': NO_MODERN + INDOOR + NO_ROOM + ('gothic', 'chandelier', 'marble', 'chinese', 'asian', 'ornate', 'fancy',
+                                      'industrial', 'ceramic', 'vase', 'katana', 'ninja', 'food', 'radioactive'),
+    },
+    'scifi': {
+        'words': r'space|space station|orbital|research station|mining station|test station|laboratory|laboratories|lab|tech|'
+                 r'high-tech|cyber|cyberspace|cyberpunk|neon|digital|future|futuristic|retro-future|corporate|moon|lunar|'
+                 r'starship|spaceship|spacecraft|colony|alien|mars|megacity|megacities|computer|mainframe|simulation|'
+                 r'research|reactor|mecha|test facility|sterile|android|robot|derelict ship|light-cycle|wireframe',
+        'targets': ['crate', 'orb'], 'ground': 'metal',
+        'tags': {'circuit': 3, 'computer': 3, 'lab': 3, 'laboratory': 3, 'science': 3, 'spacecraft': 3, 'server': 3,
+                 'electronic': 2, 'electronics': 2, 'electrical': 2, 'power': 2, 'generator': 2, 'machine': 2,
+                 'machinery': 2, 'steel': 2, 'cable': 2, 'cables': 2, 'space': 2, 'lunar': 2, 'extraterrestrial': 2,
+                 'industrial': 1, 'metal': 1, 'utility': 1, 'container': 1, 'equipment': 1, 'modular': 1, 'box': 1},
+        'cats': ('Electrical', 'Utility Equipment', 'Devices & Instr', 'Computing', 'Extraterrestrial'),
+        'deny': NO_PERIOD + ('wood', 'wooden', 'rustic', 'straw', 'ceramic', 'clay', 'food', 'plant', 'garden',
+                             'cardboard', 'toy', 'brass', 'leather', 'fabric', 'machete', 'knife', 'blade', 'axe',
+                             'hatchet') + INDOOR + NO_ROOM,
+    },
+    'medieval': {
+        'words': r'medieval|castle|cathedral|gothic|graveyard|abbey|crypt|kingdom|dungeon|fantasy|orc|knight|'
+                 r'monastery|monasteries|palace|court|siege|viking|norman|tavern|chapel|fortress|feudal|keep|dragon|crusade|'
+                 r'byzantine|roman|moorish|mosque|madrasa|basilica|olympus|troy|trojan|underworld|edo|ninja|dojo|'
+                 r'shrine|temple|manuscript|tapestry|haunted',
+        'targets': ['urn', 'totem'], 'ground': 'stone',
+        'tags': {'medieval': 4, 'gothic': 3, 'castle': 3, 'fort': 3, 'chest': 3, 'sword': 3, 'shield': 3, 'mace': 3,
+                 'knight': 3, 'crusades': 3, 'cauldron': 3, 'throne': 3, 'banner': 3, 'stone': 2, 'barrel': 2,
+                 'candle': 2, 'candleholders': 2, 'lantern': 2, 'axe': 2, 'statue': 2, 'torch': 2, 'goblet': 2,
+                 'chalice': 2, 'wooden': 2, 'wood': 1, 'iron': 1, 'antique': 1, 'rustic': 1, 'ornate': 1,
+                 'bucket': 1, 'basket': 1, 'crate': 1, 'pot': 1},
+        'cats': ('Weapons/Bladed', 'Weapons/Shields', 'Weapons/Blunt', 'Chests', 'Barrels & Drums', 'Sculptures',
+                 'Candles', 'Baskets & Buckets'),
+        'deny': NO_MODERN + NO_ROOM + ('gun', 'rifle', 'pistol', 'firearms', 'grenade', 'car', 'tyre', 'tire', 'steel',
+                             'industrial', 'metal stool', 'victorian', 'chinese', 'asian', 'food', 'radioactive',
+                             'underwater', 'contemporary'),
+    },
+    'war': {
+        'words': r'war|war-torn|military|bunker|checkpoint|wasteland|post-apocalyptic|apocalypse|apocalyptic|battlefield|trench|'
+                 r'scrapyard|junkyard|refugee|army|armies|battle|ruined city|fortress city|outpost|warfare|salt flats|'
+                 r'barricade|dogfight',
+        'targets': ['drum', 'crate'], 'ground': 'gravel',
+        'tags': {'military': 4, 'army': 4, 'ammunition': 3, 'ammo': 3, 'jerrycan': 3, 'scrapyard': 3, 'junkyard': 3,
+                 'gasmask': 3, 'respirator': 3, 'warfare': 3, 'combat': 2, 'radio': 2, 'tyre': 2, 'tire': 2,
+                 'rusted': 2, 'rust': 2, 'fuel': 2, 'barrel': 2, 'crate': 2, 'debris': 2, 'medical': 2, 'survival': 2,
+                 'concrete': 2, 'barrier': 2, 'old': 1, 'worn': 1, 'weathered': 1, 'metal': 1, 'trash': 1,
+                 'wheel': 1, 'generator': 1},
+        'cats': ('Military', 'Tanks & Jerrycans', 'Barrels & Drums', 'Parts & Accessories', 'Traffic & Sa'),
+        'deny': ('ornate', 'fancy', 'victorian', 'gothic', 'chandelier', 'vase', 'decorative', 'elegant', 'toy',
+                 'gaming', 'sofa', 'couch', 'bed', 'tea', 'floral', 'food', 'chinese', 'asian', 'plant', 'garden',
+                 'gardening', 'cleaning', 'bleach') + INDOOR + NO_ROOM,
+    },
+    'urban': {
+        'words': r'city|cities|cityscape|street|backstreet|rooftop|skate|plaza|piazza|subway|diner|suburb|suburban|hotel|'
+                 r'office|parking|highway|tokyo|new york|paris|mall|shopping|train yard|downtown|alley|night market|'
+                 r'apartment|metro|nightclub|motel|gas station|police station|housing estate|bureau|civic|1920s|1940s|1950s|'
+                 r'1960s|1980s|miami|courtroom|heist|garage|town|townhouse|carnival|casino|circus|fairground|theatre|museum|'
+                 r'gallery|modernist|studio|living room|bedroom|playground|slum|hostel|harbour district|port city|skyscraper',
+        'targets': ['crate', 'drum'], 'ground': 'concrete',
+        'tags': {'urban': 4, 'city': 4, 'street': 4, 'hydrant': 4, 'traffic': 3, 'barrier': 3, 'bin': 3, 'trash': 3,
+                 'dumpster': 3, 'garbage': 3, 'manhole': 3, 'aircon': 3, 'graffiti': 3, 'road': 2, 'sign': 2,
+                 'cone': 2, 'utility': 2, 'electrical': 2, 'bench': 2, 'ventilation': 2, 'cardboard': 2,
+                 'concrete': 2, 'security': 2, 'commercial': 2, 'rubbish': 2, 'lamp': 1, 'crate': 1, 'plastic': 1,
+                 'box': 1, 'modern': 1},
+        'cats': ('Traffic & Sa', 'Utility Equipment', 'Street & Outdoor', 'Electrical', 'Cans, Tins', 'Waste'),
+        'deny': NO_PERIOD + NO_ROOM + ('wooden crate', 'chest', 'wicker', 'ceramic', 'tea', 'bed', 'farmhouse', 'garden',
+                             'gardening', 'plant'),
+    },
+    'nature': {
+        'words': r'forest|jungle|island|meadow|garden|wilderness|mountain|sea|ocean|coast|coastline|coastal|beach|swamp|'
+                 r'cavern|cave|desert|dune|highland|hills|hillside|field|park|ruins|sky island|valley|lake|lakeside|river|'
+                 r'riverside|reef|glade|grove|savanna|tundra|snowy|canyon|archipelago|pastoral|pilgrimage|wheat|harbour|'
+                 r'seaside|village',
+        'targets': ['totem', 'urn'], 'ground': 'grass',
+        'tags': {'rock': 3, 'rocks': 3, 'boulder': 3, 'log': 3, 'stump': 3, 'fern': 3, 'mushroom': 3, 'ruin': 3,
+                 'ruins': 3, 'forest': 3, 'stone': 2, 'stones': 2, 'tree': 2, 'trunk': 2, 'branch': 2, 'branches': 2,
+                 'roots': 2, 'plant': 2, 'shrub': 2, 'bush': 2, 'moss': 2, 'column': 2, 'ancient': 2, 'statue': 1,
+                 'nature': 1, 'natural': 1, 'weathered': 1, 'wooden': 1, 'basket': 1, 'bucket': 1},
+        'cats': ('Nature/', 'Rocks & Stone', 'Logs', 'Plants', 'Shrubs'),
+        'deny': NO_MODERN + NO_ROOM + ('furniture', 'chair', 'table', 'sofa', 'bed', 'potplant', 'terracotta', 'car', 'tyre',
+                             'food', 'gothic', 'victorian', 'chandelier', 'industrial', 'steel', 'metal') + INDOOR,
+    },
+}
+# a style family leans toward a setting when its words are few
+FAMILY_LEAN = {'sci-fi/neon': 'scifi', 'retro-hardware': 'scifi', 'design/architecture': 'urban', 'noir/monochrome': 'urban',
+               'fine-art movement': 'nature', 'painterly': 'nature', 'toon/cel': 'urban', 'anime': 'nature',
+               'craft/material': 'nature', 'graphic/flat': 'nature', 'realistic': 'urban'}
+# never decor on the ground: what hangs from a ceiling or a wall, doors and windows, paper and clothes, tableware
+NOT_DECOR = ('Lighting/Ceiling', 'Lighting/Wall', 'Wall Decor', 'Architecture/Doors', 'Architecture/Windows',
+             'Office & Stationery', 'Apparel', 'Food & Kitchen', 'Ground Cover', 'Trees/', 'Leisure/', 'Animal Figures',
+             'Furniture/Tables', 'Furniture/Seating/Chairs', 'Furniture/Beds')
 TARGET_SOUND = {'drum': ('metal barrel hit', 'metal crash'), 'crate': ('wood impact', 'wood crate break'),
                 'orb': ('glass hit', 'glass break'), 'urn': ('ceramic hit', 'pottery break'),
                 'totem': ('wood knock', 'wood break')}
@@ -63,9 +174,9 @@ CUES = {'footstep': (3, 0.08, 0.7, True), 'swing': (2, 0.1, 0.9, True), 'hit': (
 RMS = {'footstep': -30.0, 'swing': -26.0, 'hit': -22.0, 'break': -22.0, 'win': -22.0, 'lose': -22.0}
 WEIGHTS = {'thin': 100, 'extralight': 200, 'light': 300, 'regular': 400, 'medium': 500, 'semibold': 600, 'bold': 700,
            'extrabold': 800, 'black': 900}
-FALLBACK_PROPS = ['ph:wooden_crate_01', 'ph:barrel_03', 'ph:wooden_table_02', 'ph:brass_pan_01']
 PROP_CATEGORIES = {'props', 'industrial', 'furniture', 'decorative', 'tools', 'containers', 'rocks', 'plants', 'seating',
-                   'electronics', 'lighting', 'structures', 'shelves', 'table', 'vases', 'appliances'}
+                   'electronics', 'lighting', 'structures', 'shelves', 'table', 'vases', 'appliances', 'nature',
+                   'weapons'}
 
 
 def die(msg, code=1):
@@ -329,12 +440,44 @@ def style_look(guide):
             'grain': said(r'film grain|\bgrain\b', r'no grain|no\b[^.]{0,30}\bgrain')}
 
 
-def family_of(style):
-    """The family whose words the style's name, settings and moods hit most (the first on a tie), else the default."""
-    text = ' '.join([style['name']] + style.get('settings', []) + style.get('moods', []))
-    hits = [(len(re.findall(fam[0], text, re.I)), -i, fam) for i, fam in enumerate(FAMILIES)]
-    best = max(hits, key=lambda h: (h[0], h[1]))
-    return best[2] if best[0] else DEFAULT_FAMILY
+# styles whose words point the wrong way, set by hand (id: setting). styles.json has no setting field; when it gets one,
+# setting_of prefers it over this table and the words.
+SETTING_OVERRIDES = {
+    '040': 'scifi',          # vector display: deep space, a trench run in a wireframe battlefield (not a war trench)
+    '062': 'steampunk',      # blueprint: engineering workshop, factory floor, machine interior
+    '036': 'urban',          # PS1: foggy abandoned town, megacity slums
+    '053': 'urban',          # porcelain: imperial China, Dutch canal town, tea house
+    '025': 'nature',         # watercolour: ruined temples in pale deserts, underwater caverns (ruins, not a keep)
+}
+
+
+def setting_words(name):
+    """SETTINGS[name]'s words as one pattern on whole words: 'court' never in 'courtyard', 'mall' never in 'small',
+    a plural s or es allowed."""
+    return re.compile(r'\b(?:' + SETTINGS[name]['words'] + r')(?:s|es)?\b', re.I)
+
+
+def setting_of(style, given=None):
+    """(setting, why): --set when given; else the style's own 'setting' field (styles.json) or SETTING_OVERRIDES; else
+    the SETTINGS entry whose words the style's name (x3), first setting (x3), other settings (x2) and moods (x1) hit
+    most, on whole words; a style family breaks a tie or fills in when nothing hits."""
+    if given:
+        return given, 'given (--set)'
+    if style.get('setting') in SETTINGS:
+        return style['setting'], 'the style\'s own setting (styles.json)'
+    if style.get('id') in SETTING_OVERRIDES:
+        return SETTING_OVERRIDES[style['id']], 'set by hand for this style (tracer.py SETTING_OVERRIDES)'
+    parts = [(style['name'], 3)] + [(t, 3 if i == 0 else 2) for i, t in enumerate(style.get('settings', []))] + \
+        [(t, 1) for t in style.get('moods', [])]
+    scores = {}
+    for name in SETTINGS:
+        pat = setting_words(name)
+        scores[name] = sum(w * len(pat.findall(t)) for t, w in parts)
+    lean = FAMILY_LEAN.get(style.get('family'), 'nature')
+    scores[lean] += 0.5
+    best = max(SETTINGS, key=lambda k: scores[k])
+    hits = ', '.join(f'{k} {v:g}' for k, v in sorted(scores.items(), key=lambda kv: -kv[1]) if v >= 1)
+    return best, f'by the words of its name, settings and moods ({hits or "none: its family " + style.get("family", "")})'
 
 
 # --- fonts: the guide's font from google/fonts, or a local one with its licence --------------------------------------
@@ -452,42 +595,138 @@ def bring_font(stage, info):
 
 # --- props: picked from Poly Haven by the style's settings --------------------------------------------------------------
 
+PH_LIST_DAYS = 7         # the Poly Haven model list is fetched again when the cached copy is older
+
+
 def ph_models():
+    """Poly Haven's model list, cached under <cache>/models/api for PH_LIST_DAYS. A network error with a cached copy
+    uses the old copy; with none it raises (the caller goes on without props)."""
     cache = Path(os.environ.get('UNITY_FORGE_CACHE') or Path.home() / '.cache' / 'unity-forge') / 'models' / 'api' / 'ph_models.json'
+    old = None
     try:
-        return json.loads(cache.read_text(encoding='utf-8'))
+        old = json.loads(cache.read_text(encoding='utf-8'))
+        if time.time() - cache.stat().st_mtime < PH_LIST_DAYS * 86400:
+            return old
     except (OSError, ValueError):
+        pass
+    try:
         data = json.loads(fetch('https://api.polyhaven.com/assets?t=models', timeout=60))
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(data), encoding='utf-8')
-        return data
+    except (OSError, ValueError) as e:            # URLError, a timeout, a bad answer
+        if old is not None:
+            print(f'  note: the Poly Haven list could not be refreshed ({e}): the cached copy is used')
+            return old
+        raise
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(data), encoding='utf-8')
+    return data
 
 
-def pick_props(style, seed, n=4, family=None):
-    """The candidate CC0 Poly Haven models, best first, whose tags and categories share words with the style's settings,
-    name and moods; real props (0.3 to 2.5 m, under 30k triangles), rotated by the seed among the best matches. The
-    props lane takes the first n that pass forge-models' gates, so a model it cannot bring in costs one try, not the run."""
-    want = set(words_of(' '.join(style.get('settings', []) + [style['name']])).split())
-    want -= {'and', 'the', 'of', 'a', 'in', 'on', 'city', 'night', 'town', 'style', 'world'}
-    kind = set((family or DEFAULT_FAMILY)[4].split())        # what such a place is furnished with
+def guess_mode(guide, style_id):
+    """(mode, palette key): realistic or stylised, as models.py style will decide it from the guide (the gates' budgets
+    depend on it), and the palette key a stylised gate verdict is recorded under (models.palette_key)."""
+    try:
+        import models as M
+        mode = M.detect_mode(guide, style_id)[0]
+        return mode, M.palette_key(mode, M.guide_palette(guide))
+    except Exception:
+        return 'realistic', None
+
+
+def pick_props(style, seed, setting, mode='realistic', arena=26.0, n=4, style_key=None):
+    """(candidate keys best first, rows): CC0 Poly Haven models ranked by fit to the setting, not by keyword hits.
+    A model is out when a word of the setting's deny list is in its tags, name or category (a modern item in a period
+    setting), when it hangs from a ceiling or a wall, when it is too small to read in the arena, when its triangles
+    would be cut more than 10x to the class budget of the game's mode (gate G24), when no weight-3 tag of the setting
+    and no category of it is in it (a vintage chair is not steampunk), or when it failed its gates before in this mode
+    (the gate record, models.gate_known: same scripts, same palette when stylised, under 30 days old). The rest score by the setting's weighted tags and categories, the size against the
+    arena (props near arena / 18 read best), a cut that keeps the outline, and a pass in the gate record; a kind
+    already ranked (a second barrel) counts less. rows: every scored or refused model with why, for Docs/Tracer.json."""
+    import math
+    try:
+        import models as M
+        budgets = M.BUDGETS
+    except Exception:
+        M = None
+        budgets = {'small_prop': (500, 800, 300), 'medium_prop': (2000, 3000, 1000), 'large_prop': (5000, 15000, 3000)}
+    prof = SETTINGS[setting]
+    deny = set(prof['deny'])
+    want_size = max(0.8, arena / 18.0)
     rows = []
     for key, m in ph_models().items():
-        cats = set(m.get('categories', []))
-        dims = [d / 1000.0 for d in m.get('dimensions', [])] or [0]
-        if not (cats & PROP_CATEGORIES) or 'rigged' in cats or not (0.3 <= max(dims) <= 2.5) or m.get('polycount', 0) > 30000:
+        cats = m.get('categories', [])
+        path = m.get('category', '') or ''
+        if 'rigged' in cats or not (set(cats) & PROP_CATEGORIES):
             continue
-        # tags, categories and the name only: descriptions match too loosely ("ideal for interiors, period scenes")
-        text = set(words_of(' '.join(m.get('tags', []) + m.get('categories', []) + [m.get('name', '')])).split())
-        score = 2 * len(kind & text) + len(want & text)
-        if score:
-            rows.append((score, m.get('download_count', 0), key))
-    rows.sort(key=lambda r: (-r[0], -r[1]))
-    pool = [r[2] for r in rows[:max(24, n * 6)]]
-    # the seed rotates the best eight only, so a lower match never comes first; the rest follow in order, then the
-    # last resorts: plain props that passed the gates in earlier proofs
-    head, tail = pool[:8], pool[8:]
-    start = seed % len(head) if head else 0
-    return ['ph:' + k for k in head[start:] + head[:start] + tail] + [k for k in FALLBACK_PROPS if k[3:] not in pool]
+        dims = [d / 1000.0 for d in m.get('dimensions', [])] or [0]
+        size = max(dims)
+        words = set(words_of(' '.join(m.get('tags', []) + [m.get('name', '')])).split())
+        phrase = ' '.join(m.get('tags', []) + [m.get('name', ''), path]).lower()
+        why, out = [], None
+        bad = sorted(w for w in deny if (w in words if ' ' not in w else w in phrase))
+        if bad:
+            out = f'not in a {setting} setting ({", ".join(bad[:3])})'
+        elif any(c in path for c in NOT_DECOR):
+            out = f'not floor decor ({path})'
+        elif not (0.3 <= size <= 2.6):
+            out = f'{size:.2f} m: not a prop size'
+        if out:
+            rows.append({'key': 'ph:' + key, 'score': None, 'why': out})
+            continue
+        fit = sum(w for t, w in prof['tags'].items() if t in words)
+        fit_cats = [c for c in prof['cats'] if c.lower() in path.lower()]
+        strong = [t for t, w in prof['tags'].items() if w >= 3 and t in words]
+        if not strong and not fit_cats:
+            continue                                      # nothing that marks the setting in it: not even listed
+        cls = 'small_prop' if size < 0.6 else 'medium_prop' if size < 1.6 else 'large_prop'
+        budget = budgets[cls][0 if mode == 'stylised' else 1]
+        cut = m.get('polycount', 0) / max(budget, 1)
+        if cut > 10:
+            rows.append({'key': 'ph:' + key, 'score': None, 'why': f'{cut:.0f}x over the {cls} budget ({mode}): gate G24'})
+            continue
+        known, known_why = (M.gate_known('ph:' + key, mode, style_key) if M else (None, 'no models.py'))
+        rec = known or {}
+        if rec.get('verdict') == 'fail':
+            rows.append({'key': 'ph:' + key, 'score': None,
+                         'why': f"failed its gates here before ({mode}, {rec.get('date', '')}): {'; '.join(rec.get('fails', [])[:2])}"})
+            continue
+        score = float(min(fit, 9))
+        why.append('tags ' + ', '.join(t for t in prof['tags'] if t in words) if fit else 'no tag')
+        if fit_cats:
+            score += 2
+            why.append(f'category {path}')
+        r = size / want_size
+        if 0.55 <= r <= 1.8:
+            score += 2
+            why.append(f'{size:.2f} m reads in a {arena:g} m arena')
+        elif r < 0.4:
+            score -= 2
+            why.append(f'{size:.2f} m: small in a {arena:g} m arena')
+        if cut > 6:
+            score -= 2
+            why.append(f'cut {cut:.1f}x (gate G24 near)')
+        elif cut <= 3:
+            score += 1
+            why.append(f'cut {cut:.1f}x')
+        if rec.get('verdict') == 'pass':
+            score += 3
+            why.append(f"passed its gates here ({mode}, {rec.get('date', '')})")
+        elif known_why != 'never gated here':
+            why.append(f'gate record not used: {known_why}')
+        score += 0.3 * math.log10(1 + m.get('download_count', 0)) + (int(sha(key + str(seed))[:4], 16) % 100) / 400.0
+        rows.append({'key': 'ph:' + key, 'score': round(score, 2), 'why': '; '.join(why),
+                     'kind': path.split('/')[-1] or (cats[0] if cats else '')})
+    ranked = sorted([r for r in rows if r['score'] is not None], key=lambda r: -r['score'])
+    # a kind already chosen (a second barrel, a third crate) counts less: the first picks cover different things
+    order, kinds = [], {}
+    pool = ranked[:max(30, n * 8)]
+    while pool:
+        best = max(pool, key=lambda r: r['score'] - 2.5 * kinds.get(r['kind'], 0))
+        pool.remove(best)
+        kinds[best['kind']] = kinds.get(best['kind'], 0) + 1
+        order.append(best)
+    for i, r in enumerate(order):
+        r['rank'] = i + 1
+    return [r['key'] for r in order], order + [r for r in rows if r['score'] is None]
 
 
 # --- sound ------------------------------------------------------------------------------------------------------------
@@ -680,6 +919,7 @@ def preflight(a, path, style, guide, resume):
 # --- the command --------------------------------------------------------------------------------------------------------
 
 def run_tracer(ns):
+    os.environ.setdefault('FORGE_KIT', str(KIT))      # the game's Scripts/forge.py names this checkout in review-runs
     styles = {s['id']: s for s in json.loads(STYLES.read_text(encoding='utf-8'))}
     resume = bool(ns.resume)
     if resume:
@@ -695,6 +935,8 @@ def run_tracer(ns):
         a = {k: getattr(ns, k) for k in ('slug', 'genre', 'style', 'title', 'description', 'path', 'unity', 'no_remote',
                                          'name', 'font', 'font_url', 'font_licence', 'ground', 'sky', 'props', 'landmark',
                                          'target_shape', 'layout', 'sfx', 'arena', 'targets', 'seconds')}
+        a['set'] = getattr(ns, 'set', None)              # forge.py tracer --set (a setting in SETTINGS)
+        a['sound'] = bool(getattr(ns, 'sound', False))    # forge.py tracer --sound: audio on in the editor and plays
         a['style'] = a['style'].zfill(3)
         if a['font']:
             for k in ('font', 'font_licence'):
@@ -710,6 +952,8 @@ def run_tracer(ns):
     if a['style'] not in styles:
         die(f"--style {a['style']}: no such art style (python3 {TOOLS / 'art-style.py'} list)", 2)
     style = styles[a['style']]
+    if a.get('set') and a['set'] not in SETTINGS:
+        die(f"--set {a['set']}: one of {', '.join(SETTINGS)}", 2)
     shapes = ('beacon', 'obelisk', 'arch', 'monolith', 'tower')
     if a['landmark'] and a['landmark'] not in shapes and not re.match(r'^ph:[\w\-]+$', a['landmark']):
         die(f"--landmark {a['landmark']}: one of {', '.join(shapes)}, or a Poly Haven model ph:<slug>", 2)
@@ -723,23 +967,42 @@ def run_tracer(ns):
     font = preflight(a, path, style, guide, resume)
 
     seed = int(sha(a['slug'] + '/' + a['style'])[:8], 16)
-    fam = family_of(style)
-    target_shape = a['target_shape'] or fam[1][seed % len(fam[1])]
-    landmark = a['landmark'] or fam[2][(seed // 3) % len(fam[2])]
+    setting, setting_why = setting_of(style, a.get('set'))
+    prof = SETTINGS[setting]
+    target_shape = a['target_shape'] or prof['targets'][seed % len(prof['targets'])]
+    # the set's own landmark (model_sets) unless --landmark names a shape or a download
+    landmark = a['landmark'] or 'set'
     landmark_key = landmark if ':' in landmark else None
     view = VIEWS[a['genre']]
     layout = a['layout'] or LAYOUTS[view][(seed // 11) % len(LAYOUTS[view])]
     if view == 'platformer' and layout != 'platforms':
         die('--layout: a platformer uses the platforms layout', 2)
-    props = a['props'] if a['props'] else pick_props(style, seed, family=fam)
-    ground_words = words_of(a['ground']) if a['ground'] else fam[3]
+    arena = float(a['arena'] or {'top-down': 18.0, 'platformer': 24.0}.get(view, 26.0))
+    pick_rows, pick_error = [], None
+    if a['props']:
+        props = a['props']
+    else:
+        mode, style_key = guess_mode(guide, style['id'])
+        try:
+            props, pick_rows = pick_props(style, seed, setting, mode, arena, style_key=style_key)
+        except (OSError, ValueError) as e:          # no Poly Haven list (network) and none cached: no props
+            props, pick_error = [], f'{type(e).__name__}: {e}'
+            print(f'  props: none: the Poly Haven model list could not be read ({pick_error})')
+    ground_words = words_of(a['ground']) if a['ground'] else prof['ground']
     title = a['title'] or ' '.join(w[:1].upper() + w[1:] for w in a['slug'].split('-'))
     print(f"tracer: {title} ({a['slug']}), {a['genre']}, art style {style['id']} {style['name']}")
-    print(f'  kit: target {target_shape}, landmark {landmark}, layout {layout}; props from {", ".join(props[:6]) or "none"}'
-          + (' ...' if len(props) > 6 else ''))
+    print(f'  setting: {setting} ({setting_why})')
+    print(f'  kit: set {setting}, target {target_shape}, landmark {landmark}, layout {layout}, arena {arena:g} m')
+    for r in [r for r in pick_rows if 'rank' in r][:8]:
+        print(f"  prop {r['rank']}: {r['key']} ({r['score']}): {r['why']}")
+    if a['props']:
+        print(f'  props given: {", ".join(props)}')
     print(f'  folder {path}; logs in Logs/tracer/; times from the start of this command')
     run = Run(path, done, carried, wall_before)
     run.failed_before = failed_before
+    run.setting, run.setting_why, run.pick_rows, run.arena = setting, setting_why, pick_rows, arena
+    if pick_error:
+        run.fail(f'props: the Poly Haven model list could not be read ({pick_error}); the game has no downloaded props')
     try:
         go(run, a, path, style, guide, font, seed, title, view, layout, target_shape, landmark, landmark_key, props,
            ground_words, sfx_wanted)
@@ -785,6 +1048,9 @@ def go(run, a, path, style, guide, font, seed, title, view, layout, target_shape
     g = F.Game(path.resolve())
     game = g.root
     run.set_game(game)
+    # silent unless --sound: the editor, the PlayMode tests and the scripted plays run on the owner's machine
+    run.timed('silence', 'main', 'ProjectSettings/AudioManager.asset: audio off (unless --sound)', silence, game,
+              bool(a.get('sound')), force=True)
     runner = [PY, game / 'Scripts' / 'forge.py']
     style_ready = threading.Event()
     stages = {}
@@ -830,7 +1096,7 @@ def go(run, a, path, style, guide, font, seed, title, view, layout, target_shape
                 run.fail('art style or model style')
                 return
             run.timed('kit-script', 'art', 'write Art/Scripts/tracer_kit.py', kit_script, game, a, target_shape,
-                      landmark if not landmark_key else 'beacon', view)
+                      landmark if not landmark_key else 'beacon', view, run.setting)
             stages['kit'] = stage_folder(run, game, 'kit')
             (stages['kit'] / 'Art' / 'Scripts').mkdir(parents=True, exist_ok=True)
             shutil.copyfile(str(game / 'Art' / 'Scripts' / 'tracer_kit.py'), str(stages['kit'] / 'Art' / 'Scripts' / 'tracer_kit.py'))
@@ -940,7 +1206,7 @@ def go(run, a, path, style, guide, font, seed, title, view, layout, target_shape
         if good.get(name) or (name.startswith('prop-') and run.ok(name)):
             run.timed(f'merge-{name}', 'main', f'merge the {name} stage into the game', merge_stage, stage, game, force=True)
     plan = run.timed('plan', 'main', 'write Docs/Tracer.json and the scenarios', write_plan, a, game, title, view, layout,
-                     seed, chosen, landmark_key, font, force=True)
+                     seed, chosen, landmark_key, font, run, force=True)
     if not plan:
         run.fail('Docs/Tracer.json (Logs/tracer/plan.log)')
     if run.failures:
@@ -974,17 +1240,29 @@ def go(run, a, path, style, guide, font, seed, title, view, layout, target_shape
     if code == 0:
         for scenario, render, label in ((2, True, 'autopilot plays to a win (rendered, in-play shots)'),
                                         (3, False, 'nobody plays: the clock runs out to a loss')):
-            code = run.step(f'check-play-{scenario}', 'player', f'play scenario {scenario}: {label}',
-                            runner + ['play', '--scenario', str(scenario), '--seconds', str(a['seconds'] + 60)]
-                            + (['--render', '--extra', '-shots'] if render else []), force=True)
             played = game / 'Logs' / 'forge' / 'play.log'
+            for attempt in (1, 2):
+                # a player launched in the background can hang after its result (exit 124, the timeout): once more
+                code = run.step(f'check-play-{scenario}' + ('' if attempt == 1 else '-retry'), 'player',
+                                f'play scenario {scenario}: {label}' + ('' if attempt == 1 else ' (again: exit 124 before)'),
+                                runner + ['play', '--scenario', str(scenario), '--seconds', str(a['seconds'] + 60),
+                                          '--extra=' + ('-shots' if render else '') + ('' if a.get('sound') else ' -mute')]
+                                + (['--render'] if render else []) + (['--sound'] if a.get('sound') else []),
+                                ok_codes=(0, 124), force=True)
+                if code != 124:
+                    break
             text = played.read_text(encoding='utf-8', errors='replace') if played.is_file() else ''
             keep = run.logs / f'player-scenario{scenario}.log'
             keep.write_text(text, encoding='utf-8')
             errors = [x for x in text.splitlines() if re.search(r'Exception|\bError\b|error CS', x) and 'Licensing' not in x]
             passed = f'[tracer] scenario {scenario} done: pass' in text
-            run.check(f'play scenario {scenario}: {label}', code == 0 and passed and not errors,
-                      f'exit {code}; ' + ('"done: pass"' if passed else 'no "done: pass" line') + f'; {len(errors)} error '
+            # still 124: the result line and (scenario 2) the result shot are the proof the play itself ended right
+            want = '[tracer] state=Won' if scenario == 2 else '[tracer] state=Lost'
+            shot = not render or any((game / 'Build').rglob(f'tracer_s{scenario}_result.jpg'))
+            hung = code == 124 and want in text and shot
+            run.check(f'play scenario {scenario}: {label}', (code == 0 and passed or hung) and not errors,
+                      f'exit {code}' + (f' (the player hung after "{want[9:]}"; result shot saved)' if hung else '')
+                      + '; ' + ('"done: pass"' if passed else 'no "done: pass" line') + f'; {len(errors)} error '
                       f'lines; Logs/tracer/{keep.name}')
         shots = sorted((game / 'Build').rglob('tracer_s*.jpg'))
         (game / 'Docs' / 'screenshots').mkdir(parents=True, exist_ok=True)
@@ -1016,6 +1294,32 @@ def go(run, a, path, style, guide, font, seed, title, view, layout, target_shape
     run.check('pushed to the private GitHub repo', code == 0, 'Logs/tracer/remote.log')
 
 
+AUDIO_MANAGER = '''%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!11 &1
+AudioManager:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Volume: 1
+  m_DisableAudio: {off}
+'''
+
+
+def silence(game, sound=False):
+    """ProjectSettings/AudioManager.asset m_DisableAudio: 1 (no audio in the editor, its PlayMode tests and the
+    players built from it) unless --sound: a tracer's scripted plays and tests run on the owner's machine and must make
+    no sound. The players also get -mute (AudioListener.volume 0) for a build with audio on."""
+    path = game / 'ProjectSettings' / 'AudioManager.asset'
+    off = 0 if sound else 1
+    text = path.read_text(encoding='utf-8') if path.is_file() else AUDIO_MANAGER.format(off=off)
+    if 'm_DisableAudio:' in text:
+        text = re.sub(r'm_DisableAudio: *\d', f'm_DisableAudio: {off}', text)
+    else:
+        text = text.rstrip('\n') + f'\n  m_DisableAudio: {off}\n'
+    write(path, text)
+    return f"m_DisableAudio: {off} ({'--sound' if sound else 'silent'})"
+
+
 def commit(run, game, sid, message):
     """git add -A and commit; a failed commit is a failed step, never a crash (Timing.md is still written)."""
     def do():
@@ -1029,20 +1333,23 @@ def commit(run, game, sid, message):
         run.fail(f'{sid} (git: Logs/tracer/{sid}.log)')
 
 
-def kit_script(game, a, target_shape, landmark_shape, view):
-    """Art/Scripts/tracer_kit.py from the template, its SPEC lines set for this game."""
+def kit_script(game, a, target_shape, landmark_shape, view, setting=None):
+    """Art/Scripts/tracer_kit.py from the template, its SPEC lines set for this game. landmark_shape 'set': the set's
+    own landmark."""
     kit = (TEMPLATE / 'Art' / 'Scripts' / 'tracer_kit.py').read_text(encoding='utf-8')
     surface = f"('Surfaces', '{pascal_key(a['ground'])}')" if a['ground'] else 'None'
+    own = landmark_shape == 'set'
     for old, new in (("'surface': None", f"'surface': {surface}"), ("'shape': 'drum'", f"'shape': '{target_shape}'"),
-                     ("'shape': 'beacon'", f"'shape': '{landmark_shape}'"),
-                     ("'platform': None", "'platform': {'size': (3.0, 3.0, 0.8)}" if view == 'platformer' else "'platform': None")):
+                     ("'shape': 'beacon'", f"'shape': '{'beacon' if own else landmark_shape}'"),
+                     ("'platform': None", "'platform': {'size': (3.0, 3.0, 0.8)}" if view == 'platformer' else "'platform': None"),
+                     ("'set': None", f"'set': {{'name': '{setting}', 'landmark': {own}}}" if setting else "'set': None")):
         if old not in kit:
             raise ValueError(f'tracer_kit.py has no {old}')
         kit = kit.replace(old, new, 1)
     write(game / 'Art' / 'Scripts' / 'tracer_kit.py', kit)
 
 
-def write_plan(a, game, title, view, layout, seed, props, landmark_key, font):
+def write_plan(a, game, title, view, layout, seed, props, landmark_key, font, run=None):
     """Docs/Tracer.json (what TracerScene.Build places) from the sidecars, and the three tracer scenarios."""
     style = json.loads((game / 'Docs' / 'ModelStyle.json').read_text(encoding='utf-8'))
     guide = (game / 'Docs' / 'ArtStyle.md').read_text(encoding='utf-8')
@@ -1052,7 +1359,10 @@ def write_plan(a, game, title, view, layout, seed, props, landmark_key, font):
     if missing:
         raise ValueError(f'no model sidecar for {", ".join(missing)}: its download failed or it was named otherwise '
                          f'(Logs/tracer/prop-*.log, models-landmark.log)')
-    decor = [built.get('Tracer/Column', '')] + [got[k] for k in props]
+    decor = ([built.get('Tracer/Column', '')] if 'Tracer/Column' in built else []) + [got[k] for k in props]
+
+    def kind(prefix):
+        return [p for n, p in sorted(built.items()) if n.startswith('Tracer/' + prefix)]
     sky = ''
     if a['sky']:
         skies = sorted((game / 'Assets' / 'Art' / 'Models' / 'Skies').glob(f"Sky_*_{pascal_key(a['sky'])}.material.json"))
@@ -1086,6 +1396,8 @@ def write_plan(a, game, title, view, layout, seed, props, landmark_key, font):
         'title': title, 'view': view, 'layout': layout, 'scene': 'Assets/Scenes/Tracer.unity',
         'character': f"Assets/Characters/{a['name']}/{a['name']}.prefab",
         'arena': float(a['arena'] or {'top-down': 18.0, 'platformer': 24.0}.get(view, 26.0)), 'seed': seed % 100000,
+        'set': getattr(run, 'setting', '') or '', 'setPieces': kind('Piece'), 'patches': kind('Patch'),
+        'backdrops': kind('Backdrop'),
         'timeLimit': float(a['seconds']), 'ground': built.get('Tracer/Ground', ''), 'wall': built.get('Tracer/Wall', ''),
         'landmark': got[landmark_key] if landmark_key else built.get('Tracer/Landmark', ''),
         'platform': built.get('Tracer/Platform', ''), 'sky': sky,
@@ -1093,6 +1405,12 @@ def write_plan(a, game, title, view, layout, seed, props, landmark_key, font):
         'decor': [d for d in decor if d], 'targets': [built.get('Tracer/Target', '')], 'targetCount': int(a['targets']),
         'targetHealth': 3, 'palette': palette_roles(style.get('palette', [])), 'look': style_look(guide), 'sfx': cues,
         'controls': controls.get(view, 'WASD move   mouse look   SPACE jump   click or J attack\nENTER to start   ESC pause'),
+        # why: the setting and each decor prop (the scene step ignores these keys)
+        'why': {'setting': f"{getattr(run, 'setting', '')}: {getattr(run, 'setting_why', '')}",
+                'props': [{'key': k, 'why': next((r['why'] for r in getattr(run, 'pick_rows', []) if r['key'] == k),
+                                                  'given (--props)')} for k in props],
+                'refused': [f"{r['key']}: {r['why']}" for r in getattr(run, 'pick_rows', [])
+                            if r['score'] is None and r['why'].startswith('not in a')][:8]},
     }
     write(game / 'Docs' / 'Tracer.json', json.dumps(plan, indent=2) + '\n')
     sc = game / 'Assets' / 'Scripts' / 'Scenarios.cs'

@@ -212,6 +212,32 @@ def clamp_albedo(srgb, lo=30 / 255.0, hi=240 / 255.0):
     return np.where(y < lo, out + (lo - y), out).astype(np.float32)
 
 
+def fit_albedo_range(srgb, sel=None, lo=32 / 255.0, hi=238 / 255.0):
+    """A scan's base colour brought inside the range a lit surface can use, by a smooth curve, not a clamp: the
+    darks lifted (black point raised, a grey added), the brights compressed (scaled), every texel keeping its order
+    and its local detail; texels well inside the range do not move. sel: the texels that count and are fitted
+    (others are left as they are, e.g. metal). Returns (fitted, share of the selected texels outside 30-240 sRGB
+    before)."""
+    rgb = srgb[..., :3].astype(np.float32)
+    y = luma(rgb)
+    pick = np.ones(y.shape, bool) if sel is None else sel
+    if not pick.any():
+        return srgb, 0.0
+    outside = float(((y < 30 / 255.0) | (y > 240 / 255.0))[pick].mean())
+    if outside == 0.0:
+        return srgb, 0.0
+    k1 = 2.6 * lo                       # under k1: y + lo (1 - y/k1)^2: 0 -> lo, k1 -> k1, rising all the way
+    out = rgb + np.where(y < k1, lo * (1.0 - y / k1) ** 2, 0.0)[..., None]
+    lo2, z = 1.0 - hi, 1.0 - luma(out)
+    k2 = 2.6 * lo2                      # the same curve from the white end, as a scale (hue kept)
+    z2 = np.where(z < k2, z + lo2 * (1.0 - z / k2) ** 2, z)
+    out = out * ((1.0 - z2) / np.maximum(1.0 - z, 1e-6))[..., None]
+    out = np.where(pick[..., None], np.clip(out, 0, 1), rgb).astype(np.float32)
+    if srgb.shape[-1] == 4:
+        out = np.concatenate([out, srgb[..., 3:4]], axis=-1)
+    return out, outside
+
+
 _XYZ = np.array([[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750],
                  [0.0193339, 0.1191920, 0.9503041]], np.float64)
 _D65 = np.array([0.95047, 1.0, 1.08883], np.float64)
