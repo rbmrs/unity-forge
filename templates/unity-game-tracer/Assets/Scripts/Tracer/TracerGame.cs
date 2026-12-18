@@ -310,6 +310,36 @@ namespace __PROJECT__.Tracer
             File.WriteAllBytes(file, tex.EncodeToJPG(90));
             Destroy(tex);
             Debug.Log($"[tracer] shot {file}");
+            var box = HeroBox();
+            if (box.HasValue)   // the hero's screen box: the tracer measures its light against the scene (#17)
+                Debug.Log(FormattableString.Invariant(
+                    $"[tracer] shot {label} hero={box.Value.xMin:0.000},{box.Value.yMin:0.000},{box.Value.xMax:0.000},{box.Value.yMax:0.000}"));
+        }
+
+        /// <summary>The player's renderers on screen, in fractions of the frame from the top left; null when off screen.</summary>
+        Rect? HeroBox()
+        {
+            var cam = Camera.main;
+            if (cam == null || player == null) return null;
+            var any = false;
+            var b = new Bounds();
+            foreach (var r in player.GetComponentsInChildren<Renderer>())
+            {
+                if (!r.enabled || r is ParticleSystemRenderer) continue;
+                if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds);
+            }
+            if (!any) return null;
+            float x0 = 1f, y0 = 1f, x1 = 0f, y1 = 0f;
+            for (var i = 0; i < 8; i++)
+            {
+                var c = b.center + Vector3.Scale(b.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+                var v = cam.WorldToViewportPoint(c);
+                if (v.z <= 0f) return null;
+                x0 = Mathf.Min(x0, v.x); x1 = Mathf.Max(x1, v.x);
+                y0 = Mathf.Min(y0, 1f - v.y); y1 = Mathf.Max(y1, 1f - v.y);
+            }
+            x0 = Mathf.Clamp01(x0); y0 = Mathf.Clamp01(y0); x1 = Mathf.Clamp01(x1); y1 = Mathf.Clamp01(y1);
+            return x1 > x0 && y1 > y0 ? Rect.MinMaxRect(x0, y0, x1, y1) : (Rect?)null;
         }
 
         /// <summary>Beside the player: the folder of the .app on macOS, of the .exe elsewhere; Logs/ in the editor.</summary>

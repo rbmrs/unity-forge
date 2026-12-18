@@ -26,7 +26,7 @@
   },
   "lighting": {
     "sun_color": "#6a5acd",
-    "sun_intensity": 0.4,
+    "sun_intensity": 0.4, "fill": 0.9,
     "sun_pitch": 40,
     "sun_yaw": -35,
     "shadows": "soft",

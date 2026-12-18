@@ -27,7 +27,7 @@
   },
   "lighting": {
     "sun_color": "#ffffff",
-    "sun_intensity": 2.5,
+    "sun_intensity": 2.5, "fill": 0.25, "fill_min": 0.4,
     "sun_pitch": 30,
     "sun_yaw": -70,
     "shadows": "hard",

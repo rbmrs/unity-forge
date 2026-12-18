@@ -16,7 +16,7 @@
 //   player   CharacterController + TracerInput + TracerMotor + TracerAutopilot (off), the character prefab as a child
 //   camera   Main Camera with a CinemachineBrain; a CinemachineCamera with OrbitalFollow (third person, turned by
 //            TracerOrbit) or Follow (top-down), and a RotationComposer
-//   light    one sun, trilight ambient, the sky (the json's sky material, else a procedural sky in the palette), fog
+//   light    one sun, a fill under the camera (look.fill of the sun), trilight ambient, the sky (the json's sky material, else a procedural sky in the palette), fog
 //            and a post volume as the art style says
 //   UI       an overlay canvas (1920x1080, Expand) with an AspectFrame: title card, HUD, result card in TextMeshPro
 //            with a font asset made from the style's font file
@@ -74,6 +74,7 @@ namespace __PROJECT__.EditorSteps
             public float fogDensity = 0.012f;
             public bool hardShadows;
             public float sunPitch = 50f, sunYaw = -35f, sunIntensity = 1.3f;
+            public float fill = 0.6f, fillMin = 0.9f;              // the camera fill, a share of the sun (the render pack's lighting.fill wins)
             public float saturation, contrast;   // Color Adjustments, -100..100
             public bool vignette, grain;
         }
@@ -397,6 +398,17 @@ namespace __PROJECT__.EditorSteps
             sun.shadows = plan.look.hardShadows ? LightShadows.Hard : LightShadows.Soft;
             sunGo.transform.rotation = Quaternion.Euler(plan.look.sunPitch, plan.look.sunYaw, 0f);
             RenderSettings.sun = sun;
+            // a fill under the camera, from over its right shoulder: the side of the hero the camera sees is lit
+            // whichever way the sun falls (issue #17); no shadows, so it never doubles the sun's
+            var fillGo = new GameObject("Fill");
+            fillGo.transform.SetParent(camGo.transform, false);
+            fillGo.transform.localRotation = Quaternion.Euler(25f, -20f, 0f);
+            var fill = fillGo.AddComponent<Light>();
+            fill.type = LightType.Directional;
+            fill.color = Color.Lerp(Hex(plan.palette.sun), Color.white, 0.5f);
+            fill.intensity = Mathf.Max(plan.look.sunIntensity * plan.look.fill, plan.look.fillMin);
+            fill.shadows = LightShadows.None;
+            checks["fill"] = fill.intensity.ToString("0.00");
             RenderSettings.ambientMode = AmbientMode.Trilight;
             RenderSettings.ambientSkyColor = Hex(plan.palette.sky) * 0.9f;
             RenderSettings.ambientEquatorColor = Hex(plan.palette.horizon) * 0.7f;

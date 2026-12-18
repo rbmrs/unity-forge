@@ -147,7 +147,7 @@ DEFAULTS = {
         'dof_aperture': 5.6, 'dof_focal': 50, 'ssao': 0, 'hdr': True, 'msaa': 4, 'aa': 'none', 'render_scale': 1,
         'upscale': 'auto'},
     'lighting': {
-        'sun_color': '#ffffff', 'sun_intensity': 1.2, 'sun_pitch': 45, 'sun_yaw': -35, 'shadows': 'soft',
+        'sun_color': '#ffffff', 'sun_intensity': 1.2, 'sun_pitch': 45, 'sun_yaw': -35, 'fill': 0.6, 'fill_min': 0.9, 'shadows': 'soft',
         'shadow_strength': 1, 'ambient': 'trilight', 'ambient_sky': '#a9b8cc', 'ambient_equator': '#9a978c',
         'ambient_ground': '#4e463e', 'ambient_intensity': 1, 'fog': 0, 'fog_mode': 'exp2', 'fog_start': 10,
         'fog_end': 80, 'fog_color': '#b9c3c9', 'background': 'sky', 'background_color': '#202020'},
@@ -166,7 +166,8 @@ CHOICES = {
 }
 RANGES = {('surface', 'bands'): (0, 16), ('post', 'pixel'): (0, 1080), ('post', 'kuwahara'): (0, 8),
           ('post', 'stroke_length'): (1, 1.8), ('post', 'strokes'): (0, 1), ('post', 'dots_hue'): (0, 1),
-          ('post', 'glyphs'): (0, 400), ('volume', 'render_scale'): (0.1, 2), ('lighting', 'fog'): (0, 1)}
+          ('post', 'glyphs'): (0, 400), ('volume', 'render_scale'): (0.1, 2), ('lighting', 'fog'): (0, 1),
+          ('lighting', 'fill'): (0, 2), ('lighting', 'fill_min'): (0, 3)}
 # the largest mean palette distance (OKLab x100) the check allows, by family, when no palette snap is on
 PALETTE_MAX = {'retro': 12, 'flat': 12, 'toon': 14, 'ink': 16, 'noir': 16, 'painterly': 18, 'stylised': 18,
                'craft': 20, 'neon': 24, 'realistic': 24}

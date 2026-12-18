@@ -378,7 +378,7 @@ namespace __PROJECT__.EditorTools.Render
         // --- lighting and cameras -------------------------------------------------------------------------------------
 
         /// <summary>The lighting preset in `scene`: ambient, fog and every directional light's colour, intensity and
-        /// shadows. `direction` also turns the sun (the check scene only: a game's own scenes keep their sun angle).</summary>
+        /// shadows (a directional light under a camera is a fill: lighting.fill of the sun, no shadows). `direction` also turns the sun (the check scene only: a game's own scenes keep their sun angle).</summary>
         public static void ApplyLighting(Scene scene, Settings s, bool direction)
         {
             var mobile = IsMobile();
@@ -399,6 +399,15 @@ namespace __PROJECT__.EditorTools.Render
             RenderSettings.fogColor = RenderPack.Hex(l.fog_color);
             foreach (var light in Components<Light>(scene).Where(x => x.type == LightType.Directional))
             {
+                if (light.GetComponentInParent<Camera>(true) != null)
+                {
+                    // a camera fill turns with the view: the sun's colour, a share of its intensity, no shadows
+                    // half white: a strong sun tint (an orange dusk) would sink a dark outfit into the scene
+                    light.color = Color.Lerp(RenderPack.Hex(l.sun_color), Color.white, 0.5f);
+                    light.intensity = Mathf.Max(l.sun_intensity * l.fill, l.fill_min, 0f);
+                    light.shadows = LightShadows.None;
+                    continue;
+                }
                 light.color = RenderPack.Hex(l.sun_color);
                 light.intensity = Mathf.Max(l.sun_intensity, 0f);
                 light.shadows = l.shadows == "none" ? LightShadows.None : l.shadows == "hard" || mobile ? LightShadows.Hard : LightShadows.Soft;

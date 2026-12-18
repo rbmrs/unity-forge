@@ -434,6 +434,9 @@ def style_look(guide):
             'fog': fog, 'fogDensity': 0.012,
             'hardShadows': bool(re.search(r'hard shadows?|sharp shadows?|shadows? (?:are |is )?hard|soft shadows off', light, re.I)),
             'sunPitch': float(low_sun[2] or low_sun[1]) if low_sun else 50.0, 'sunYaw': -35.0, 'sunIntensity': 1.3,
+            # the camera fill (a share of the sun): low for a low-key guide, where the dark side is the look
+            'fill': 0.25 if re.search(r'low[- ]key|chiaroscuro|silhouett|noir', light, re.I) else 0.6,
+            'fillMin': 0.4 if re.search(r'low[- ]key|chiaroscuro|silhouett|noir', light, re.I) else 0.9,
             'saturation': max(-100.0, min(100.0, number(r'saturation\s*([+-]?\d+)'))),
             'contrast': max(-100.0, min(100.0, number(r'contrast\s*([+-]?\d+)'))),
             'vignette': said(r'\bvignette\b', r'no vignette|no\b[^.]{0,30}\bvignette'),
@@ -1281,6 +1284,17 @@ def go(run, a, path, style, guide, font, seed, title, view, layout, target_shape
         for s in shots:
             shutil.copyfile(str(s), str(game / 'Docs' / 'screenshots' / s.name))
         run.check('in-play shots saved', len(shots) >= 3, ', '.join(f'Docs/screenshots/{s.name}' for s in shots) or 'none')
+        log2 = (run.logs / 'player-scenario2.log')
+        try:
+            lit = hero_light([s for s in shots if s.name.startswith('tracer_s2_')],
+                             log2.read_text(encoding='utf-8', errors='replace') if log2.is_file() else '')
+        except (OSError, subprocess.CalledProcessError) as e:
+            lit = []
+            print(f'  hero light: could not measure ({e})')
+        run.check(f'hero lit from the camera side (hero over scene brightness >= {HERO_MIN} in every in-play shot)',
+                  bool(lit) and all(r[4] >= HERO_MIN for r in lit),
+                  '; '.join(f'{n} {h:.0f}/{sc:.0f}={r:.2f}' + ('' if found else ' (known framing)')
+                            for n, found, h, sc, r in lit) or 'no in-play shots measured')
     code = run.step('check-build', 'unity', 'build the release player (the one the person plays)', runner + ['build'], force=True)
     run.check('release player builds', code == 0, 'Logs/forge/build.log')
     commit(run, game, 'commit-checks', 'Record the tracer checks and in-play shots')
@@ -1467,6 +1481,43 @@ def asset_checks(run, game, a, chosen):
     font = re.search(r'font=([^,]+)', row)
     run.check("UI in the style's font", bool(font) and font[1].strip() != 'none', font[1].strip() if font else 'no scene row')
     run.check('scene step without errors', ' ok ' in row, row.split('[forge] ', 1)[-1][:200] if row else 'no [forge] row')
+
+
+# the hero's box when the player log has none: the third-person framing puts the body low and in the middle
+HERO_BOX = (0.42, 0.50, 0.58, 0.85)
+HERO_MIN = 0.7   # the hero's mean brightness against the scene's below this: the camera sees its dark side (#17)
+
+
+def luma(jpg, w=320, h=200):
+    """The picture as rows of grey levels (0-255) at w x h, through ffmpeg (no imaging library needed)."""
+    out = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(jpg), '-vf', f'scale={w}:{h},format=gray',
+                          '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+    return [out[y * w:(y + 1) * w] for y in range(h)]
+
+
+def mean_in(rows, box):
+    h, w = len(rows), len(rows[0])
+    x0, y0, x1, y1 = (int(round(v * n)) for v, n in zip(box, (w, h, w, h)))
+    px = [b for r in rows[max(y0, 0):min(y1, h)] for b in r[max(x0, 0):min(x1, w)]]
+    return sum(px) / len(px) if px else 0.0
+
+
+def hero_light(shots, log_text):
+    """Per in-play shot: the hero's mean brightness over the scene's, the hero's box from the player log
+    ("[tracer] shot <label> hero=x0,y0,x1,y1", fractions from the top left) else HERO_BOX. Only the middle of the
+    box counts (the body, little floor); the scene is the frame below the window title and HUD."""
+    boxes = {m[1]: tuple(float(v) for v in m[2].split(',')) for m in
+             re.finditer(r'\[tracer\] shot (\w+) hero=([\d.,-]+)', log_text)}
+    out = []
+    for jpg in shots:
+        label = jpg.stem.rsplit('_', 1)[-1]
+        x0, y0, x1, y1 = boxes.get(label, HERO_BOX)
+        cx, w = (x0 + x1) / 2, (x1 - x0)
+        inner = (cx - w * 0.25, y0 + (y1 - y0) * 0.15, cx + w * 0.25, y0 + (y1 - y0) * 0.75)
+        rows = luma(jpg)
+        hero, scene = mean_in(rows, inner), mean_in(rows, (0.0, 0.1, 1.0, 0.95))
+        out.append((jpg.name, label in boxes, hero, scene, hero / scene if scene else 0.0))
+    return out
 
 
 def scene_row(game):

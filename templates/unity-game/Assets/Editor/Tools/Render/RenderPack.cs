@@ -409,6 +409,9 @@ namespace __PROJECT__.EditorTools.Render
         {
             public string sun_color = "#ffffff";
             public float sun_intensity = 1.2f, sun_pitch = 45f, sun_yaw = -35f, shadow_strength = 1f;
+            // a directional light under the camera (a game's "Fill"): sun_intensity x fill, no shadows, so the side of
+            // a character the camera sees is never the sun's dark side (issue #17)
+            public float fill = 0.6f, fill_min = 0.9f;   // fill_min: a dim style's fill never drops below it
             public string shadows = "soft", ambient = "trilight";
             public string ambient_sky = "#a9b8cc", ambient_equator = "#9a978c", ambient_ground = "#4e463e";
             public float ambient_intensity = 1f;
