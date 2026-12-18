@@ -691,10 +691,18 @@ namespace __PROJECT__.Characters
             if (!stepping)
             {
                 if (!turning) return false;
-                // the turn starts: both feet plant where the pose has them now
+                // the turn starts: both feet plant where they stand now (where the action lock still holds them, else
+                // where the pose has them): a turn out of an action's recovery must not snap a held foot
                 stepping = true;
                 stepFoot = -1;
-                for (var i = 0; i < 2; i++) { goalPos[i] = p[i]; goalRot[i] = r[i]; locked[i] = false; lockWeight[i] = 0f; }
+                for (var i = 0; i < 2; i++)
+                {
+                    var w = Mathf.Clamp01(lockWeight[i]);
+                    goalPos[i] = Vector3.Lerp(p[i], new Vector3(lockAt[i].x, p[i].y, lockAt[i].z), w);
+                    goalRot[i] = Quaternion.Slerp(r[i], lockRot[i], w);
+                    locked[i] = false;
+                    lockWeight[i] = 0f;
+                }
             }
             else if (!can && stepFoot < 0)
             {
