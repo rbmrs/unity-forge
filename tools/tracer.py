@@ -1295,7 +1295,11 @@ def go(run, a, path, style, guide, font, seed, title, view, layout, target_shape
                   bool(lit) and all(r[4] >= HERO_MIN for r in lit),
                   '; '.join(f'{n} {h:.0f}/{sc:.0f}={r:.2f}' + ('' if found else ' (known framing)')
                             for n, found, h, sc, r in lit) or 'no in-play shots measured')
-    code = run.step('check-build', 'unity', 'build the release player (the one the person plays)', runner + ['build'], force=True)
+    silence(game, sound=True)       # the person plays this one: it has sound (scripted plays still pass -mute)
+    try:
+        code = run.step('check-build', 'unity', 'build the release player (the one the person plays)', runner + ['build'], force=True)
+    finally:
+        silence(game, sound=bool(a.get('sound')))   # the editor and its tests stay silent
     run.check('release player builds', code == 0, 'Logs/forge/build.log')
     commit(run, game, 'commit-checks', 'Record the tracer checks and in-play shots')
 
