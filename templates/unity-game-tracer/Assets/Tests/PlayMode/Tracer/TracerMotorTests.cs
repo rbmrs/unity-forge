@@ -109,7 +109,9 @@ namespace __PROJECT__.Tracer.Tests
             var speedSum = 0f;
             var clipSum = 0f;
             Vector3? last = null;
-            while (t < 1.6f)
+            var turnedAt = float.MaxValue;
+            // a standing turn steps the feet at the bridge's StandingTurnRate (160 deg/s): a 180 takes over a second
+            while (t < 3.5f && t < turnedAt + 0.95f)   // ClearDirection is clear for 6 m: about 5 m of run
             {
                 yield return null;
                 t += Time.deltaTime;
@@ -123,12 +125,13 @@ namespace __PROJECT__.Tracer.Tests
                         Assert.Less((here - start).magnitude, 0.02f, $"the body moved while it still faced {facing:0} deg off");
                         Assert.IsTrue(motor.Turning || motor.Acting, "facing far off the move but the motor is not turning");
                     }
-                    else turned = true;
+                    else { turned = true; turnedAt = t; }
                 }
                 else if (motor.GroundSpeed > 0f)
                 {
                     Assert.LessOrEqual(facing, Align, $"moving while facing {facing:0} deg off the move");
-                    if (last.HasValue && Time.deltaTime > 0f && t > 0.9f)
+                    // the run is up to speed (the travel ramp and the Speed damping) 0.5 s after the turn
+                    if (last.HasValue && Time.deltaTime > 0f && t > turnedAt + 0.5f)
                     {
                         speedSum += (here - last.Value).magnitude / Time.deltaTime;
                         clipSum += motor.GroundSpeed;
