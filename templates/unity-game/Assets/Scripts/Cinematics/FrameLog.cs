@@ -2,14 +2,19 @@
 // the format's reference). One Sample per captured frame, taken after the frame rendered, so the log describes the
 // pixels of the PNG with the same index:
 //   camera          the rendering Camera's world position, rotation (x, y, z, w) and vertical field of view
-//   subject_bounds  the subject's renderers on screen, normalised viewport rect x0, y0, x1, y1 (origin bottom-left;
-//                   values outside 0..1 mean the subject crosses the frame edge); null when it is wholly off screen.
-//                   Skinned meshes update their bounds every frame during a capture (updateWhenOffscreen), so the box
-//                   follows the pose; it is the projected world box, a little larger than the silhouette.
+//   subject_bounds  the subject on screen, normalised viewport rect x0, y0, x1, y1 (origin bottom-left; values outside
+//                   0..1 mean the subject crosses the frame edge); null when it is wholly off screen. Skinned meshes are
+//                   baked each frame (BakeMesh) and their vertices projected, so the rect is the silhouette's; rigid
+//                   renderers (a held prop) add their world box. A projected world box would read 10-15% taller in
+//                   a close follow shot (its near corners), enough to fail the 55-65% height band on its own.
 //   feet            LeftFoot / RightFoot: the ball of the foot (the Humanoid Toes bone, else the Foot bone) and its
-//                   contact flag. Contact, as blender-animator's metrics.py: the ball is within 1.5 cm of its lowest
-//                   height above the ground under it (a raycast that skips the subject's own colliders) over the whole
-//                   capture, and under 10 cm. Flags are worked out in Save, once every height is known.
+//                   contact flag. Contact, after blender-animator's metrics.py: the ball is within 1.5 cm of its lowest
+//                   height in the 1.4 s round the frame (+-0.7 s), and under 10 cm. A window, not the whole capture:
+//                   clips plant the feet at different heights (one character's turn-in-place and attack clips put the
+//                   toes 6.5 cm lower than its walk), and a capture-wide minimum then never sees the walk's plants. The height is measured from the subject's root
+//                   (a character controller stands on the ground it walks on): a raycast to the ground reads the
+//                   collider under the foot, and decor colliders a few cm proud of the floor made planted feet read as
+//                   lifted. The raycast's "gap" is logged too, not used. Flags are worked out in Save.
 //   near_clip       the camera's near plane touches a collider (a sphere round the camera through the near-plane
 //                   corners; triggers ignored)
 // Unity units: metres, Y up, left-handed. Numbers are written with the invariant culture.
@@ -33,7 +38,8 @@ namespace __PROJECT__.Cinematics
         struct Foot
         {
             public Vector3 Position;
-            public float Gap;          // height above the ground under it, NaN when no ground was found
+            public float Height;       // above the subject's root
+            public float Gap;          // above the ground collider under it, NaN when no ground was found
         }
 
         struct Frame
@@ -51,10 +57,14 @@ namespace __PROJECT__.Cinematics
 
         const float ContactBand = 0.015f;   // metres above the foot's lowest height: planted
         const float ContactMax = 0.10f;     // a foot never this low is never planted (airborne all along)
+        const float ContactWindow = 0.7f;   // seconds each side of a frame for the foot's lowest height
 
         readonly Camera cam;
         readonly Transform subject;
         readonly Renderer[] renderers;
+        readonly Mesh baked;
+        readonly List<Vector3> verts = new List<Vector3>();
+        public string BoundsSource { get; private set; } = "mesh";
         readonly Collider[] own;
         readonly Transform leftFoot, rightFoot;
         readonly List<Frame> frames = new List<Frame>();
@@ -79,10 +89,11 @@ namespace __PROJECT__.Cinematics
             foreach (var r in subject.GetComponentsInChildren<Renderer>())
             {
                 if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue;
-                if (r is SkinnedMeshRenderer s) s.updateWhenOffscreen = true;   // bounds from this frame's pose
+                if (r is SkinnedMeshRenderer s) s.updateWhenOffscreen = true;   // the box fallback follows the pose
                 list.Add(r);
             }
             renderers = list.ToArray();
+            baked = new Mesh { name = "FrameLog bake" };
             own = subject.GetComponentsInChildren<Collider>();
             var anim = subject.GetComponentInChildren<Animator>();
             if (anim != null && anim.isHuman)
@@ -155,7 +166,7 @@ namespace __PROJECT__.Cinematics
                 if (System.Array.IndexOf(own, hits[i].collider) >= 0) continue;
                 if (hits[i].distance < best) best = hits[i].distance;
             }
-            return new Foot { Position = p, Gap = best == float.MaxValue ? float.NaN : 0.5f - best };
+            return new Foot { Position = p, Height = p.y - subject.position.y, Gap = best == float.MaxValue ? float.NaN : best - 0.5f };
         }
 
         bool NearClip()
@@ -165,40 +176,76 @@ namespace __PROJECT__.Cinematics
             return Physics.OverlapSphereNonAlloc(cam.transform.position, r, overlaps, ~0, QueryTriggerInteraction.Ignore) > 0;
         }
 
+        float bx0, by0, bx1, by1;
+        int front;
+
+        void Point(Vector3 world)
+        {
+            var v = cam.WorldToViewportPoint(world);
+            if (v.z <= 0f) return;
+            front++;
+            bx0 = Mathf.Min(bx0, v.x); bx1 = Mathf.Max(bx1, v.x);
+            by0 = Mathf.Min(by0, v.y); by1 = Mathf.Max(by1, v.y);
+        }
+
         Rect? ScreenBounds()
         {
-            var any = false;
-            var b = new Bounds();
+            bx0 = by0 = float.MaxValue;
+            bx1 = by1 = float.MinValue;
+            front = 0;
             foreach (var r in renderers)
             {
                 if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
-                if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds);
+                if (r is SkinnedMeshRenderer s && BoundsSource == "mesh")
+                {
+                    try
+                    {
+                        s.BakeMesh(baked, true);   // in the renderer's space with its scale: place it without scale
+                        baked.GetVertices(verts);
+                    }
+                    catch (System.Exception e)
+                    {
+                        Debug.LogWarning($"[cine] BakeMesh failed on {s.name} ({e.Message}): subject bounds from world boxes");
+                        BoundsSource = "box";
+                        verts.Clear();
+                    }
+                    if (verts.Count == 0 && BoundsSource == "mesh")
+                    {
+                        Debug.LogWarning($"[cine] BakeMesh gave no vertices on {s.name}: subject bounds from world boxes");
+                        BoundsSource = "box";
+                    }
+                    if (verts.Count > 0)
+                    {
+                        var m = Matrix4x4.TRS(s.transform.position, s.transform.rotation, Vector3.one);
+                        var step = Mathf.Max(1, verts.Count / 6000);
+                        for (var i = 0; i < verts.Count; i += step) Point(m.MultiplyPoint3x4(verts[i]));
+                        continue;
+                    }
+                }
+                var b = r.bounds;
+                for (var i = 0; i < 8; i++)
+                    Point(b.center + Vector3.Scale(b.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1)));
             }
-            if (!any) return null;
-            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
-            var front = 0;
-            for (var i = 0; i < 8; i++)
-            {
-                var c = b.center + Vector3.Scale(b.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
-                var v = cam.WorldToViewportPoint(c);
-                if (v.z <= 0f) continue;
-                front++;
-                x0 = Mathf.Min(x0, v.x); x1 = Mathf.Max(x1, v.x);
-                y0 = Mathf.Min(y0, v.y); y1 = Mathf.Max(y1, v.y);
-            }
-            if (front == 0 || x1 < 0f || y1 < 0f || x0 > 1f || y0 > 1f) return null;
-            return Rect.MinMaxRect(x0, y0, x1, y1);
+            if (front == 0 || bx1 < 0f || by1 < 0f || bx0 > 1f || by0 > 1f) return null;
+            return Rect.MinMaxRect(bx0, by0, bx1, by1);
         }
 
         /// <summary>Writes the log (cine_gates.py format), contact flags included.</summary>
         public void Save(string path, int fps, int width, int height, IList<Shot> shots, string name, string extraJson = null)
         {
-            float lowL = float.MaxValue, lowR = float.MaxValue;
-            foreach (var f in frames)
+            // each foot's lowest height in a window round each frame
+            var half = Mathf.Max(1, Mathf.RoundToInt(ContactWindow * fps));
+            var lowL = new float[frames.Count];
+            var lowR = new float[frames.Count];
+            for (var i = 0; i < frames.Count; i++)
             {
-                if (!f.HasFeet) continue;
-                if (!float.IsNaN(f.Left.Gap)) lowL = Mathf.Min(lowL, f.Left.Gap);
-                if (!float.IsNaN(f.Right.Gap)) lowR = Mathf.Min(lowR, f.Right.Gap);
+                lowL[i] = lowR[i] = float.MaxValue;
+                for (var k = Mathf.Max(0, i - half); k <= Mathf.Min(frames.Count - 1, i + half); k++)
+                {
+                    if (!frames[k].HasFeet) continue;
+                    lowL[i] = Mathf.Min(lowL[i], frames[k].Left.Height);
+                    lowR[i] = Mathf.Min(lowR[i], frames[k].Right.Height);
+                }
             }
             var s = new StringBuilder(frames.Count * 400 + 1024);
             s.Append("{\n");
@@ -208,6 +255,7 @@ namespace __PROJECT__.Cinematics
             s.Append("  \"codec\": \"h264\",\n");
             s.Append("  \"subject\": ").Append(subject != null ? Str(subject.name) : "null").Append(",\n");
             s.Append("  \"feet_source\": ").Append(Str(FeetSource)).Append(",\n");
+            s.Append("  \"bounds_source\": ").Append(Str(BoundsSource)).Append(",\n");
             if (!string.IsNullOrEmpty(extraJson)) s.Append(extraJson).Append(",\n");
             s.Append("  \"shots\": [\n");
             for (var i = 0; i < shots.Count; i++)
@@ -234,9 +282,9 @@ namespace __PROJECT__.Cinematics
                 if (f.HasFeet)
                 {
                     s.Append(", \"feet\": {");
-                    FootJson(s, "LeftFoot", f.Left, lowL);
+                    FootJson(s, "LeftFoot", f.Left, lowL[i]);
                     s.Append(", ");
-                    FootJson(s, "RightFoot", f.Right, lowR);
+                    FootJson(s, "RightFoot", f.Right, lowR[i]);
                     s.Append('}');
                 }
                 s.Append(", \"near_clip\": ").Append(f.NearClip ? "true" : "false");
@@ -249,9 +297,9 @@ namespace __PROJECT__.Cinematics
 
         static void FootJson(StringBuilder s, string name, Foot f, float low)
         {
-            var contact = !float.IsNaN(f.Gap) && low < float.MaxValue && f.Gap < low + ContactBand && f.Gap < ContactMax;
+            var contact = low < float.MaxValue && f.Height < low + ContactBand && f.Height < ContactMax;
             s.Append(Str(name)).Append(": {\"position\": ").Append(V(f.Position)).Append(", \"contact\": ")
-             .Append(contact ? "true" : "false").Append(", \"gap\": ").Append(float.IsNaN(f.Gap) ? "null" : N(f.Gap, 4)).Append('}');
+             .Append(contact ? "true" : "false").Append(", \"height\": ").Append(N(f.Height, 4)).Append(", \"gap\": ").Append(float.IsNaN(f.Gap) ? "null" : N(f.Gap, 4)).Append('}');
         }
 
         static string V(Vector3 v) => $"[{N(v.x, 5)}, {N(v.y, 5)}, {N(v.z, 5)}]";
