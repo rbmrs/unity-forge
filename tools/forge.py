@@ -25,7 +25,7 @@ A game (new-game copies this file to <game>/Scripts/forge.py), run from any fold
   python3 Scripts/forge.py test [--platform EditMode|PlayMode] [--filter <name>]
   python3 Scripts/forge.py build [--development] [--backend mono|il2cpp] [--target mac|windows|linux]
   python3 Scripts/forge.py apk                        mobile games: the Android APK
-  python3 Scripts/forge.py play [--scenario <n>] [--render] [--seconds 60] [--extra "..."]
+  python3 Scripts/forge.py play [--scenario <n>] [--render | --offscreen] [--seconds 60] [--extra "..."]
   python3 Scripts/forge.py shot [--scene <Assets/...unity>] [--width 1920] [--height 1080]
   python3 Scripts/forge.py cine <name> [--scenario <n>] [--fps 30] [--width 1920] [--height 1080] [--window] [--sound]
 Every flag also takes the old PowerShell spelling (-Method, -Render, -NoQuit, -Scene, -Platform ...).
@@ -475,6 +475,18 @@ def cmd_whois(a):
         print(json.dumps(e, indent=2))
 
 
+def screen_locked():
+    """True while the Mac's login session is locked (ioreg's IOConsoleLocked): a windowed player's Metal present never
+    returns then. False elsewhere and when it cannot tell."""
+    if HOST != 'mac':
+        return False
+    try:
+        out = subprocess.run(['ioreg', '-n', 'Root', '-d1'], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return bool(re.search(r'"IOConsoleLocked"\s*=\s*Yes|"CGSSessionScreenIsLocked"\s*=\s*Yes', out))
+
+
 def launch_player(g, exe, folder, log, render, seconds, scenario=0, sound=False, review_window=True, review=None,
                   window=(1280, 800), extra=(), offscreen=False):
     """Runs the built player once (render: a window; offscreen: batchmode with a graphics device, for a player that
@@ -517,13 +529,20 @@ def cmd_play(a):
     if log.exists():
         log.unlink()
     review = None
+    offscreen = getattr(a, 'offscreen', False)
+    if a.render and screen_locked():
+        # a window would hang in its Metal present: the same play in batchmode with graphics, shots by Camera.Render
+        print('the screen is locked: playing offscreen (batchmode with graphics) instead of in a window')
+        offscreen = True
+    if offscreen:
+        a.render = False
     if a.render:
         # a code name on the window (development builds draw it) and in the registry: "the window amber-fox-07"
         review = review_entry(g, exe, a, log)
         print(f"review: {review['code']} · {review['slug']} (forge.py whois {review['code']})")
     code = launch_player(g, exe, folder, log, a.render, a.seconds, scenario=a.scenario, sound=getattr(a, 'sound', False),
                          review_window=not getattr(a, 'no_review_window', False), review=review,
-                         extra=shlex.split(a.extra, posix=True))
+                         extra=shlex.split(a.extra, posix=True), offscreen=offscreen)
     if log.is_file():
         lines = [x.strip() for x in log.read_text(encoding='utf-8', errors='replace').splitlines() if 'Exception' in x or 'Error' in x]
         for x in lines[-20:]:
@@ -1098,7 +1117,10 @@ def main():
     command('apk', cmd_apk, help='mobile games: the Android APK')
     c = command('play', cmd_play, help='run the built player')
     c.add_argument(*flag('scenario'), type=int, default=0)
-    c.add_argument(*flag('render'), action='store_true', help='a 1280x720 window instead of batchmode')
+    c.add_argument(*flag('render'), action='store_true',
+                   help='a 1280x800 window instead of batchmode (offscreen instead while the Mac screen is locked)')
+    c.add_argument(*flag('offscreen'), action='store_true',
+                   help='batchmode with graphics: no window, the game renders its -shots by hand (Camera.Render)')
     c.add_argument(*flag('seconds'), type=int, default=60, help='stop it after this long (exit 124)')
     c.add_argument(*flag('extra'), default='', help='more player arguments, e.g. "-shots"')
     c.add_argument(*flag('sound'), action='store_true', help='play with sound (default: the player gets -mute)')
