@@ -7,6 +7,10 @@
 //   2  the autopilot plays to a win; the player quits with 0 on Won, 1 on Lost (development builds and the editor)
 //   3  nobody plays and the time is 3 s: the player quits with 0 on Lost, 1 on Won (development builds and the editor)
 // -shots saves JPG frames (start, first hit, result) beside the player (macOS: next to the .app); development builds.
+// In a window a shot is the screen (ScreenCapture). Offscreen (-batchmode with a graphics device: forge.py play --offscreen,
+// and play --render while the Mac's screen is locked, where a window's Metal present never returns) the main camera is
+// rendered by hand (Camera.Render) into a texture of a fixed size (-shot-width, -shot-height; default 1920 on the long
+// side, the game's shape), with the screen-space UI drawn on it, and runs at 60 frames a second like a window.
 // A scripted play makes no sound: -mute, a scenario or the autopilot mutes the AudioListener unless -sound is given
 // (Scripts/forge.py play passes -mute; play --sound opts in).
 // -review-window (Scripts/forge.py play --render passes it; --no-review-window does not) moves the window onto the
@@ -43,7 +47,8 @@ namespace __PROJECT__.Tracer
         TracerTarget[] targets = new TracerTarget[0];
         TracerInput input;
         float resultAt, timeLeft, nextTrace;
-        bool shots, struckShot;
+        bool shots, struckShot, offscreen;
+        int shotWidth, shotHeight;
         string reviewLabel;
         GUIStyle reviewStyle;
         int scenario;
@@ -71,6 +76,22 @@ namespace __PROJECT__.Tracer
             var i = Array.IndexOf(args, "-scenario");
             if (i >= 0 && i + 1 < args.Length) int.TryParse(args[i + 1], out scenario);
             shots = Array.IndexOf(args, "-shots") >= 0;
+            // batchmode with a graphics device: nothing draws by itself, so a shot renders the camera by hand
+            offscreen = Application.isBatchMode && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null;
+            if (offscreen)
+            {
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = 60;   // a window's pace: batchmode would otherwise run unbounded
+                // the game's shape (AspectLock.Target, in Assembly-CSharp, which this assembly cannot reference)
+                var shape = Type.GetType("__PROJECT__.AspectLock, Assembly-CSharp")?.GetField("Target")?.GetValue(null) as float? ?? 16f / 9f;
+                shotWidth = shape >= 1f ? 1920 : Mathf.RoundToInt(1920 * shape / 2f) * 2;
+                shotHeight = shape >= 1f ? Mathf.RoundToInt(1920 / shape / 2f) * 2 : 1920;
+                var w = Array.IndexOf(args, "-shot-width");
+                if (w >= 0 && w + 1 < args.Length) int.TryParse(args[w + 1], out shotWidth);
+                var h = Array.IndexOf(args, "-shot-height");
+                if (h >= 0 && h + 1 < args.Length) int.TryParse(args[h + 1], out shotHeight);
+                Debug.Log($"[tracer] offscreen: batchmode with {SystemInfo.graphicsDeviceType}, shots {shotWidth}x{shotHeight} by Camera.Render");
+            }
             var c = Array.IndexOf(args, "-review-code");
             if (Debug.isDebugBuild && c >= 0 && c + 1 < args.Length)
             {
@@ -303,7 +324,12 @@ namespace __PROJECT__.Tracer
         {
             yield return new WaitForSeconds(delay);
             yield return new WaitForEndOfFrame();
-            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            var tex = offscreen ? RenderShot() : ScreenCapture.CaptureScreenshotAsTexture();
+            if (tex == null)
+            {
+                Debug.LogError($"[tracer] shot {label}: no main camera to render");
+                yield break;
+            }
             var dir = ShotsFolder();
             Directory.CreateDirectory(dir);
             var file = Path.Combine(dir, $"tracer_s{scenario}_{label}.jpg");
@@ -314,6 +340,59 @@ namespace __PROJECT__.Tracer
             if (box.HasValue)   // the hero's screen box: the tracer measures its light against the scene (#17)
                 Debug.Log(FormattableString.Invariant(
                     $"[tracer] shot {label} hero={box.Value.xMin:0.000},{box.Value.yMin:0.000},{box.Value.xMax:0.000},{box.Value.yMax:0.000}"));
+        }
+
+        /// <summary>Offscreen: the main camera rendered by hand into a shotWidth x shotHeight texture, full frame (no
+        /// AspectLock bars), with every screen-space overlay canvas drawn by that camera for the one render, so the
+        /// shot holds the HUD and the result card as a window would. Null without a main camera.</summary>
+        Texture2D RenderShot()
+        {
+            var cam = Camera.main;
+            if (cam == null) return null;
+            var rt = RenderTexture.GetTemporary(shotWidth, shotHeight, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            var (target, rect, enabled) = (cam.targetTexture, cam.rect, cam.enabled);
+            var canvases = new List<Canvas>();
+            foreach (var c in FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+                if (c.isRootCanvas && c.isActiveAndEnabled && c.renderMode == RenderMode.ScreenSpaceOverlay) canvases.Add(c);
+            var frames = new List<(RectTransform rt, Vector2 min, Vector2 max)>();
+            foreach (var f in FindObjectsByType<RectTransform>(FindObjectsSortMode.None))
+            {
+                // AspectFrame (Assembly-CSharp) holds the UI inside the screen's bars: none in a texture of the game's shape
+                if (f.GetComponent("AspectFrame") == null) continue;
+                var r = f;
+                frames.Add((r, r.anchorMin, r.anchorMax));
+                r.anchorMin = Vector2.zero;
+                r.anchorMax = Vector2.one;
+            }
+            cam.targetTexture = rt;
+            cam.rect = new Rect(0f, 0f, 1f, 1f);
+            cam.aspect = shotWidth / (float)shotHeight;
+            foreach (var c in canvases)
+            {
+                c.renderMode = RenderMode.ScreenSpaceCamera;
+                c.worldCamera = cam;
+                c.planeDistance = cam.nearClipPlane + 0.05f;
+            }
+            Canvas.ForceUpdateCanvases();
+            cam.Render();
+            var was = RenderTexture.active;
+            RenderTexture.active = rt;
+            var tex = new Texture2D(shotWidth, shotHeight, TextureFormat.RGB24, false);
+            tex.ReadPixels(new Rect(0, 0, shotWidth, shotHeight), 0, 0, false);
+            tex.Apply(false);
+            RenderTexture.active = was;
+            foreach (var c in canvases)
+            {
+                c.renderMode = RenderMode.ScreenSpaceOverlay;
+                c.worldCamera = null;
+            }
+            foreach (var (r, min, max) in frames) { r.anchorMin = min; r.anchorMax = max; }
+            cam.targetTexture = target;
+            cam.rect = rect;
+            cam.ResetAspect();
+            cam.enabled = enabled;
+            RenderTexture.ReleaseTemporary(rt);
+            return tex;
         }
 
         /// <summary>The player's renderers on screen, in fractions of the frame from the top left; null when off screen.</summary>
