@@ -27,7 +27,8 @@ A game (new-game copies this file to <game>/Scripts/forge.py), run from any fold
   python3 Scripts/forge.py apk                        mobile games: the Android APK
   python3 Scripts/forge.py play [--scenario <n>] [--render | --offscreen] [--seconds 60] [--extra "..."]
   python3 Scripts/forge.py shot [--scene <Assets/...unity>] [--width 1920] [--height 1080]
-  python3 Scripts/forge.py cine <name> [--scenario <n>] [--fps 30] [--width 1920] [--height 1080] [--window] [--sound]
+  python3 Scripts/forge.py cine <name> [--format store|steam|vertical|gif|stills ...] [--4k] [--gif-start S]
+          [--scenario <n>] [--fps 30] [--width 1920] [--height 1080] [--window] [--sound]
 Every flag also takes the old PowerShell spelling (-Method, -Render, -NoQuit, -Scene, -Platform ...).
 
 machine-setup checks the toolchain (git, git-lfs, gh, Unity Hub, ffmpeg; installs what is missing with brew or winget
@@ -48,8 +49,12 @@ secondary install path, and $UNITY_HUB_EDITORS; $UNITY_EDITOR names one editor b
 `build` makes this machine's player: Build/macOS/<Project>.app, Build/Windows/<Project>.exe, Build/Linux.
 `shot` renders each build scene (or --scene) from its main camera to Logs/shots/<scene>.png.
 `cine` captures shot list <name> (Assets/Scripts/Cinematics) in the development player, offscreen (batchmode with
-graphics; --window for a window), silent, one PNG a frame at --fps game time (Time.captureFramerate), to Logs/cine/<name>/: frames/, framelog.json, <name>.mp4 (H.264,
-ffmpeg) and gates.json (cine_gates.py, beside this file: jitter, framing, feet, clipping, video spec; exit 1 on a FAIL).
+graphics; --window for a window), silent, one PNG a frame at --fps game time (Time.captureFramerate), to Logs/cine/<name>/:
+frames/, framelog.json and gates.json (cine_gates.py, beside this file: jitter, framing, feet, clipping, and each
+output against its format; exit 1 on a FAIL), plus one file per --format: <name>.mp4 (store, H.264), <name>_steam.mp4
+(the same, gated to 30-60 s), <name>.gif (1280 wide, <= 8 s, palettegen), stills/<frame>_<shot>.png (each shot's middle
+frame and the frames it names); vertical is a second, portrait pass (the presets reframed, not a crop) into vertical/
+with <name>_vertical.mp4 (1080x1920) beside the others.
 Unity locks a project: close any editor that has it open first. Logs go to <game>/Logs/forge/.
 Python 3.9+, standard library only.
 """
@@ -552,37 +557,53 @@ def cmd_play(a):
     g.done(code)
 
 
-def cmd_cine(a):
-    """Captures cinematic <name> (forge-cinematics): the development player with graphics, -cinematic <name>; one PNG a
-    frame (Time.captureFramerate) and the frame log; ffmpeg makes the H.264 video; cine_gates.py checks it."""
-    g = find_game(a.game)
-    exe, folder = player(g)
-    if exe is None:
-        die(f'no player build in {folder} (run: {PY} Scripts/forge.py build --development)', 2)
-    if not has('ffmpeg'):
-        die('ffmpeg not found (run machine-setup; macOS: brew install ffmpeg)', 2)
-    gates = HERE.parent / 'cine_gates.py'
-    if not gates.is_file():
-        die(f'no {gates.name} beside {HERE.name} (the kit has tools/cine_gates.py; copy it into Scripts/)', 2)
-    if not re.match(r'^[A-Za-z0-9][A-Za-z0-9_-]*$', a.name):
-        die(f"cinematic name '{a.name}': letters, digits, - and _ only", 2)
-    g.logs.mkdir(parents=True, exist_ok=True)
-    g.t0 = time.time()
-    out = g.root / 'Logs' / 'cine' / a.name
+def cine_formats(values):
+    """--format values (several, or comma-separated) in order, each once; default store."""
+    out = []
+    flat = [v for x in values or [['store']] for v in (x if isinstance(x, list) else [x])]
+    for v in flat:
+        for f in re.split(r'[,\s]+', v.strip()):
+            if f and f not in out:
+                out.append(f)
+    return out
+
+
+def load_cine_gates():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('cine_gates', HERE.parent / 'cine_gates.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def gif_command(frames, fps, start, length, size, gif_fps, out):
+    """ffmpeg: PNG frames -> a palette GIF (palettegen + paletteuse) of length s from start s, size (w, h)."""
+    vf = (f'fps={gif_fps},scale={size[0]}:{size[1]}:flags=lanczos,split[a][b];'
+          f'[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle')
+    return ['ffmpeg', '-y', '-loglevel', 'error', '-framerate', str(fps), '-start_number', '0',
+            '-i', str(Path(frames) / '%05d.png'), '-ss', f'{start:.3f}', '-t', f'{length:.3f}',
+            '-filter_complex', vf, '-loop', '0', str(out)]
+
+
+def h264_command(frames, fps, crf, out):
+    return ['ffmpeg', '-y', '-loglevel', 'error', '-framerate', str(fps), '-start_number', '0',
+            '-i', str(Path(frames) / '%05d.png'), '-c:v', 'libx264', '-preset', 'slow', '-crf', str(crf),
+            '-pix_fmt', 'yuv420p', '-r', str(fps), '-movflags', '+faststart', str(out)]
+
+
+def cine_capture(g, exe, folder, a, out, width, height, log):
+    """One capture pass of shot list a.name at width x height into out/ (frames/, framelog.json). True when it worked."""
     out.mkdir(parents=True, exist_ok=True)
     framelog = out / 'framelog.json'
-    video = out / f'{a.name}.mp4'
-    for old in (framelog, video):
-        if old.exists():
-            old.unlink()
-    log = g.logs / 'cine.log'
-    extra = ['-cinematic', a.name, '-cine-out', str(out), '-cine-fps', str(a.fps), '-cine-width', str(a.width),
-             '-cine-height', str(a.height)]
+    if framelog.exists():
+        framelog.unlink()
+    extra = ['-cinematic', a.name, '-cine-out', str(out), '-cine-fps', str(a.fps), '-cine-width', str(width),
+             '-cine-height', str(height)]
     if a.subject:
         extra += ['-cine-subject', a.subject]
     extra += shlex.split(a.extra, posix=True)
-    print(f'capturing {a.name} ({a.width}x{a.height} at {a.fps} fps, {"with sound" if a.sound else "silent"}, '
-          f'{"in a window" if a.window else "offscreen"}): {out}')
+    print(f'capturing {a.name} ({width}x{height}{" portrait" if height > width else ""} at {a.fps} fps, '
+          f'{"with sound" if a.sound else "silent"}, {"in a window" if a.window else "offscreen"}): {out}')
     # offscreen by default: the player renders each frame by hand into a texture of the asked size, so it needs no
     # window, and a windowed player hangs while the screen is locked (its Metal present never returns)
     code = launch_player(g, exe, folder, log, a.window, a.seconds, scenario=a.scenario, sound=a.sound, review_window=False,
@@ -596,20 +617,103 @@ def cmd_cine(a):
     pngs = sorted((out / 'frames').glob('*.png'))
     if code != 0 or not framelog.is_file() or not pngs:
         print(f'capture failed: exit {code}, {len(pngs)} frames, log {"present" if framelog.is_file() else "missing"} ({log})')
-        g.done(code or 1)
-    ff = subprocess.run(resolved(['ffmpeg', '-y', '-loglevel', 'error', '-framerate', str(a.fps), '-start_number', '0',
-                                  '-i', str(out / 'frames' / '%05d.png'), '-c:v', 'libx264', '-preset', 'slow',
-                                  '-crf', str(a.crf), '-pix_fmt', 'yuv420p', '-r', str(a.fps), '-movflags', '+faststart',
-                                  str(video)]))
-    if ff.returncode != 0 or not video.is_file():
-        print(f'ffmpeg failed (exit {ff.returncode})')
-        g.done(ff.returncode or 1)
-    print(f'video: {video} ({len(pngs)} frames)')
-    report = out / 'gates.json'
-    gcode = subprocess.run(resolved([sys.executable, str(gates), str(framelog), '--video', str(video), '--json',
-                                     str(report)])).returncode
-    print(f'gates: {report}')
-    g.done(gcode)
+        return False
+    return True
+
+
+def cmd_cine(a):
+    """Captures cinematic <name> (forge-cinematics): the development player with graphics, -cinematic <name>; one PNG a
+    frame (Time.captureFramerate) and the frame log; ffmpeg makes each --format; cine_gates.py checks each pass."""
+    g = find_game(a.game)
+    exe, folder = player(g)
+    if exe is None:
+        die(f'no player build in {folder} (run: {PY} Scripts/forge.py build --development)', 2)
+    if not has('ffmpeg'):
+        die('ffmpeg not found (run machine-setup; macOS: brew install ffmpeg)', 2)
+    gates = HERE.parent / 'cine_gates.py'
+    if not gates.is_file():
+        die(f'no {gates.name} beside {HERE.name} (the kit has tools/cine_gates.py; copy it into Scripts/)', 2)
+    if not re.match(r'^[A-Za-z0-9][A-Za-z0-9_-]*$', a.name):
+        die(f"cinematic name '{a.name}': letters, digits, - and _ only", 2)
+    cg = load_cine_gates()
+    fmts = cine_formats(a.format)
+    bad = [f for f in fmts if f not in cg.FORMATS]
+    if bad:
+        die(f'--format {", ".join(bad)}: unknown (known: {", ".join(cg.FORMATS)})', 2)
+    g.logs.mkdir(parents=True, exist_ok=True)
+    g.t0 = time.time()
+    out = g.root / 'Logs' / 'cine' / a.name
+    out.mkdir(parents=True, exist_ok=True)
+    width, height = (3840, 2160) if a.uhd else (a.width, a.height)
+    files = {'store': out / f'{a.name}.mp4', 'steam': out / f'{a.name}_steam.mp4',
+             'vertical': out / f'{a.name}_vertical.mp4', 'gif': out / f'{a.name}.gif', 'stills': out / 'stills'}
+    for f in fmts:
+        if files[f].is_dir():
+            shutil.rmtree(files[f])
+        elif files[f].exists():
+            files[f].unlink()
+    made, codes = [], []
+
+    def ffmpeg(cmd, what):
+        r = subprocess.run(resolved(cmd))
+        if r.returncode != 0:
+            print(f'ffmpeg failed on {what} (exit {r.returncode})')
+        return r.returncode == 0
+
+    def gate_pass(log_dir, outputs):
+        report = log_dir / 'gates.json'
+        cmd = [sys.executable, str(gates), str(log_dir / 'framelog.json'), '--json', str(report),
+               '--gif-start', str(a.gif_start)]
+        for f, p in outputs:
+            cmd += ['--output', f'{f}={p}']
+        codes.append(subprocess.run(resolved(cmd)).returncode)
+        print(f'gates: {report}')
+
+    landscape = [f for f in fmts if f != 'vertical']
+    if landscape:
+        if not cine_capture(g, exe, folder, a, out, width, height, g.logs / 'cine.log'):
+            g.done(1)
+        log = cg.load(out / 'framelog.json')
+        frames = out / 'frames'
+        outputs = []
+        for f in landscape:
+            if f in ('store', 'steam'):
+                other = files['store' if f == 'steam' else 'steam']
+                if other.is_file() and ('store' if f == 'steam' else 'steam') in fmts:
+                    shutil.copyfile(other, files[f])   # the same encode as store
+                elif not ffmpeg(h264_command(frames, a.fps, a.crf, files[f]), f):
+                    g.done(1)
+                if f == 'steam':
+                    lo, hi = cg.STEAM_S
+                    sec = cg.log_seconds(log)
+                    if not lo <= sec <= hi:
+                        print(f'WARNING steam: the shot list is {sec:.2f} s; Steam wants {lo:g}-{hi:g} s (the gate fails)')
+            elif f == 'gif':
+                start, length = cg.gif_window(log, a.gif_start)
+                if length <= 0 or not ffmpeg(gif_command(frames, a.fps, start, length,
+                                                         cg.gif_size(width, height), cg.GIF_FPS, files[f]), f):
+                    g.done(1)
+            elif f == 'stills':
+                files[f].mkdir(parents=True, exist_ok=True)
+                for i, shot in cg.still_frames(log):
+                    shutil.copyfile(frames / f'{i:05d}.png', files[f] / cg.still_name(i, shot))
+            outputs.append((f, files[f]))
+            made.append(files[f])
+        gate_pass(out, outputs)
+    if 'vertical' in fmts:
+        vw, vh = cg.VERTICAL_RES
+        vout = out / 'vertical'
+        if not cine_capture(g, exe, folder, a, vout, vw, vh, g.logs / 'cine_vertical.log'):
+            g.done(1)
+        if not ffmpeg(h264_command(vout / 'frames', a.fps, a.crf, files['vertical']), 'vertical'):
+            g.done(1)
+        made.append(files['vertical'])
+        gate_pass(vout, [('vertical', files['vertical'])])
+    for p in made:
+        n = len(list(p.glob('*.png'))) if p.is_dir() else 0
+        size = sum(x.stat().st_size for x in p.glob('*.png')) if p.is_dir() else p.stat().st_size
+        print(f'output: {p} ({f"{n} PNG, " if p.is_dir() else ""}{size / 1e6:.2f} MB)')
+    g.done(max(codes) if codes else 0)
 
 
 def cmd_shot(a):
@@ -1139,6 +1243,12 @@ def main():
     c.add_argument(*flag('sound'), action='store_true', help='with sound (default: silent, -mute)')
     c.add_argument(*flag('window'), action='store_true', help='run the player in a window (default: batchmode with '
                    'graphics, offscreen; a windowed player hangs while the screen is locked)')
+    c.add_argument(*flag('format'), action='append', nargs='+', metavar='FORMAT', type=str.lower,
+                   help='store (default; 1920x1080 H.264), steam (the same, 30-60 s), vertical (1080x1920, its own '
+                   'portrait camera pass), gif (720p, <= 8 s), stills (PNG key frames); several allowed')
+    c.add_argument('--4k', '-4K', dest='uhd', action='store_true',
+                   help='capture the landscape pass at 3840x2160 (store, steam, stills; the gif stays 720p)')
+    c.add_argument(*flag('gif-start'), type=float, default=0.0, help='where the gif clip starts in the shot list, s')
     c = command('whois', cmd_whois, game=False, help='which rendered play a code name on a window came from')
     c.add_argument('code', help='the code name shown on the window, e.g. amber-fox-07')
     c = command('shot', cmd_shot, help='render scenes from their main camera to Logs/shots/')

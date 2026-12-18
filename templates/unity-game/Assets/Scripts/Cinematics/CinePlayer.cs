@@ -13,6 +13,7 @@
 // Screen-space UI (Canvases) is hidden: the capture holds the camera's picture only.
 // The subject is -cine-subject, else the object tagged Player, else the one named Player. The other Cinemachine cameras
 // are off while the shots play; the brain cuts between shots (no blend). Silent unless -sound.
+// A portrait size (height > width, the vertical format) is its own pass: CineShots reframes the presets for it.
 // Output: <dir>/frames/00000.png ..., <dir>/framelog.json; one "[cine]" line per step in the player log; the player
 // quits with 0 when every frame is saved, 2 on a setup error (no camera, unknown name).
 using System;
@@ -38,7 +39,7 @@ namespace __PROJECT__.Cinematics
         List<CineShot> shots;
         readonly List<FrameLog.Shot> logShots = new List<FrameLog.Shot>();
         readonly List<Behaviour> disabled = new List<Behaviour>();
-        bool done, started;
+        bool done, started, portrait;
         int settled;
 
         public static CinePlayer Instance { get; private set; }
@@ -122,7 +123,8 @@ namespace __PROJECT__.Cinematics
                     if (c.enabled && c.isRootCanvas && c.renderMode != RenderMode.WorldSpace) { c.enabled = false; disabled.Add(c); }
             }
 
-            shots = CineShots.Build(cineName, target, cam);
+            portrait = height > width;   // the vertical format: its own pass, the presets reframed (not a crop)
+            shots = CineShots.Build(cineName, target, cam, portrait);
             if (shots == null) { Fail($"unknown cinematic '{cineName}' (known: {string.Join(", ", CineShots.Names)})"); yield break; }
 
             var frames = Path.Combine(outDir, "frames");
@@ -140,11 +142,16 @@ namespace __PROJECT__.Cinematics
             var total = 0;
             foreach (var s in shots)
             {
-                logShots.Add(new FrameLog.Shot { Name = s.Name, Type = s.Type, First = total, Last = total + s.Frames - 1, Subject = s.Subject });
+                var stills = new List<int>();
+                if (s.Stills != null)
+                    foreach (var k in s.Stills)
+                        if (k >= 0 && k < s.Frames) stills.Add(total + k);
+                logShots.Add(new FrameLog.Shot { Name = s.Name, Type = s.Type, First = total, Last = total + s.Frames - 1,
+                                                 Subject = s.Subject, Stills = stills.ToArray(), HeightBand = s.HeightBand });
                 total += s.Frames;
             }
             Debug.Log($"[cine] start {cineName}: {shots.Count} shots, {total} frames at {fps} fps, {width}x{height}, " +
-                      $"subject {subject.name} ({target.Height:0.00} m, feet: {log.FeetSource}), out {outDir}");
+                      $"{(portrait ? "portrait, " : "")}subject {subject.name} ({target.Height:0.00} m, feet: {log.FeetSource}), out {outDir}");
 
             var eof = new WaitForEndOfFrame();
             var frame = 0;
@@ -210,7 +217,7 @@ namespace __PROJECT__.Cinematics
             if (log == null) return;
             var path = Path.Combine(outDir, "framelog.json");
             log.Save(path, fps, width, height, logShots, cineName,
-                     $"  \"complete\": {(complete ? "true" : "false")},\n  \"capture\": \"camera-rendertexture\",\n  \"warmup_frames\": {warmup}");
+                     $"  \"complete\": {(complete ? "true" : "false")},\n  \"capture\": \"camera-rendertexture\",\n  \"portrait\": {(portrait ? "true" : "false")},\n  \"warmup_frames\": {warmup}");
             Debug.Log($"[cine] log {path}: {log.Count} frames{(complete ? "" : " (cut short)")}");
         }
 

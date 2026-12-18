@@ -1,6 +1,7 @@
 """Quality gates for a captured cinematic (forge-cinematics skill), read from the Unity per-frame JSON log.
 
-  python3 tools/cine_gates.py <framelog.json> [--video out.mp4] [--json report.json]
+  python3 tools/cine_gates.py <framelog.json> [--video out.mp4] [--output <format>=<path> ...] [--gif-start S]
+                               [--json report.json]
 
 Prints a PASS / FAIL / SKIP table. Exit code 1 when a gate fails, 2 on bad input. Python stdlib only.
 JSON report: {pass, gates: [{id, name, value, threshold, unit, pass, ...details}], skipped: [{id, name, reason}]}.
@@ -22,7 +23,15 @@ Gates (limits are constants below):
   clipping  frames with "near_clip": true (camera near plane inside a collider), also "limb_clip": true
             (limb through body, from the strip check) = 0
   spec      only with --video: ffprobe fps, resolution and codec equal the log; duration = frames / fps
-            within +-1 frame. SKIP without --video.
+            within +-1 frame. SKIP without --video or an --output.
+  spec_<f>  one per --output <format>=<path> (forge.py cine --format), each file against its format:
+              store     as spec (--output store=... is the same gate as --video)
+              steam     as spec, and the length inside 30-60 s (Steam's trailer range)
+              vertical  as spec on the vertical pass's own log, which must be 1080x1920 and "portrait": true
+              gif       codec gif, 1280 px wide (720p for 16:9), at most 8 s, length = min(8 s, rest of the shot list
+                        after --gif-start) within +-1 GIF frame; file size reported
+              stills    a folder: one <frame>_<shot>.png per still_frames() (each shot's middle frame plus the frames a
+                        shot names in "stills"), every one a PNG at the log's resolution
 
 Frame-log format (written by FrameLog.cs; Unity units: metres, Y up, left-handed; quaternion order x, y, z, w):
 {
@@ -35,7 +44,8 @@ Frame-log format (written by FrameLog.cs; Unity units: metres, Y up, left-handed
      "subject": true,                         # optional, false = no subject to frame (framing skips the shot)
      "whip": false,                           # optional, true = the whole shot is a whip (jitter skips it)
      "whips": [[40, 48]],                     # optional, whip frame ranges (inclusive) inside the shot
-     "height_pct": [55, 65]}                  # optional, overrides the shot type's height band
+     "height_pct": [55, 65],                  # optional, overrides the shot type's height band
+     "stills": [30]}                          # optional, frames (capture-wide) to keep as store stills
   ],
   "frames": [
     {"index": 0, "time": 0.0,
@@ -51,6 +61,7 @@ Frame-log format (written by FrameLog.cs; Unity units: metres, Y up, left-handed
 import argparse
 import json
 import math
+import os
 import subprocess
 import sys
 
@@ -62,6 +73,12 @@ HEIGHT_BANDS = {'follow': (55.0, 65.0)}   # percent of frame height
 RELEASE_S = 0.1             # feet: seconds after a contact ends that a foot on the ground is still watched
 RELEASE_LOW_M = 0.03         # feet: under this height (m, from the subject's root) a foot is on the ground
 MA_HALF = 4                  # blender-animator camera_jitter.py window: 9 frames
+FORMATS = ('store', 'steam', 'vertical', 'gif', 'stills')   # forge.py cine --format
+STEAM_S = (30.0, 60.0)       # steam: trailer length range, seconds
+VERTICAL_RES = (1080, 1920)  # vertical: width, height
+GIF_MAX_S = 8.0              # gif: longest clip, seconds
+GIF_WIDTH = 1280             # gif: 720p wide
+GIF_FPS = 15                 # gif: frame rate (keeps the file small)
 
 
 # ---------- quaternion helpers (x, y, z, w) ----------
@@ -313,6 +330,129 @@ def ffprobe(video):
     return json.loads(out)
 
 
+# ---------- output formats (forge.py cine --format) ----------
+def log_seconds(log):
+    return len(log['frames']) / float(log['fps'])
+
+
+def still_frames(log):
+    """[(frame, shot name)] in frame order: each shot's middle frame plus the frames it names in "stills"."""
+    out = {}
+    for s in log['shots']:
+        a, b = s['frames']
+        for i in [(a + b) // 2] + [int(k) for k in s.get('stills', [])]:
+            if a <= i <= b:
+                out.setdefault(i, s.get('name') or 'shot')
+    return sorted(out.items())
+
+
+def still_name(frame, shot):
+    return f'{frame:05d}_{shot}.png'
+
+
+def gif_window(log, start=0.0):
+    """(start s, length s) of the GIF clip: at most GIF_MAX_S from start, inside the shot list."""
+    total = log_seconds(log)
+    start = max(0.0, min(float(start), total))
+    return start, min(GIF_MAX_S, total - start)
+
+
+def gif_size(width, height):
+    """GIF frame size: GIF_WIDTH wide, the height kept to the aspect and even."""
+    return GIF_WIDTH, max(2, int(round(GIF_WIDTH * height / width / 2.0)) * 2)
+
+
+def png_size(path):
+    """(width, height) from a PNG's IHDR; None when the file is not a PNG."""
+    with open(path, 'rb') as f:
+        head = f.read(24)
+    if len(head) < 24 or head[:8] != b'\x89PNG\r\n\x1a\n' or head[12:16] != b'IHDR':
+        return None
+    return int.from_bytes(head[16:20], 'big'), int.from_bytes(head[20:24], 'big')
+
+
+def _probe(video):
+    info = ffprobe(video)
+    st = info['streams'][0]
+    num, den = st['r_frame_rate'].split('/')
+    fps = float(num) / float(den)
+    dur = float(st.get('duration') or info.get('format', {}).get('duration') or 0)
+    return st, fps, dur
+
+
+def gate_output(log, fmt, path, gif_start=0.0):
+    """Gate one produced file against its format (FORMATS)."""
+    gid = 'spec' if fmt == 'store' else f'spec_{fmt}'
+    if fmt not in FORMATS:
+        raise ValueError(f'unknown format {fmt!r} (known: {", ".join(FORMATS)})')
+    if fmt == 'stills':
+        return gate_stills(log, path)
+    if not os.path.isfile(path):
+        return gate(gid, f'Output {fmt}', None, None, '', False, path=path, problems=[f'no file {path}'])
+    if fmt == 'gif':
+        return gate_gif(log, path, gif_start)
+    g = gate_spec(log, path)
+    g['id'], g['name'], g['format'], g['path'] = gid, f'Output {fmt} (fps, res, codec, duration)', fmt, path
+    g['size_bytes'] = os.path.getsize(path)
+    problems = g['problems']
+    if fmt == 'steam':
+        lo, hi = STEAM_S
+        sec = log_seconds(log)
+        g['steam_range_s'] = list(STEAM_S)
+        if not lo <= sec <= hi:
+            problems.append(f'steam needs {lo:g}-{hi:g} s; the shot list is {sec:.2f} s '
+                            f'({len(log["frames"])} frames at {log["fps"]} fps): '
+                            f'{"lengthen" if sec < lo else "shorten"} it')
+    if fmt == 'vertical':
+        if tuple(log['resolution']) != VERTICAL_RES:
+            problems.append(f'vertical needs a {VERTICAL_RES[0]}x{VERTICAL_RES[1]} pass; the log is '
+                            f'{log["resolution"][0]}x{log["resolution"][1]}')
+        if log.get('portrait') is not True:
+            problems.append('vertical needs the portrait camera pass (the log has no "portrait": true): not a crop')
+    g['pass_'] = not problems
+    return g
+
+
+def gate_gif(log, path, gif_start=0.0):
+    st, fps, dur = _probe(path)
+    start, length = gif_window(log, gif_start)
+    w, h = gif_size(*log['resolution'])
+    problems = []
+    if st['codec_name'] != 'gif':
+        problems.append(f"codec {st['codec_name']} != gif")
+    if (st['width'], st['height']) != (w, h):
+        problems.append(f"resolution {st['width']}x{st['height']} != {w}x{h}")
+    tol = 1.0 / GIF_FPS + 1e-3
+    if dur > GIF_MAX_S + tol:
+        problems.append(f'duration {dur:.3f}s > {GIF_MAX_S:g}s')
+    if abs(dur - length) > tol:
+        problems.append(f'duration {dur:.3f}s != {length:.3f}s (+-1 GIF frame)')
+    size = os.path.getsize(path)
+    return gate('spec_gif', 'Output gif (codec, 720p wide, <= 8 s)', round(abs(dur - length) * GIF_FPS, 3), 1.0,
+                'frames off', not problems, format='gif', path=path, resolution=[st['width'], st['height']],
+                codec=st['codec_name'], duration_s=round(dur, 3), expected_duration_s=round(length, 3),
+                start_s=round(start, 3), size_bytes=size, size_mb=round(size / 1e6, 2), problems=problems)
+
+
+def gate_stills(log, folder):
+    want = [still_name(i, s) for i, s in still_frames(log)]
+    res = tuple(log['resolution'])
+    problems, found = [], []
+    for n in want:
+        p = os.path.join(folder, n)
+        if not os.path.isfile(p):
+            problems.append(f'missing {n}')
+            continue
+        size = png_size(p)
+        if size is None:
+            problems.append(f'{n} is not a PNG')
+        elif size != res:
+            problems.append(f'{n} is {size[0]}x{size[1]} != {res[0]}x{res[1]}')
+        found.append(n)
+    return gate('spec_stills', 'Output stills (PNG per key frame)', len(found), len(want), 'stills',
+                not problems and bool(want), format='stills', path=folder, stills=want, problems=problems)
+
+
 def gate_spec(log, video):
     info = ffprobe(video)
     st = info['streams'][0]
@@ -340,13 +480,16 @@ def gate_spec(log, video):
                 problems=problems)
 
 
-def run(log, video=None):
+def run(log, video=None, outputs=None, gif_start=0.0):
+    """outputs: [(format, path)] from forge.py cine --format, each gated against its format."""
     gates = [gate_jitter(log), gate_framing(log), gate_feet(log), gate_clipping(log)]
     skipped = []
     if video:
         gates.append(gate_spec(log, video))
-    else:
-        skipped.append({'id': 'spec', 'name': 'Video spec', 'reason': 'no --video given'})
+    for fmt, path in outputs or []:
+        gates.append(gate_output(log, fmt, path, gif_start))
+    if not any(g['id'].startswith('spec') for g in gates):
+        skipped.append({'id': 'spec', 'name': 'Video spec', 'reason': 'no --video or --output given'})
     for g in gates:
         g['pass'] = g.pop('pass_')
     return {'pass': all(g['pass'] for g in gates), 'gates': gates, 'skipped': skipped,
@@ -357,18 +500,31 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('framelog')
     ap.add_argument('--video')
+    ap.add_argument('--output', action='append', default=[], metavar='FORMAT=PATH',
+                    help=f'a produced file (stills: a folder) to gate against its format ({", ".join(FORMATS)})')
+    ap.add_argument('--gif-start', type=float, default=0.0, help='where the gif clip starts in the shot list, s')
     ap.add_argument('--json')
     a = ap.parse_args(argv)
     try:
+        outputs = []
+        for o in a.output:
+            fmt, sep, path = o.partition('=')
+            if not sep or fmt not in FORMATS:
+                raise ValueError(f'--output {o!r}: want <format>=<path>, format one of {", ".join(FORMATS)}')
+            outputs.append((fmt, path))
         log = load(a.framelog)
-        report = run(log, a.video)
+        report = run(log, a.video, outputs, a.gif_start)
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as e:
         print(f'cine_gates: bad input: {e}', file=sys.stderr)
         return 2
     for g in report['gates']:
         mark = 'PASS' if g['pass'] else 'FAIL'
-        cmp_ = '<' if g['id'] == 'feet' else '<=' if g['id'] in ('jitter', 'clipping', 'spec') else '>='
-        print(f"{mark}  {g['name']:<45} {g['value']} {g['unit']}  ({cmp_} {g['threshold']})")
+        cmp_ = ('<' if g['id'] == 'feet' else '==' if g['id'] == 'spec_stills'
+                else '<=' if g['id'] in ('jitter', 'clipping') or g['id'].startswith('spec') else '>=')
+        size = f"  {g['size_bytes'] / 1e6:.2f} MB" if g.get('size_bytes') is not None else ''
+        print(f"{mark}  {g['name']:<45} {g['value']} {g['unit']}  ({cmp_} {g['threshold']}){size}")
+        for pr in g.get('problems') or []:
+            print(f'      {pr}')
     for s in report['skipped']:
         print(f"SKIP  {s['name']:<45} {s['reason']}")
     if a.json:

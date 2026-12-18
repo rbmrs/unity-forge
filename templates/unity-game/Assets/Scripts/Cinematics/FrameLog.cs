@@ -33,6 +33,8 @@ namespace __PROJECT__.Cinematics
             public string Name, Type;
             public int First, Last;   // inclusive frame indices
             public bool Subject;
+            public int[] Stills;      // frames (capture-wide indices) the shot list names as store stills
+            public Vector2? HeightBand;   // the subject's height band, % of frame height (null: the shot type's)
         }
 
         struct Foot
@@ -263,7 +265,13 @@ namespace __PROJECT__.Cinematics
                 var sh = shots[i];
                 s.Append("    {\"name\": ").Append(Str(sh.Name)).Append(", \"frames\": [").Append(sh.First).Append(", ")
                  .Append(sh.Last).Append("], \"type\": ").Append(Str(sh.Type)).Append(", \"subject\": ")
-                 .Append(sh.Subject ? "true" : "false").Append('}').Append(i + 1 < shots.Count ? ",\n" : "\n");
+                 .Append(sh.Subject ? "true" : "false");
+                if (sh.Stills != null && sh.Stills.Length > 0)
+                    s.Append(", \"stills\": [").Append(string.Join(", ", sh.Stills)).Append(']');
+                if (sh.HeightBand.HasValue)
+                    s.Append(", \"height_pct\": [").Append(N(sh.HeightBand.Value.x, 2)).Append(", ")
+                     .Append(N(sh.HeightBand.Value.y, 2)).Append(']');
+                s.Append('}').Append(i + 1 < shots.Count ? ",\n" : "\n");
             }
             s.Append("  ],\n  \"frames\": [\n");
             for (var i = 0; i < frames.Count; i++)

@@ -185,5 +185,153 @@ class CineGates(unittest.TestCase):
             self.assertEqual(run(os.path.join(d, 'missing.json')).returncode, 2)
 
 
+def write_png(path, w, h):
+    """A minimal valid grey PNG (stdlib zlib)."""
+    import struct
+    import zlib
+
+    def chunk(t, d):
+        return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+    raw = b''.join(b'\x00' + b'\x80' * (w * 3) for _ in range(h))
+    with open(path, 'wb') as f:
+        f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+                + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+
+
+HAS_FFMPEG = bool(shutil.which('ffmpeg') and shutil.which('ffprobe'))
+
+
+def make_mp4(path, w, h, frames):
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color=c=gray:s={w}x{h}:r={FPS}',
+                    '-frames:v', str(frames), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', path], check=True)
+
+
+class Formats(unittest.TestCase):
+    """forge.py cine --format: the helpers and the per-format spec gates."""
+
+    def test_still_frames_middle_plus_named(self):
+        log = make_log(shots=[{'name': 'a', 'frames': [0, 44], 'type': 'follow', 'stills': [10, 22, 80]},
+                              {'name': 'b', 'frames': [45, N - 1], 'type': 'establishing'}])
+        # a: middle 22 (also named: once), named 10; 80 is outside a: ignored. b: middle 67.
+        self.assertEqual(cg.still_frames(log), [(10, 'a'), (22, 'a'), (67, 'b')])
+        self.assertEqual(cg.still_name(7, 'a'), '00007_a.png')
+
+    def test_gif_window_and_size(self):
+        log = make_log()                                   # 3 s
+        self.assertEqual(cg.gif_window(log), (0.0, 3.0))
+        self.assertEqual(cg.gif_window(log, 1.0), (1.0, 2.0))
+        log['frames'] = log['frames'] * 5                  # 15 s
+        self.assertEqual(cg.gif_window(log), (0.0, cg.GIF_MAX_S))
+        self.assertEqual(cg.gif_size(1920, 1080), (1280, 720))
+        self.assertEqual(cg.gif_size(3840, 2160), (1280, 720))
+        self.assertEqual(cg.gif_size(1000, 333)[1] % 2, 0)
+
+    def test_png_size(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, 'a.png')
+            write_png(p, 7, 5)
+            self.assertEqual(cg.png_size(p), (7, 5))
+            with open(p, 'wb') as f:
+                f.write(b'not a png at all, no header here')
+            self.assertIsNone(cg.png_size(p))
+
+    def test_stills_gate(self):
+        log = make_log(shots=[{'name': 's01', 'frames': [0, N - 1], 'type': 'follow', 'stills': [5]}])
+        with tempfile.TemporaryDirectory() as d:
+            names = [cg.still_name(i, s) for i, s in cg.still_frames(log)]
+            for n in names:
+                write_png(os.path.join(d, n), 320, 180)
+            g = cg.gate_output(log, 'stills', d)
+            self.assertTrue(g['pass_'], g)
+            self.assertEqual(g['id'], 'spec_stills')
+            write_png(os.path.join(d, names[0]), 160, 90)  # wrong size
+            os.remove(os.path.join(d, names[1]))            # missing
+            g = cg.gate_output(log, 'stills', d)
+            self.assertFalse(g['pass_'])
+            self.assertEqual(len(g['problems']), 2)
+
+    def test_missing_output_fails(self):
+        g = cg.gate_output(make_log(), 'steam', '/nonexistent/x.mp4')
+        self.assertFalse(g['pass_'])
+        with self.assertRaises(ValueError):
+            cg.gate_output(make_log(), 'tiktok', '/x')
+
+    @unittest.skipUnless(HAS_FFMPEG, 'needs ffmpeg')
+    def test_store_and_steam_length(self):
+        with tempfile.TemporaryDirectory() as d:
+            mp4 = os.path.join(d, 'out.mp4')
+            make_mp4(mp4, 320, 180, N)                      # 3 s
+            log = make_log()
+            store = cg.gate_output(log, 'store', mp4)
+            self.assertEqual(store['id'], 'spec')
+            self.assertTrue(store['pass_'], store)
+            self.assertGreater(store['size_bytes'], 0)
+            steam = cg.gate_output(log, 'steam', mp4)
+            self.assertFalse(steam['pass_'])
+            self.assertIn('30-60 s', steam['problems'][0])
+            long_n = 31 * FPS                               # 31 s: inside the range
+            make_mp4(mp4, 320, 180, long_n)
+            log['frames'] = [dict(log['frames'][i % N], index=i) for i in range(long_n)]
+            log['shots'] = [{'name': 's01', 'frames': [0, long_n - 1], 'type': 'follow'}]
+            self.assertTrue(cg.gate_output(log, 'steam', mp4)['pass_'])
+
+    @unittest.skipUnless(HAS_FFMPEG, 'needs ffmpeg')
+    def test_vertical_needs_portrait_pass(self):
+        with tempfile.TemporaryDirectory() as d:
+            mp4 = os.path.join(d, 'v.mp4')
+            make_mp4(mp4, 1080, 1920, 6)
+            log = make_log()
+            log['frames'] = log['frames'][:6]
+            log['shots'] = [{'name': 's01', 'frames': [0, 5], 'type': 'follow'}]
+            log['resolution'] = [1080, 1920]
+            g = cg.gate_output(log, 'vertical', mp4)
+            self.assertFalse(g['pass_'])                    # no "portrait": true: a crop would look like this
+            log['portrait'] = True
+            g = cg.gate_output(log, 'vertical', mp4)
+            self.assertTrue(g['pass_'], g)
+            self.assertEqual(g['id'], 'spec_vertical')
+
+    @unittest.skipUnless(HAS_FFMPEG, 'needs ffmpeg')
+    def test_gif_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            gif = os.path.join(d, 'a.gif')
+            log = make_log()                                # 3 s at 320x180 -> 1280x720
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i',
+                            f'color=c=gray:s=1280x720:r={cg.GIF_FPS}', '-t', '3', gif], check=True)
+            g = cg.gate_output(log, 'gif', gif)
+            self.assertTrue(g['pass_'], g)
+            self.assertGreater(g['size_bytes'], 0)
+            g = cg.gate_output(log, 'gif', gif, gif_start=2.0)   # wants 1 s
+            self.assertFalse(g['pass_'])
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i',
+                            f'color=c=gray:s=640x360:r={cg.GIF_FPS}', '-t', '3', gif], check=True)
+            self.assertFalse(cg.gate_output(log, 'gif', gif)['pass_'])
+
+    def test_cli_output_flag(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'log.json')
+            with open(path, 'w') as f:
+                json.dump(make_log(), f)
+            script = os.path.join(os.path.dirname(cg.__file__), 'cine_gates.py')
+            r = subprocess.run([sys.executable, script, path, '--output', 'nope=x'], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2)
+            r = subprocess.run([sys.executable, script, path, '--output', f'stills={d}'], capture_output=True,
+                               text=True)
+            self.assertEqual(r.returncode, 1)               # no stills written
+            self.assertIn('missing', r.stdout)
+
+    def test_forge_format_list(self):
+        import forge
+        self.assertEqual(forge.cine_formats(None), ['store'])
+        self.assertEqual(forge.cine_formats([['gif', 'store'], ['stills,gif'], ['vertical']]),
+                         ['gif', 'store', 'stills', 'vertical'])
+        cmd = forge.gif_command('/f', 30, 1.0, 8.0, (1280, 720), 15, '/o.gif')
+        vf = cmd[cmd.index('-filter_complex') + 1]
+        self.assertIn('palettegen', vf)
+        self.assertIn('paletteuse', vf)
+        self.assertIn('scale=1280:720', vf)
+        self.assertEqual(cmd[cmd.index('-t') + 1], '8.000')
+
+
 if __name__ == '__main__':
     unittest.main()

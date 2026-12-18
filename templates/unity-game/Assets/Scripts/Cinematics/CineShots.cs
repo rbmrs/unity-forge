@@ -5,6 +5,11 @@
 //   follow        3/4 behind, CinemachineFollow bound to the target's smoothed heading + RotationComposer; the distance
 //                 puts the subject at heightPct of the frame height (55-65% band in cine_gates.py)
 //   establishing  CinemachineOrbitalFollow (sphere) round the target, a wide lens, swept at a constant rate
+// Portrait (the vertical format, 1080x1920) is a separate camera pass, not a crop: Build(portrait: true) reframes each
+// preset for the tall, narrow frame (Portrait*). At 60% of the height a body fills over half of a frame 9/16 as wide and
+// leaves it in a turn, so the follow frames it at 45% (band 40-50%, written to the log), nearer straight behind, with a
+// wider lens and a quicker aim; the orbit closes in and drops lower, so the subject still reads.
+// A shot may name store stills (Stills: local frames); forge.py cine --format stills also takes each shot's middle frame.
 // A shot list is code for now ("test": a follow shot, then an establishing orbit). The BEATS.json -> Timeline builder
 // (CineBuilder) replaces it.
 using System;
@@ -21,6 +26,10 @@ namespace __PROJECT__.Cinematics
         public int Frames;
         public bool Subject = true;
         public GameObject Rig;
+        /// <summary>Local frames (0..Frames-1) to keep as PNG store stills, besides the shot's middle frame.</summary>
+        public int[] Stills;
+        /// <summary>The subject's height band, % of frame height, for cine_gates (null: the shot type's band).</summary>
+        public Vector2? HeightBand;
         /// <summary>Called once per frame of the shot (local frame 0..Frames-1), before Cinemachine updates.</summary>
         public Action<int> Tick;
     }
@@ -30,16 +39,29 @@ namespace __PROJECT__.Cinematics
         /// <summary>The names Build knows.</summary>
         public static readonly string[] Names = { "test" };
 
-        /// <summary>The shot list `name`, its rigs made and inactive; null for an unknown name.</summary>
-        public static List<CineShot> Build(string name, CineTarget target, Camera main)
+        // portrait reframing of the presets (the vertical pass)
+        const float PortraitFollowFov = 45f, PortraitFollowSide = 12f, PortraitFollowPitch = 12f, PortraitFollowPct = 45f,
+                    PortraitFollowAimDamping = 0.15f;
+        const float PortraitOrbitFov = 55f, PortraitOrbitRadius = 3f, PortraitOrbitPitch = 22f;
+
+        /// <summary>The shot list `name`, its rigs made and inactive, framed for a portrait frame when portrait;
+        /// null for an unknown name.</summary>
+        public static List<CineShot> Build(string name, CineTarget target, Camera main, bool portrait = false)
         {
             switch (name)
             {
                 case "test":
+                    var follow = portrait
+                        ? Follow("s01_follow", 150, target, main, PortraitFollowFov, PortraitFollowSide, PortraitFollowPitch,
+                                 PortraitFollowPct, PortraitFollowAimDamping)
+                        : Follow("s01_follow", 150, target, main);
+                    follow.Stills = new[] { 30 };
                     return new List<CineShot>
                     {
-                        Follow("s01_follow", 150, target, main),
-                        Establishing("s02_orbit", 150, target, main),
+                        follow,
+                        portrait
+                            ? Establishing("s02_orbit", 150, target, main, PortraitOrbitFov, PortraitOrbitRadius, PortraitOrbitPitch)
+                            : Establishing("s02_orbit", 150, target, main),
                     };
                 default:
                     return null;
@@ -71,7 +93,8 @@ namespace __PROJECT__.Cinematics
 
         /// <summary>3/4 behind at the distance that makes the subject heightPct of the frame height.</summary>
         public static CineShot Follow(string name, int frames, CineTarget target, Camera main, float fov = 40f,
-                                      float sideDegrees = 30f, float pitchDegrees = 10f, float heightPct = 60f)
+                                      float sideDegrees = 30f, float pitchDegrees = 10f, float heightPct = 60f,
+                                      float aimDamping = 0.3f)
         {
             var cam = Rig(name, target, main, fov);
             var distance = target.Height / (heightPct / 100f * 2f * Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad));
@@ -84,8 +107,10 @@ namespace __PROJECT__.Cinematics
             f.TrackerSettings = t;
             // the aim point is 0.5 m ahead, away from a camera behind: looking down past it sets the body low in the
             // frame, so the aim drops 15% of the height to centre the body
-            Aim(cam, 0.3f, 0.15f * target.Height);
-            return new CineShot { Name = name, Type = "follow", Frames = frames, Rig = cam.gameObject };
+            Aim(cam, aimDamping, 0.15f * target.Height);
+            // the follow band is 55-65% round 60%; another target gets the same +-5% round itself
+            var band = Mathf.Approximately(heightPct, 60f) ? (Vector2?)null : new Vector2(heightPct - 5f, heightPct + 5f);
+            return new CineShot { Name = name, Type = "follow", Frames = frames, Rig = cam.gameObject, HeightBand = band };
         }
 
         /// <summary>A constant-rate orbit of sweepDegrees round the target, starting behind it.</summary>
