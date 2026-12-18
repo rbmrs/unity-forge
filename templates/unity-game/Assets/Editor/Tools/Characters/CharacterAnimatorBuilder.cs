@@ -682,8 +682,10 @@ namespace __PROJECT__.EditorTools.Characters
             return t;
         }
 
-        /// <summary>BeltSocket_L under the left thigh: a tool hanging on the outside of the hip, its head down, 5 cm off
-        /// the clothes; it swings with the thigh (on the hips, a fall's bent thigh came 4.9 cm into it).</summary>
+        /// <summary>BeltSocket_L under the left thigh: a tool hanging on the outside of the hip, its head down, 9 cm
+        /// off the clothes and 2 cm under the hip joint; it swings with the thigh (on the hips, a fall's bent thigh came
+        /// 4.9 cm into it; 7 cm off and 4 cm over the joint, a jump's lifted thigh brought it 2.6 cm into a hip-length
+        /// coat, which moves with the spine).</summary>
         static Transform BeltSocket(GameObject go, Animator a)
         {
             var hips = a.GetBoneTransform(HumanBodyBones.Hips);
@@ -694,7 +696,7 @@ namespace __PROJECT__.EditorTools.Characters
             var at = Surface(go, thigh.position + root.up * 0.03f, side, 0.04f);
             var t = new GameObject(CharacterGear.Belt).transform;
             t.SetParent(thigh, false);
-            t.SetPositionAndRotation(at + side * 0.07f + root.up * 0.04f, Quaternion.LookRotation(root.forward, -root.up));
+            t.SetPositionAndRotation(at + side * 0.09f - root.up * 0.02f, Quaternion.LookRotation(root.forward, -root.up));
             return t;
         }
 

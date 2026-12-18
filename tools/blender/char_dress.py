@@ -1185,7 +1185,9 @@ def build_parts(d, recipe):
                     tapes={'cuff': 0.018 if cuff < 0.85 else 0.01}, **common)
         elif kind in ('jacket', 'coat', 'vest'):
             length = p.get('length', 'waist' if kind == 'vest' else 'hip')
-            hem = {'waist': L['waist'] + (0.065 if kind == 'vest' else -0.02), 'hip': L['hip'] - 0.07, 'thigh': L['hip'] - 0.07,
+            # a vest's hem ring stays below the crease at the small of the back (spine_01 to spine_02): 6.5 cm over the
+            # waist, the coat over it folded there in a jump and the ring came 2 cm through it
+            hem = {'waist': L['waist'] + (0.045 if kind == 'vest' else -0.02), 'hip': L['hip'] - 0.07, 'thigh': L['hip'] - 0.07,
                    'knee': L['hip'] - 0.07}[length]
             collar = L['neck'] + (0.03 if p.get('collar', True) else 0.012)
             sleeve = p.get('sleeve', 0.95)
@@ -2125,23 +2127,39 @@ def garment(d, p):
     return s
 
 
+def carried_by(piece):
+    """(weights, three body points, their shares) of each of a layer's own vertices (its lips and tape left out)."""
+    if getattr(piece, 'src3', None) is not None:
+        n = len(piece.src3)
+        return piece.W[:n], piece.src3, piece.srcw, piece.check[:n]
+    n = len(piece.src)
+    S3 = np.stack([piece.src, np.where(piece.src2 >= 0, piece.src2, piece.src), piece.src], 1)
+    SW = np.stack([1 - piece.srct, piece.srct, np.zeros(n)], 1)
+    return piece.W[:n], S3, SW, piece.check[:n]
+
+
 def follow_under(d, piece, order):
-    """A generated layer over a pack's part moves as that part does where it lies over it: each vertex takes the
-    weights and body points of the part's nearest vertex within 4 cm (when nearer than the body). A pauldron over a
-    tunic came 2.45 cm apart from it in a fall, each carried by another body point."""
-    under = [x['piece'] for x in d.shells if x.get('garment') and x['order'] < order]
+    """A generated layer over another cloth layer (a pack's part or a generated shell) moves as that layer does where
+    it lies over it: each vertex takes the weights and body points of the layer's nearest vertex within 4 cm (when
+    nearer than the body). A pauldron over a tunic came 2.45 cm apart from it in a fall; trousers came 2.4 cm through
+    a jacket at the hip in a walk, and a shirt 2.1 cm through a coat at the collar in a jog, each layer carried by the
+    body point it grew from (smoothing moves a far layer off it)."""
+    under = [x['piece'] for x in d.shells if x['order'] < order and getattr(x['piece'], 'check', None) is not None
+             and getattr(x['piece'], 'src', None) is not None]
+    under = [carried_by(u) + (u,) for u in under]
+    under = [(w, s3, sw, c, u.V[:len(w)]) for w, s3, sw, c, u in under if len(w)]
     if not under:
         return
     from mathutils.kdtree import KDTree
-    UV_ = np.vstack([u.V for u in under])
+    UV_ = np.vstack([u[4] for u in under])
     kd = KDTree(len(UV_))
     for i, v in enumerate(UV_):
         kd.insert(Vector(v), i)
     kd.balance()
-    UW = np.vstack([u.W for u in under])
-    US = np.vstack([u.src3 for u in under])
-    UB = np.vstack([u.srcw for u in under])
-    UC = np.concatenate([u.check for u in under])
+    UW = np.vstack([u[0] for u in under])
+    US = np.vstack([u[1] for u in under])
+    UB = np.vstack([u[2] for u in under])
+    UC = np.concatenate([u[3] for u in under])
     bt = d.wt.tree(None)[1]
     n = len(piece.V)
     S3 = np.stack([piece.src, np.where(piece.src2 >= 0, piece.src2, piece.src), piece.src], 1)
