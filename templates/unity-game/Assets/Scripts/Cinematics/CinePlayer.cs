@@ -32,6 +32,7 @@ namespace __PROJECT__.Cinematics
         int fps = 30, width = 1920, height = 1080, warmup = 15;
         Camera cam;
         RenderTexture rt;
+        Rect rectBefore;
         Texture2D readback;
         FrameLog log;
         List<CineShot> shots;
@@ -131,6 +132,8 @@ namespace __PROJECT__.Cinematics
             rt.Create();
             readback = new Texture2D(width, height, TextureFormat.RGB24, false);
             cam.targetTexture = rt;
+            rectBefore = cam.rect;
+            cam.rect = new Rect(0f, 0f, 1f, 1f);   // AspectLock letterboxed it to the window; it skips a camera with a target
             cam.aspect = width / (float)height;
             cam.enabled = false;   // rendered by hand at the end of each frame (Grab): the same in a window and in -batchmode
             log = new FrameLog(cam, subject);
@@ -215,6 +218,7 @@ namespace __PROJECT__.Cinematics
         {
             done = true;
             cam.targetTexture = null;
+            cam.rect = rectBefore;
             cam.ResetAspect();
             cam.enabled = true;
             foreach (var s in shots) if (s.Rig != null) s.Rig.SetActive(false);
