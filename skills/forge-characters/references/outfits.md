@@ -38,6 +38,12 @@ python3 "$C" add <game> --genre <g> --tier m [--outfit auto|<theme>|none] [--wea
   castle, myth ...; not a jungle, a desert, a city) wear Quaternius' modelled parts: the ranger's (or, for 40 % of
   knights, the peasant's) breeches, boots, sleeves, tunic, belts, and by seed bracers, a pauldron, a hood; generated
   pauldrons and greaves over them (a knight), a hat or a bag (an explorer). One texture set per hero.
+- **Kitted themes.** Frontier, survivor, steampunk and a non-fantasy explorer also wear the pack's breeches, boots,
+  sleeves and tunic (belts and bracers with the ranger kit), recoloured from the style's palette as above:
+  frontier and explorer the ranger's 60 % of the time, else the peasant's; steampunk and survivor always the ranger's.
+  Generated parts sit over them: a hat, goggles, a bag or kneepads. Their generated shells scored 22 to 35 % of a
+  pack outfit on detail and 59 to 60 % on relief (gate C31); the pack parts score 83 to 128 %. Other themes
+  (street, noir, hero, casual, soldier, martial) still wear generated shells only.
 - **No two heroes alike.** Each hero is a set of features: body, skin tint, hair, held prop, each part with its cut,
   each part's colour quantised to 4 levels a channel. While another spec under the games folder shares 80 % of them,
   the seed is drawn again (the report says how many times).

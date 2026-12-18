@@ -58,6 +58,8 @@ POKE_RANGE = 0.035           # metres: an outer surface further than this does n
 ZONES = ('hips', 'torso', 'chest', 'neck', 'head', 'arm', 'hand', 'leg', 'foot')
 FINGERS = ('thumb', 'index', 'middle', 'ring', 'pinky')
 # worn items that sit on the cloth as rigid things, not cloth: left out of the poke-through pairs
+SLEEVE_MAX = 0.88
+BODY_GAP = 0.003    # every layer at least this far off the body at rest (C28 asks 1 mm)
 SOLIDS = ('pouch', 'buckle', 'backpack', 'satchel', 'hat', 'helmet', 'goggle', 'lens', 'cargo', 'chest', 'back', 'cap',
           'holster', 'hair', 'Eye', 'eye')
 KEEP_UNDER = 0.022          # metres: an inner layer stays this far in under the front opening of the layer over it
@@ -671,6 +673,11 @@ class Dresser:
     def inner_bvh(self):
         return self.surface()
 
+    def body_bvh(self):
+        if getattr(self, '_body_bvh', None) is None:
+            self._body_bvh = bvh_of(self.b.V, self.b.faces)
+        return self._body_bvh
+
     # -- shells
     def shell(self, name, mask, offset, smooth=8, gap=None, order=None, colour='#808080', trim=None, pattern='plain',
               kind='cloth', metal=0.0, smoothness=0.3, occludes=True, stiff=False, lips=True, rigid_bone=None,
@@ -739,6 +746,9 @@ class Dresser:
             P = laplace(P, faces, final, 0.5)
             P[sole, 2] = np.minimum(P[sole, 2], sole_z)
             P = push_out(P, inner, final_gap)
+        # and never inside the body itself: the nearest face of the layers under it can be a hem or a tape that faces
+        # inward, and a jacket over one sank 1.8 cm into the chest at rest (gate C28's thinnest layer)
+        P = push_out(P, self.body_bvh(), np.minimum(gap, BODY_GAP))
         if ground:      # soles: nothing below the body's lowest point
             P[:, 2] = np.maximum(P[:, 2], b.ground)
         # the weights of the body point each layer vertex grew from (interpolated along a cut): every layer over a
@@ -1190,7 +1200,9 @@ def build_parts(d, recipe):
             hem = {'waist': L['waist'] + (0.045 if kind == 'vest' else -0.02), 'hip': L['hip'] - 0.07, 'thigh': L['hip'] - 0.07,
                    'knee': L['hip'] - 0.07}[length]
             collar = L['neck'] + (0.03 if p.get('collar', True) else 0.012)
-            sleeve = p.get('sleeve', 0.95)
+            # the cuff stays above the wrist: past t 0.9 the skin takes the hand's weights, and a bent wrist turned it
+            # out through a 0.95 cuff (a jab, 1.0 cm); a 0.9 cuff edge sat on a female forearm vertex (1.0 cm at rest)
+            sleeve = min(p.get('sleeve', 0.95), SLEEVE_MAX)
             m = (torso | np.isin(zone, ('leg', 'neck', 'arm'))) & ~np.isin(zone, ('head', 'hand', 'foot'))
             cuts = [('hem', lambda q: q['z'] - hem), ('collar', lambda q: collar - q['z']), nohead]
             if kind == 'vest':
@@ -2517,7 +2529,20 @@ def poke_check(arm, body_obj, outfit_obj, clip_files, names, frames=10, ref_obj=
                 out[i] = (p_ - np.array(loc)) @ np.array(nrm) if loc is not None else 1.0
             return out
         rest_sd = signed(rbvh, rest_o[tested])
-        thin = np.percentile(signed(rbvh, rest_o[cloth]), 1) if len(cloth) else 1.0
+        _sd_cloth = signed(rbvh, rest_o[cloth]) if len(cloth) else np.ones(0)
+        thin = np.percentile(_sd_cloth, 1) if len(cloth) else 1.0
+        # the thinnest part: where the 1st-percentile figure comes from
+        thin_part = {pnames[k]: round(float(np.percentile(_sd_cloth[pv[cloth] == k], 1)) * 1000, 1)
+                     for k in sorted(set(pv[cloth].tolist()))}
+        if os.environ.get('FORGE_DRESS_DEBUG'):
+            for k in sorted(set(pv[cloth].tolist())):
+                sel = cloth[pv[cloth] == k]
+                sd_ = _sd_cloth[pv[cloth] == k]
+                o_ = np.argsort(sd_)[:max(1, len(sd_) // 100)]
+                print(f'    thin {pnames[k]}: {len(o_)} of {len(sd_)}; z {np.round(np.percentile(rest_o[sel[o_], 2], [5, 50, 95]), 3)} '
+                      f'x {np.round(np.percentile(rest_o[sel[o_], 0], [5, 50, 95]), 3)} y {np.round(np.percentile(rest_o[sel[o_], 1], [5, 50, 95]), 3)} mm {np.round(sd_[o_[:5]] * 1000, 1)}')
+                for j in o_[:20]:
+                    print(f'      {pnames[k]} v{sel[j]} {np.round(rest_o[sel[j]], 3)} {sd_[j] * 1000:.1f} mm src {srcv[sel[j]]} {np.round(rest_r[srcv[sel[j]]], 3)}')
         S3 = np.array(outfit_obj['src3_of_vertex'], int).reshape(-1, 3)
         SW = np.array(outfit_obj['srcw_of_vertex'], float).reshape(-1, 3)
         s2 = S3[:, 1]
@@ -2553,7 +2578,7 @@ def poke_check(arm, body_obj, outfit_obj, clip_files, names, frames=10, ref_obj=
                 np.add.at(N_, rtri[:, k], n_)
             return N_ / np.maximum(np.linalg.norm(N_, axis=1, keepdims=True), 1e-12)
     deform = {'drift': 0.0, 'pen': 0.0, 'pen_share': 0.0, 'order': 0.0, 'skirt': 0.0, 'thin_mm': float(thin * 1000) if kr is not None else -1,
-              'clip_drift': {}, 'clip_pen': {}}
+              'clip_drift': {}, 'clip_pen': {}, 'thin_part_mm': thin_part if kr is not None else {}}
     cloth_face = ~solid_part[face_part]
 
     def normals(obj):
@@ -2838,6 +2863,174 @@ def preview(arm, objs, path, props=()):
     save_png(path, sheet, linear_to_srgb=True)
 
 
+# ---------------------------------------------------------------------------------------------------------- the look
+LOOK_SHARE = 0.70          # proposal: each look score of a generated outfit at least this share of a pack outfit's (#18)
+LOOK_EDGE = 0.10           # a texel step of the render's luma (0..1) this strong is an edge (a seam, a strap, a fold's shadow)
+LOOK_NORMAL_PX = 512       # the normal maps are box-filtered to this size first: relief finer than 4 texels is noise
+
+
+def _render_views(cam, c, path_stub, res, angles=(0, 40, 90, 180)):
+    sc = bpy.context.scene
+    r = sc.render
+    r.resolution_x, r.resolution_y, r.resolution_percentage = res[0], res[1], 100
+    out = []
+    for i, ang in enumerate(angles):
+        a = math.radians(ang)
+        d = np.array([math.sin(a), math.cos(a), 0.0])
+        pos = c + d * 6 + np.array([0, 0, 0.3])
+        cam.location = Vector(pos)
+        cam.rotation_euler = (Vector(c) - Vector(pos)).to_track_quat('-Z', 'Y').to_euler()
+        r.filepath = f'{path_stub}{i}.png'
+        with cm.silence():
+            bpy.ops.render.render(write_still=True)
+        out.append(load_image(r.filepath))
+    return out
+
+
+def _relief(outfit, maps, below):
+    """The outfit's surface relief: the mean tilt (degrees) of its normal maps, box-filtered to LOOK_NORMAL_PX, over
+    the faces below the neck, each weighted by its area (hair and eyes left out)."""
+    me = outfit.data
+    mw = np.array(outfit.matrix_world)
+    V = np.array([v.co for v in me.vertices])
+    V = (np.c_[V, np.ones(len(V))] @ mw.T)[:, :3]
+    uv = np.zeros(len(me.loops) * 2, np.float32)
+    me.uv_layers.active.data.foreach_get('uv', uv)
+    uv = uv.reshape(-1, 2)
+    rng = np.random.default_rng(7)
+    tot, acc = 0.0, 0.0
+    tilt = {}
+    for k, img in maps.items():
+        if img is None:
+            continue
+        n = LOOK_NORMAL_PX
+        small = resize(img, n)[..., :3] * 2 - 1
+        small /= np.maximum(np.linalg.norm(small, axis=2, keepdims=True), 1e-6)
+        tilt[k] = np.degrees(np.arccos(np.clip(small[..., 2], -1, 1)))
+    for poly in me.polygons:
+        k = poly.material_index
+        if k not in tilt:
+            continue
+        idx = list(poly.vertices)
+        P = V[idx]
+        if P[:, 2].mean() > below:
+            continue
+        L = uv[poly.loop_start:poly.loop_start + poly.loop_total]
+        if k == 0 and (L[:, 1].mean() > 0.5):      # the atlas's top half: hair and eyes
+            continue
+        for j in range(1, len(idx) - 1):
+            area = 0.5 * np.linalg.norm(np.cross(P[j] - P[0], P[j + 1] - P[0]))
+            if area <= 0:
+                continue
+            w = rng.dirichlet((1, 1, 1), 4)
+            q = w @ np.array([L[0], L[j], L[j + 1]])
+            m = tilt[k]
+            xs = np.clip((q[:, 0] % 1.0) * m.shape[1], 0, m.shape[1] - 1).astype(int)
+            ys = np.clip((q[:, 1] % 1.0) * m.shape[0], 0, m.shape[0] - 1).astype(int)
+            acc += area * float(m[ys, xs].mean())
+            tot += area
+    return acc / tot if tot else 0.0
+
+
+def look(body, ref_obj, dressed, outfit, maps):
+    """Three numbers for how much an outfit adds to the bare body, from the same turnaround as the preview (front,
+    three-quarter, side, back; below the neck, so hair and hats stay out): outline (cm), how far the dressed outline
+    stands out from the bare body's, on average along the bare outline; detail (%), the share of outfit pixels on an
+    edge of the textured render (seams, straps, cuffs, folds); relief (degrees), the normal maps' mean tilt."""
+    sc = bpy.context.scene
+    try:
+        sc.render.engine = 'BLENDER_WORKBENCH'
+    except TypeError:
+        pass
+    sh = sc.display.shading
+    sh.light, sh.color_type = 'STUDIO', 'TEXTURE'
+    sh.show_shadows, sh.show_cavity = True, True
+    sc.view_settings.view_transform = 'Standard'
+    sc.render.film_transparent = True
+    cam = sc.camera
+    if cam is None:
+        cam = bpy.data.objects.new('LookCam', bpy.data.cameras.new('LookCam'))
+        sc.collection.objects.link(cam)
+        sc.camera = cam
+    cam.data.type = 'ORTHO'
+    cam.data.ortho_scale = 2.1
+    res = (300, 540)
+    objs = list(dressed) + [ref_obj]
+    bb = np.vstack([np.array([o.matrix_world @ Vector(c) for c in o.bound_box]) for o in dressed])
+    c = (bb.min(0) + bb.max(0)) / 2
+    neck = body.L['neck'] - 0.02
+    tmp = tempfile.mkdtemp()
+    hidden = {o.name: o.hide_render for o in bpy.data.objects}
+
+    def only(keep):
+        for o in bpy.data.objects:
+            if o.type == 'MESH':
+                o.hide_render = o not in keep
+    only([ref_obj])
+    bare = _render_views(cam, c, os.path.join(tmp, 'b'), res)
+    only(list(dressed))
+    full = _render_views(cam, c, os.path.join(tmp, 'd'), res)
+    only([outfit])
+    alone = _render_views(cam, c, os.path.join(tmp, 'o'), res)
+    for o in bpy.data.objects:
+        o.hide_render = hidden.get(o.name, o.hide_render)
+    sc.render.film_transparent = False
+    # the row of the neck: the camera looks level from 0.3 m above the centre, near enough to level at 6 m
+    px_m = res[1] / (cam.data.ortho_scale * res[1] / max(res))   # pixels per metre (ortho scale spans the long side)
+    cz = c[2]
+    row = int(round(res[1] / 2 - (neck - cz) * px_m))       # image rows from the top
+    gain, detail = [], []
+    for B_, D_, O_ in zip(bare, full, alone):
+        # load_image gives rows bottom-up: flip so row 0 is the top
+        B_, D_, O_ = B_[::-1], D_[::-1], O_[::-1]
+        below = np.zeros(B_.shape[:2], bool)
+        below[max(row, 0):] = True
+        mb = (B_[..., 3] > 0.5) & below
+        md = (D_[..., 3] > 0.5) & below
+        mo = (O_[..., 3] > 0.5) & below
+        edge = mb & ~(np.roll(mb, 1, 0) & np.roll(mb, -1, 0) & np.roll(mb, 1, 1) & np.roll(mb, -1, 1))
+        gain.append((md & ~mb).sum() / max(edge.sum(), 1) / px_m * 100)
+        lum = D_[..., :3] @ np.array([0.2126, 0.7152, 0.0722])
+        gx = np.abs(np.roll(lum, -1, 1) - np.roll(lum, 1, 1)) / 2
+        gy = np.abs(np.roll(lum, -1, 0) - np.roll(lum, 1, 0)) / 2
+        g = np.maximum(gx, gy)
+        inner = mo & np.roll(mo, 2, 0) & np.roll(mo, -2, 0) & np.roll(mo, 2, 1) & np.roll(mo, -2, 1)   # not the outline
+        detail.append((g[inner] > LOOK_EDGE).mean() * 100 if inner.any() else 0.0)
+    relief = _relief(outfit, maps, neck)
+    return {'outline_cm': round(float(np.mean(gain)), 3), 'detail_pct': round(float(np.mean(detail)), 3),
+            'relief_deg': round(float(relief), 3)}
+
+
+def compare(res, ref_dir, preview_path, out_path):
+    """The look against a pack outfit's (its folder's dress.json and preview.png): each score's share of the
+    reference's, ok when every share is at least LOOK_SHARE; a contact sheet, this hero above (a red line), the
+    reference below (a green line)."""
+    with open(os.path.join(ref_dir, 'dress.json'), encoding='utf-8') as fh:
+        ref = json.load(fh).get('look') or {}
+    mine = res['look']
+    share = {k: round(mine[k] / ref[k], 3) if ref.get(k) else 1.0 for k in mine}
+    out = {'reference': ref, 'reference_dir': ref_dir, 'share': share, 'limit': LOOK_SHARE,
+           'ok': bool(all(v >= LOOK_SHARE for v in share.values())), 'sheet': os.path.basename(out_path)}
+    a = load_image(preview_path)
+    b = load_image(os.path.join(ref_dir, 'preview.png'))
+    w = max(a.shape[1], b.shape[1])
+
+    def band(colour):
+        x = np.zeros((8, w, 4), np.float32)
+        x[...] = list(colour) + [1.0]
+        return x
+
+    def fit(img):
+        if img.shape[1] == w:
+            return img
+        pad_ = np.ones((img.shape[0], w - img.shape[1], 4), np.float32)
+        return np.concatenate([img, pad_], 1)
+    # load_image rows run bottom-up: the bottom of the array is the top of the picture
+    sheet = np.concatenate([band((0.0, 0.5, 0.0)), fit(b), band((0.8, 0.0, 0.0)), fit(a)], 0)
+    save_png(out_path, sheet, linear_to_srgb=True)
+    return out
+
+
 # ---------------------------------------------------------------------------------------------------------- main
 def _main(argv):
     ap = argparse.ArgumentParser(prog='blender -b -P char_dress.py --')
@@ -2849,6 +3042,7 @@ def _main(argv):
     ap.add_argument('--check', default='')
     ap.add_argument('--preview')
     ap.add_argument('--json')
+    ap.add_argument('--reference', help='a pack outfit\'s dress folder: compare the look with it (compare.png)')
     a = ap.parse_args(argv)
     t0 = time.time()
     if not os.path.isfile(a.body):
@@ -3023,6 +3217,14 @@ def _main(argv):
         t = time.time()
         preview(arm, [body_obj, outfit], a.preview)
         timings['preview'] = round(time.time() - t, 2)
+        t = time.time()
+        maps = {0: load_image(os.path.join(a.out, f'{stem}_Outfit_N.png'))}
+        if gmat is not None:
+            maps[1] = load_image(os.path.join(a.out, f'{stem}_Garment_N.png'))
+        res['look'] = look(body, ref_obj, [body_obj, outfit], outfit, maps)
+        if a.reference:
+            res['compare'] = compare(res, a.reference, a.preview, os.path.join(a.out, 'compare.png'))
+        timings['look'] = round(time.time() - t, 2)
     if a.clips:
         t = time.time()
         names = [x for x in a.check.split(',') if x] if a.check else []
@@ -3035,6 +3237,8 @@ def _main(argv):
     res['seconds'] = round(time.time() - t0, 2)
     print(f'{os.path.basename(a.body)} -> {os.path.basename(fbx)}: {", ".join(d.parts)}; {res["tris_total"]} triangles '
           f'({tris}); skin left {res["skin_left"] * 100:.0f} %; {len(props)} prop(s); {res["seconds"]:.1f} s')
+    if 'look' in res:
+        print(f'  look: {res["look"]}' + (f'; share of the reference {res["compare"]["share"]}' if 'compare' in res else ''))
     if 'poke' in res:
         print(f'  poke-through: worst {res["poke"]["worst"]:.2f} cm ({res["poke"]["worst_cm"]}) over '
               f'{len(res["poke"]["clips"])} clips; limit {POKE_LIMIT_CM} cm; worst pairs {res["poke"]["pairs_cm"]}')

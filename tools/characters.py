@@ -481,7 +481,7 @@ MODERN = r'jungle|archaeolog|desert|safari|expedition|modern|city|urban|suburb|o
 WILDS = r'wilderness|highland|ruin|forest|mountain|cave|cavern|dungeon|castle|medieval|fantasy|myth|enchanted|kingdom|quest|elf|druid'
 
 
-def outfit_recipe(theme, style, genre, seed, weapon, body, pack=None):
+def outfit_recipe(theme, style, genre, seed, weapon, body, pack=None, reference=False):
     """The parts of a theme's outfit for one seed: which parts, their cut and their colours. Deterministic. pack: the
     cached outfit pack (mcof) folder: a fantasy theme (knight, mage, a ranger-like explorer) then wears its modelled
     parts ('garment' rows: the part's file, its colours), with generated ones over them (plates, a hat, a bag)."""
@@ -512,8 +512,11 @@ def outfit_recipe(theme, style, genre, seed, weapon, body, pack=None):
     leather = col('leather', 1.0)
     sex = 'Female' if 'Female' in (body or '') else 'Male'
     words = ' '.join([(style or {}).get('name', '')] + (style or {}).get('settings', [])).lower()
-    fantasy = pack is not None and Path(pack).is_dir() and (theme in ('knight', 'mage') or (
+    fantasy = pack is not None and Path(pack).is_dir() and (reference or theme in ('knight', 'mage') or (
         theme == 'explorer' and re.search(WILDS, words) and not re.search(MODERN, words)))
+
+    # themes whose clothes the pack's parts can make outside a fantasy (#18): the generated shells stay for the rest
+    kitted = not fantasy and pack is not None and Path(pack).is_dir() and theme in ('frontier', 'explorer', 'survivor', 'steampunk')
 
     def garment(name, src, order, **kw):
         # a pack's modelled part: the file for this body (male or female), its colours (the main cloth, the trim,
@@ -569,6 +572,59 @@ def outfit_recipe(theme, style, genre, seed, weapon, body, pack=None):
                 garment('hood', 'Ranger_Head_Hood', 9, color=col(any_of('mid_dark', 'dark', 'second')))
             elif rng.random() < 0.5:
                 part('hat', 10, style='wide', color=col(any_of('leather', 'earth', 'mid_dark')), band=col('dark'))
+        grade(P, theme, style)
+        return P
+    if kitted:
+        # frontier, explorer, survivor, steampunk: the pack's modelled breeches, boots, sleeves, tunic and belts (seams,
+        # buckles, layered hems, boot soles: #18), recoloured to the theme and the art style; the generated parts that
+        # make the theme (a hat, goggles, a scarf, a bag) over them
+        kit = 'Ranger' if theme in ('steampunk', 'survivor') or rng.random() < 0.6 else 'Peasant'
+        boots = f'{kit}_Feet_Boots' if kit == 'Ranger' else 'Peasant_Feet'
+        if theme == 'frontier':
+            garment('breeches', f'{kit}_Legs', 1, color=col(any_of('mid_dark', 'dark', 'earth')))
+            garment('boots', boots, 2, color=col('leather'), trim=col('dark'))
+            garment('sleeves', f'{kit}_Arms', 4, color=col(any_of('light', 'mid_light', 'second')))
+            garment('tunic', f'{kit}_Body', 3, open_front=[0.04, 0.11, 0.6], color=col(any_of('dark', 'mid_dark', 'mid', 'earth')))
+            if kit == 'Ranger':
+                garment('belts', 'Ranger_Body_Belts', 6, color=leather)
+                if rng.random() < 0.5:
+                    garment('bracers', 'Ranger_Arms_Bracer', 5, color=leather)
+            part('hat', 10, style=any_of('wide', 'wide', 'bowler'), color=col(any_of('dark', 'mid_dark', 'leather'), 1.1),
+                 band=col('dark', 0.8))
+        elif theme == 'steampunk':
+            garment('breeches', 'Ranger_Legs', 1, color=col(any_of('dark', 'mid_dark')))
+            garment('boots', 'Ranger_Feet_Boots', 2, color=col('leather', 0.9), trim=col('dark'), metal_colour=shade(R['metal'], 1.0))
+            garment('sleeves', 'Ranger_Arms', 4, color=col(any_of('light', 'mid_light')))
+            garment('tunic', 'Ranger_Body', 3, open_front=[0.04, 0.11, 0.6], color=col(any_of('accent', 'second', 'mid')),
+                    detail=col('metal'), metal_colour=shade(R['metal'], 1.0))
+            garment('belts', 'Ranger_Body_Belts', 6, color=leather, metal_colour=shade(R['metal'], 1.0))
+            garment('bracers', 'Ranger_Arms_Bracer', 5, color=leather, metal_colour=shade(R['metal'], 1.0))
+            if rng.random() < 0.5:
+                garment('pauldron', 'Ranger_Acc_Pauldron', 8, color=col('metal', 0.9), metal_colour=shade(R['metal'], 1.0))
+            if rng.random() < 0.55:
+                part('hat', 10, style=any_of('top', 'bowler'), color=col('dark', 0.9), band=col('metal'))
+            part('goggles', 11, frame=col('metal'), lens=shade(R['second'], 0.8), strap=leather)
+        elif theme == 'survivor':
+            garment('breeches', 'Ranger_Legs', 1, color=col(any_of('mid_dark', 'dark', 'earth')))
+            garment('boots', 'Ranger_Feet_Boots', 2, color=col('leather', 0.8), trim=col('dark'))
+            if rng.random() < 0.5:
+                garment('kneepads', 'Ranger_Feet_KneePads', 3, color=col('dark'))
+            garment('sleeves', 'Ranger_Arms', 4, color=col(any_of('mid_light', 'mid', 'second')))
+            garment('tunic', 'Ranger_Body', 3, open_front=[0.04, 0.11, 0.6], color=col(any_of('earth', 'mid', 'mid_dark')))
+            garment('belts', 'Ranger_Body_Belts', 6, color=leather)
+            part('bag', 9, style='backpack', color=col(any_of('mid_dark', 'earth')), strap=col('dark'))
+        else:   # explorer
+            garment('breeches', f'{kit}_Legs', 1, color=col(any_of('mid', 'mid_dark', 'earth')))
+            garment('boots', boots, 2, color=col('leather'), trim=col('dark'))
+            garment('sleeves', f'{kit}_Arms', 4, color=col(any_of('light', 'mid_light')))
+            garment('tunic', f'{kit}_Body', 3, open_front=[0.04, 0.11, 0.6], color=col(any_of('mid', 'second', 'mid_dark', 'earth')))
+            if kit == 'Ranger':
+                garment('belts', 'Ranger_Body_Belts', 6, color=leather)
+                if rng.random() < 0.5:
+                    garment('bracers', 'Ranger_Arms_Bracer', 5, color=leather)
+            if rng.random() < 0.6:
+                part('hat', 10, style='wide', color=col(any_of('mid_light', 'mid', 'leather')), band=col('dark'))
+            part('bag', 9, style=any_of('satchel', 'backpack'), color=col('mid_dark', 1.2), strap=leather, side=any_of(1, -1))
         grade(P, theme, style)
         return P
     if theme == 'soldier':
@@ -1565,6 +1621,11 @@ def run_unity(game, names, strip, steps, method=PIPELINE, kind='report', env=Non
             reports[name] = json.loads((folder / f'{name}.{kind}.json').read_text(encoding='utf-8'))
         except (OSError, ValueError):
             reports[name] = None
+            continue
+        row = look_check(game, name)      # gate C31 is measured in Blender at dress time: added to Unity's report
+        if row and isinstance(reports[name].get('checks'), list):
+            reports[name]['checks'] = [c for c in reports[name]['checks'] if c.get('id') != 'C31'] + [row]
+            write_text(folder / f'{name}.{kind}.json', json.dumps(reports[name], indent=1) + '\n')
     return code, reports, unity_seconds
 
 
@@ -1829,7 +1890,26 @@ def dress_plan(game, name, genre, body, style, outfit, weapon, pick_body=True):
     return best
 
 
-def dressed_build(recipe, check_files, check_clips, steps):
+REFERENCE_SEED = 18     # the pack outfit every generated hero is compared with (#18): a ranger, the same body and style
+
+
+def reference_recipe(recipe, style):
+    """The look gate's reference (gate C31): the same body, skin and hair in the outfit pack's ranger parts, restyled
+    to the same art style, no held prop. None without the pack."""
+    mcof = cache_root() / 'mcof'
+    if not (mcof / 'pack.json').is_file():
+        return None
+    ref = json.loads(json.dumps(recipe))
+    ref['parts'] = outfit_recipe('explorer', style, 'third-person', REFERENCE_SEED, 'none', recipe['body'], mcof, reference=True)
+    ref['parts'] = [p for p in ref['parts'] if (p.get('name') or p['part']) not in ('hood', 'hat')]
+    ref['props'], ref['weapon'], ref['theme'] = [], 'none', 'reference'
+    ref['garment_textures'] = {k: str(mcof / f'T_Ranger_{n}.png') for k, n in (('base', 'BaseColor'), ('normal', 'Normal'), ('orm', 'ORM'))}
+    for k in ('features', 'signature', 'attempt', 'nearest'):
+        ref.pop(k, None)
+    return ref
+
+
+def dressed_build(recipe, check_files, check_clips, steps, reference=None):
     """The dressed body, built in Blender once per recipe and kept in the cache (<cache>/ubc-dressed/<hash>/): the
     FBX, the atlas, the props, the report (with the poke-through check on the clips given). None without Blender and
     cache."""
@@ -1849,6 +1929,8 @@ def dressed_build(recipe, check_files, check_clips, steps):
         h.update(f.name.encode('utf-8'))
         h.update(sha256(f).encode('utf-8'))
     h.update(','.join(sorted(check_clips)).encode('utf-8'))
+    if reference:
+        h.update(Path(reference).name.encode('utf-8'))
     folder = cache_root() / 'ubc-dressed' / h.hexdigest()[:16]
     stem = 'Dressed'
     if (folder / 'dress.json').is_file() and (folder / f'{stem}.fbx').is_file():
@@ -1870,6 +1952,8 @@ def dressed_build(recipe, check_files, check_clips, steps):
            str(work / 'dress.json'), '--preview', str(work / 'preview.png')]
     if check_files:
         cmd += ['--clips'] + [str(f) for f in check_files] + ['--check', ','.join(check_clips)]
+    if reference:
+        cmd += ['--reference', str(reference)]
     with open(work / 'dress.log', 'w', encoding='utf-8') as log:
         code = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT).returncode
     if code != 0 or not (work / 'dress.json').is_file():
@@ -1880,13 +1964,49 @@ def dressed_build(recipe, check_files, check_clips, steps):
         shutil.rmtree(folder)
     base = folder.parent
     olds = sorted((d for d in base.iterdir() if d.is_dir() and not d.name.endswith('.work')), key=lambda d: d.stat().st_mtime)
-    for old in olds[:-24]:      # keep the last few dozen outfits
-        shutil.rmtree(old)
+    for old in olds[:-24]:      # keep the last few dozen outfits (and the reference this one was compared with)
+        if not reference or old.name != Path(reference).name:
+            shutil.rmtree(old)
     work.rename(folder)
     got = json.loads((folder / 'dress.json').read_text(encoding='utf-8'))
     got['folder'] = str(folder)
     steps.add(f'blender: dress the body ({", ".join(got["parts"])}) and check it in {len(check_clips)} clips', time.time() - t)
     return got
+
+
+def dress_compared(recipe, style, check_files, check_clips, steps):
+    """The dressed body (dressed_build), its look compared with the pack outfit's on the same body (gate C31): the
+    reference is built first (cached), then this hero with --reference. The hero's report holds "look" and "compare"."""
+    ref = reference_recipe(recipe, style)
+    got_ref = dressed_build(ref, [], [], steps) if ref else None
+    return dressed_build(recipe, check_files, check_clips, steps, reference=got_ref['folder'] if got_ref else None)
+
+
+def look_row(got):
+    """The spec's record of gate C31: the scores, the reference's, the shares and the contact sheet."""
+    c = got.get('compare') or {}
+    return {'look': got.get('look', {}), 'lookReference': c.get('reference', {}), 'lookShare': c.get('share', {}),
+            'lookLimit': c.get('limit', 0.7), 'lookOk': bool(c.get('ok', False))} if c else {}
+
+
+def look_check(game, name):
+    """Gate C31 from the spec's outfit record: each look score (outline, detail, relief) at least 70 % of the pack
+    outfit's on the same body and pose. None when the character has no generated outfit compared."""
+    try:
+        o = json.loads((game / 'Assets' / 'Characters' / name / f'{name}.character.json').read_text(encoding='utf-8')).get('outfit') or {}
+    except (OSError, ValueError):
+        return None
+    if not o.get('lookShare'):
+        return None
+    sh = o['lookShare']
+    names = {'outline_cm': 'outline', 'detail_pct': 'detail', 'relief_deg': 'relief'}
+    value = ', '.join(f'{names.get(k, k)} {v * 100:.0f} %' for k, v in sh.items())
+    bad = [names.get(k, k) for k, v in sh.items() if v < o.get('lookLimit', 0.7)]
+    sheet = game / 'Logs' / 'characters' / f'{name}_compare.png'
+    return {'id': 'C31', 'name': 'outfit look against a pack outfit', 'ok': not bad, 'proposal': True,
+            'value': value + ' of the reference', 'threshold': f'>= {o.get("lookLimit", 0.7) * 100:.0f} % each',
+            'detail': (f'short on {", ".join(bad)}; ' if bad else '') + f'scores {o.get("look")} against {o.get("lookReference")}; '
+                      f'sheet {sheet}'}
 
 
 def lite_dressed(got, cls):
@@ -1981,11 +2101,16 @@ def cmd_dress(a):
     body = a.body or default_body(game, pack)
     style = game_style(game, a.style)
     recipe = dress_plan(game, a.name, a.genre, body, style, a.outfit, a.weapon, pick_body=not a.body)
-    got = dressed_build(recipe, [], [], steps)
+    got = dress_compared(recipe, style, [], [], steps)
     if got is None:
         die('Blender was not found (forge.py blender)', 2)
     out = _logs(game) / f'{a.name}_dress.png'
     shutil.copyfile(str(Path(got['folder']) / 'preview.png'), str(out))
+    if (Path(got['folder']) / 'compare.png').is_file():
+        shutil.copyfile(str(Path(got['folder']) / 'compare.png'), str(_logs(game) / f'{a.name}_compare.png'))
+        c = got['compare']
+        print(f'  look (gate C31): {got["look"]} against the pack outfit {c["reference"]}: shares {c["share"]} '
+              f'({"ok" if c["ok"] else "SHORT"}, limit {c["limit"] * 100:.0f} %); sheet {_logs(game) / (a.name + "_compare.png")}')
     print(f'{a.name}: {recipe["theme"]} on {body} (skin {recipe["skin"]}), art style {recipe["style"] or "none"}, seed {recipe["seed"]}')
     for p in recipe['parts']:
         print('  ' + p['part'] + ': ' + ', '.join(f'{k} {v}' for k, v in p.items() if k not in ('part', 'order')))
@@ -2223,7 +2348,7 @@ def cmd_add(a):
         t = time.time()
         check = sorted({(r['clip'], r['source']) for r in slots})
         check_files = sorted({str(game / src) for _c, src in check})
-        got = dressed_build(recipe, check_files, [c for c, _s in check], steps)
+        got = dress_compared(recipe, style, check_files, [c for c, _s in check], steps)
         if got is None:
             print('note: Blender was not found and this outfit is not cached: the character stays a bare body '
                   f'(python3 {KIT / "tools" / "forge.py"} blender says how to install it)')
@@ -2268,7 +2393,10 @@ def cmd_add(a):
                       'insideShare': dfm.get('pen_share', -1.0), 'pokeLayersCm': poke.get('layers_worst', -1.0),
                       'pokeClips': sorted(poke.get('clips', {})), 'pokeRegions': [f'{k} {v}' for k, v in sorted(poke.get('body_cm', {}).items())],
                       'triangles': got.get('tris_total', 0)}
+            outfit.update(look_row(got))
             shutil.copyfile(str(Path(got['folder']) / 'preview.png'), str(_logs(game) / f'{a.name}_dress.png'))
+            if (Path(got['folder']) / 'compare.png').is_file():
+                shutil.copyfile(str(Path(got['folder']) / 'compare.png'), str(_logs(game) / f'{a.name}_compare.png'))
             print(f'  dressed: {got["tris_total"]} triangles, bare skin {got.get("skin_left", 0) * 100:.0f} % of the body; '
                   f'in {len(poke.get("clips", {}))} clips: body through cloth {poke.get("body_worst", 0):.2f} cm, cloth '
                   f'through cloth {poke.get("layers_worst", 0):.2f} cm, follows its body to {dfm.get("drift", 0):.2f} cm, '
