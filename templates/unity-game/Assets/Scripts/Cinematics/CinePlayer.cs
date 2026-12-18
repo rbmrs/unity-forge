@@ -6,8 +6,11 @@
 //   -cinematic <name> -cine-out <dir> [-cine-fps 30] [-cine-width 1920] [-cine-height 1080] [-cine-subject <object>]
 //   [-cine-warmup 15] -mute
 // Time.captureFramerate = fps, so game time moves exactly 1/fps per rendered frame however long a frame takes to render
-// and save: the video plays at the game's own speed. The main camera renders into a width x height RenderTexture for
-// the capture, so the frame size never depends on the window or a Retina screen; screen-space UI (Canvases) is hidden.
+// and save: the video plays at the game's own speed. The main camera is rendered by hand (Camera.Render) into a
+// width x height RenderTexture at the end of each frame and read back, so the frame size never depends on the window
+// or a Retina screen, and the capture also runs in -batchmode with graphics (no window: a batchmode player renders no
+// camera by itself, and a windowed player stalls in its Metal present while the Mac's screen is locked).
+// Screen-space UI (Canvases) is hidden: the capture holds the camera's picture only.
 // The subject is -cine-subject, else the object tagged Player, else the one named Player. The other Cinemachine cameras
 // are off while the shots play; the brain cuts between shots (no blend). Silent unless -sound.
 // Output: <dir>/frames/00000.png ..., <dir>/framelog.json; one "[cine]" line per step in the player log; the player
@@ -34,7 +37,8 @@ namespace __PROJECT__.Cinematics
         List<CineShot> shots;
         readonly List<FrameLog.Shot> logShots = new List<FrameLog.Shot>();
         readonly List<Behaviour> disabled = new List<Behaviour>();
-        bool done;
+        bool done, started;
+        int settled;
 
         public static CinePlayer Instance { get; private set; }
         /// <summary>A capture is running: game code can skip what a cinematic should not show.</summary>
@@ -51,7 +55,9 @@ namespace __PROJECT__.Cinematics
                 Debug.Log("[cine] a release build ignores -cinematic (development builds only)");
                 return;
             }
-            var p = new GameObject("CinePlayer").AddComponent<CinePlayer>();
+            var go = new GameObject("CinePlayer");
+            DontDestroyOnLoad(go);   // a scenario may load its scene again right after the first one
+            var p = go.AddComponent<CinePlayer>();
             p.cineName = name;
             p.outDir = Arg(args, "-cine-out") ?? Path.Combine(Application.persistentDataPath, "cine", name);
             p.subjectName = Arg(args, "-cine-subject");
@@ -74,10 +80,22 @@ namespace __PROJECT__.Cinematics
 
         void Start() => StartCoroutine(Run());
 
+        void OnEnable() => SceneManager.sceneLoaded += Loaded;
+
+        void OnDisable() => SceneManager.sceneLoaded -= Loaded;
+
+        void Loaded(Scene scene, LoadSceneMode mode)
+        {
+            if (!started) settled = 0;   // the warm-up counts from the last scene load
+            else if (!done) Debug.LogWarning($"[cine] scene {scene.name} loaded during the capture: the shots lose their subject");
+        }
+
         IEnumerator Run()
         {
             Time.captureFramerate = fps;
-            for (var i = 0; i < warmup; i++) yield return null;   // the scene settles (the game's own Start, the first pose)
+            // the scene settles (the game's own Start, the first pose, a scenario's own scene load)
+            for (settled = 0; settled < warmup; settled++) yield return null;
+            started = true;
 
             cam = Camera.main;
             if (cam == null) { Fail("no Main Camera (a Camera tagged MainCamera)"); yield break; }
@@ -93,10 +111,8 @@ namespace __PROJECT__.Cinematics
             target.Height = HeightOf(subject);
             target.Snap();
 
-            shots = CineShots.Build(cineName, target, cam);
-            if (shots == null) { Fail($"unknown cinematic '{cineName}' (known: {string.Join(", ", CineShots.Names)})"); yield break; }
-
-            // only the cinematic's cameras, no screen-space UI
+            // only the cinematic's cameras, no screen-space UI (before the rigs exist: GetComponentsInChildren on an
+            // inactive root still returns the root's own components)
             foreach (var root in SceneManager.GetActiveScene().GetRootGameObjects())
             {
                 foreach (var c in root.GetComponentsInChildren<CinemachineVirtualCameraBase>())
@@ -104,6 +120,9 @@ namespace __PROJECT__.Cinematics
                 foreach (var c in root.GetComponentsInChildren<Canvas>())
                     if (c.enabled && c.isRootCanvas && c.renderMode != RenderMode.WorldSpace) { c.enabled = false; disabled.Add(c); }
             }
+
+            shots = CineShots.Build(cineName, target, cam);
+            if (shots == null) { Fail($"unknown cinematic '{cineName}' (known: {string.Join(", ", CineShots.Names)})"); yield break; }
 
             var frames = Path.Combine(outDir, "frames");
             Directory.CreateDirectory(frames);
@@ -113,6 +132,7 @@ namespace __PROJECT__.Cinematics
             readback = new Texture2D(width, height, TextureFormat.RGB24, false);
             cam.targetTexture = rt;
             cam.aspect = width / (float)height;
+            cam.enabled = false;   // rendered by hand at the end of each frame (Grab): the same in a window and in -batchmode
             log = new FrameLog(cam, subject);
             var total = 0;
             foreach (var s in shots)
@@ -137,6 +157,8 @@ namespace __PROJECT__.Cinematics
                     yield return eof;        // the frame has rendered into rt
                     Grab(Path.Combine(frames, frame.ToString("00000", CultureInfo.InvariantCulture) + ".png"));
                     log.Sample(frame, Time.time);
+                    if (k == 0)
+                        Debug.Log($"[cine] shot {s.Name} ({s.Type}) frames {frame}-{frame + s.Frames - 1}: live {brain.ActiveVirtualCamera?.Name ?? "none"}");
                     frame++;
                     yield return null;
                 }
@@ -146,6 +168,7 @@ namespace __PROJECT__.Cinematics
 
         void Grab(string path)
         {
+            cam.Render();
             var was = RenderTexture.active;
             RenderTexture.active = rt;
             readback.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
@@ -193,6 +216,7 @@ namespace __PROJECT__.Cinematics
             done = true;
             cam.targetTexture = null;
             cam.ResetAspect();
+            cam.enabled = true;
             foreach (var s in shots) if (s.Rig != null) s.Rig.SetActive(false);
             foreach (var b in disabled) if (b != null) b.enabled = true;
             Save(true);
