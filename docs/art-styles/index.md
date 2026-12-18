@@ -2,6 +2,8 @@
 
 100 art style guides for game production. Pick one style at the start of a game, at random or the one closest to the game's genre, and follow it for all art, lighting, post-processing and UI. One file per style, `NNN-slug.md`; machine-readable summary in `styles.json`.
 
+Each guide also has a **render family** (`render_family` in `styles.json`): the URP render pack that draws its look in Unity (shaders, style pass, Volume, lighting), see [render-packs.md](render-packs.md). The families below are art-history groups, not render families.
+
 ## Families
 
 | Family | Count |

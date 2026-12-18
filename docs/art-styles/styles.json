@@ -64,6 +64,44 @@
       "009",
       "004",
       "010"
+    ],
+    "render_family": "ink",
+    "render": {
+      "surface": {
+        "bands": 3,
+        "band_noise": 0.1,
+        "shadow_color": "#6b4f8a"
+      },
+      "post": {
+        "enabled": true,
+        "stage": "before_post",
+        "outline": 4.0,
+        "outline_color": "#17110f",
+        "wobble": 1.0,
+        "halftone": 0,
+        "hatch": 0.7,
+        "hatch_color": "#17110f",
+        "paper": 0.1
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "vignette": 0.2,
+        "grain": 0.1
+      },
+      "lighting": {
+        "sun_color": "#f2e2c0",
+        "sun_pitch": 30,
+        "shadows": "hard",
+        "fog": 0.008,
+        "fog_color": "#e8c27a",
+        "background": "sky"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "line width varying along each stroke (2-6 px), heavier on silhouettes than creases",
+      "cross-hatch layer in full shadow separate from single hatch in half tone",
+      "linear fog (only exp2)"
     ]
   },
   {
@@ -132,6 +170,30 @@
       "003",
       "018",
       "014"
+    ],
+    "render_family": "stylised",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "band_soft": 0.05,
+        "shadow_color": "#6f7fa8",
+        "shadow_floor": 0.5,
+        "rim": 0.5
+      },
+      "volume": {
+        "bloom": 0.3,
+        "bloom_threshold": 1.2
+      },
+      "lighting": {
+        "ambient": "trilight",
+        "fog": 0.01,
+        "fog_color": "#bfe3f2"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "thin soft dark inverted-hull rim on characters and small props only (per-object outline)",
+      "stepped specular band only on metal and hair (per-material specular)"
     ]
   },
   {
@@ -199,6 +261,27 @@
       "002",
       "067",
       "015"
+    ],
+    "render_family": "toon",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "band_soft": 0.0,
+        "spec": 0,
+        "rim": 0,
+        "texture": 0
+      },
+      "post": {
+        "enabled": false
+      },
+      "lighting": {
+        "shadows": "hard",
+        "fog": 0
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "per-material shade colour derived by lowering value and raising saturation (one global shadow tint only)"
     ]
   },
   {
@@ -267,6 +350,37 @@
       "001",
       "015",
       "008"
+    ],
+    "render_family": "toon",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "band_soft": 0.0,
+        "shadow_color": "#ffffff",
+        "spec": 0,
+        "rim": 0,
+        "palette_snap": 1
+      },
+      "post": {
+        "enabled": true,
+        "outline": 3.5,
+        "outline_color": "#101014",
+        "outline_fade": 0
+      },
+      "volume": {
+        "tonemapping": "None",
+        "saturation": 15
+      },
+      "lighting": {
+        "shadows": "none",
+        "ambient": "flat",
+        "ambient_sky": "#ffffff",
+        "fog": 0
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "light direction mixed with the camera up-right vector so shading looks fixed to the model"
     ]
   },
   {
@@ -327,6 +441,35 @@
       "013",
       "023",
       "048"
+    ],
+    "render_family": "stylised",
+    "render": {
+      "surface": {
+        "wrap": 1.0,
+        "shadow_color": "#5885a2",
+        "shadow_floor": 0.4,
+        "spec_size": 0.7,
+        "rim": 0.7
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "saturation": 0,
+        "contrast": 10,
+        "bloom": 0,
+        "vignette": 0.2
+      },
+      "lighting": {
+        "shadows": "soft",
+        "ambient": "trilight",
+        "fog": 0.004,
+        "fog_color": "#c5b9a0"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "three-stop diffuse ramp (cool shadow, red-brown terminator, warm light) per material family",
+      "rim masked to both sides away from the key light",
+      "SSAO"
     ]
   },
   {
@@ -395,6 +538,36 @@
       "013",
       "052",
       "004"
+    ],
+    "render_family": "stylised",
+    "render": {
+      "volume": {
+        "tonemapping": "Neutral",
+        "bloom": 0.3,
+        "bloom_threshold": 1.1,
+        "saturation": 20,
+        "grain": 0,
+        "vignette": 0
+      },
+      "lighting": {
+        "shadows": "soft",
+        "fog": 0
+      },
+      "surface": {
+        "spec": 1.0,
+        "spec_size": 0.2,
+        "rim": 0.3,
+        "shadow_color": "#5040d0",
+        "wrap": 0.5,
+        "shadow_floor": 0.15
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "runtime world-space splat mask selecting ink colour, 0.95 smoothness and a raised-edge height normal",
+      "glitter flecks from thresholded view-dependent noise into emission",
+      "box-projected reflection probes",
+      "SSAO"
     ]
   },
   {
@@ -470,6 +643,39 @@
       "011",
       "081",
       "022"
+    ],
+    "render_family": "toon",
+    "render": {
+      "surface": {
+        "unlit": 1,
+        "bands": 0,
+        "spec": 0,
+        "rim": 0,
+        "texture": 0
+      },
+      "post": {
+        "enabled": true,
+        "outline": 5.0,
+        "outline_color": "#1a1612",
+        "outline_fade": 0
+      },
+      "volume": {
+        "saturation": -30,
+        "color_filter": "#f1e3c2",
+        "grain": 0.7,
+        "vignette": 0.35,
+        "chromatic": 0.1
+      },
+      "lighting": {
+        "shadows": "none",
+        "ambient": "flat",
+        "fog": 0
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "animated film damage pass: dust specks, vertical scratches, exposure flicker at 12 fps, 1-2 px gate weave",
+      "slight full-frame soft blur"
     ]
   },
   {
@@ -536,6 +742,43 @@
       "069",
       "010",
       "080"
+    ],
+    "render_family": "ink",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "band_soft": 0.0,
+        "shadow_color": "#0d0d0d",
+        "shadow_floor": 0.0
+      },
+      "post": {
+        "enabled": true,
+        "stage": "before_post",
+        "outline": 3.0,
+        "outline_color": "#0d0d0d",
+        "outline_mode": "invert",
+        "posterise": 3,
+        "palette": "nearest",
+        "halftone": 0.6,
+        "halftone_color": "#8c000a",
+        "paper": 0
+      },
+      "volume": {
+        "tonemapping": "None",
+        "contrast": 30
+      },
+      "lighting": {
+        "shadows": "hard",
+        "ambient_sky": "#0d0d0d",
+        "fog": 0,
+        "background": "color",
+        "background_color": "#e60012"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "per-material shadow colour (solid black or deep red #8c000a)",
+      "halftone dots only in red lit areas with radius driven by NdotL"
     ]
   },
   {
@@ -604,6 +847,48 @@
       "081",
       "001",
       "017"
+    ],
+    "render_family": "ink",
+    "render": {
+      "surface": {
+        "bands": 3,
+        "shadow_color": "#7b3fe4",
+        "rim": 0.6,
+        "rim_color": "#25c4f2",
+        "shadow_floor": 0.35
+      },
+      "post": {
+        "enabled": true,
+        "outline": 2.5,
+        "outline_normal": 0.3,
+        "outline_fade": 0.5,
+        "halftone": 0.8,
+        "halftone_angle": 45,
+        "hatch": 0.6,
+        "hatch_color": "#1b1b3a"
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "bloom": 0.8,
+        "chromatic": 0.3,
+        "hdr": true
+      },
+      "lighting": {
+        "sun_color": "#ffd1e6",
+        "shadows": "hard",
+        "ambient": "flat",
+        "ambient_sky": "#1b1b3a",
+        "fog": 0,
+        "sun_intensity": 1.15,
+        "background_color": "#1b1b3a"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "halftone dots in the midtone band and hatch lines in the shadow band (zone-specific marks)",
+      "second dot screen in the rim colour",
+      "bloom rendered as a dot pattern",
+      "red/blue channel misregistration growing from a gameplay focus point"
     ]
   },
   {
@@ -679,6 +964,39 @@
       "069",
       "008",
       "001"
+    ],
+    "render_family": "ink",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "band_soft": 0.0,
+        "band_noise": 0.2,
+        "shadow_color": "#0b0b0c",
+        "shadow_floor": 0.0,
+        "facet": 1,
+        "texture": 0
+      },
+      "post": {
+        "enabled": true,
+        "outline": 3.0,
+        "outline_color": "#0b0b0c",
+        "halftone": 0,
+        "paper": 0.1,
+        "paper_color": "#d9d2c0"
+      },
+      "lighting": {
+        "shadows": "hard",
+        "shadow_strength": 1.0,
+        "ambient_sky": "#000000",
+        "fog": 0,
+        "background": "color",
+        "background_color": "#0b0b0c"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "band threshold raised so 40-60% of each form is black",
+      "blocky world-space cell noise for a jagged, designed shadow edge"
     ]
   },
   {
@@ -748,6 +1066,34 @@
       "012",
       "081",
       "082"
+    ],
+    "render_family": "toon",
+    "render": {
+      "surface": {
+        "unlit": 1,
+        "bands": 0,
+        "spec": 0,
+        "rim": 0,
+        "texture": 0,
+        "palette_snap": 1
+      },
+      "post": {
+        "enabled": true,
+        "outline": 2.0,
+        "outline_color": "#1a1a1a",
+        "outline_fade": 0
+      },
+      "lighting": {
+        "shadows": "none",
+        "ambient": "flat",
+        "fog": 0,
+        "background": "color",
+        "background_color": "#f4efe1"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "material-ID buffer so inner edges between flat colours get a line"
     ]
   },
   {
@@ -824,6 +1170,38 @@
       "011",
       "025",
       "061"
+    ],
+    "render_family": "toon",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "band_soft": 0.0,
+        "spec": 0,
+        "rim": 0
+      },
+      "post": {
+        "enabled": true,
+        "outline": 1.25,
+        "outline_color": "#2b2623",
+        "outline_normal": 0.5,
+        "outline_fade": 0.6
+      },
+      "volume": {
+        "msaa": 8
+      },
+      "lighting": {
+        "sun_pitch": 65,
+        "shadows": "hard",
+        "ambient": "flat",
+        "fog": 0.006,
+        "fog_color": "#f6f1e7",
+        "background": "color",
+        "background_color": "#f6f1e7"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "sparse contour-stroke texture along height UVs faded by world-space noise"
     ]
   },
   {
@@ -900,6 +1278,36 @@
       "005",
       "023",
       "006"
+    ],
+    "render_family": "stylised",
+    "render": {
+      "surface": {
+        "rim": 0.5,
+        "emission_boost": 3.0
+      },
+      "volume": {
+        "bloom": 0.6,
+        "bloom_threshold": 1.0,
+        "split_shadows": "#2d9cdb",
+        "split_highlights": "#ffd66b",
+        "saturation": 10,
+        "grain": 0,
+        "vignette": 0
+      },
+      "lighting": {
+        "shadows": "soft",
+        "ambient": "trilight",
+        "ambient_intensity": 1.3,
+        "fog": 0.003,
+        "fog_color": "#f2f2f2"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "full metallic/smoothness PBR response combined with a Fresnel rim in one shader",
+      "baked coloured bounce fill (APV, lightmaps, accent area lights)",
+      "box-projected reflection probes",
+      "SSAO"
     ]
   },
   {
@@ -977,6 +1385,37 @@
       "016",
       "018",
       "002"
+    ],
+    "render_family": "toon",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "band_soft": 0.0,
+        "shadow_color": "#d9b382",
+        "spec": 0,
+        "rim": 0
+      },
+      "post": {
+        "enabled": true,
+        "outline": 1.5,
+        "outline_color": "#5a4636"
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "temperature": 8
+      },
+      "lighting": {
+        "sun_pitch": 65,
+        "shadows": "soft",
+        "fog": 0
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "per-object shader split: flat two-band characters vs painted, lightmapped, unbanded backdrops",
+      "outline on characters and moving props only",
+      "scrolling leaf-shadow light cookie on the sun",
+      "baked lightmaps and APV bounce"
     ]
   },
   {
@@ -1045,6 +1484,37 @@
       "018",
       "004",
       "019"
+    ],
+    "render_family": "toon",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "band_soft": 0.0
+      },
+      "post": {
+        "enabled": true,
+        "outline": 2.5,
+        "outline_color": "#141414"
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "bloom": 1.0,
+        "bloom_threshold": 1.2,
+        "hdr": true
+      },
+      "lighting": {
+        "shadows": "hard",
+        "ambient": "flat",
+        "fog": 0
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "per-character light direction",
+      "per-vertex shadow bias for art-directed shadow shapes",
+      "per-material hue-shifted saturated shade colour",
+      "outline width tapered by a vertex colour channel",
+      "no received shadow on character bodies"
     ]
   },
   {
@@ -1121,6 +1591,35 @@
       "014",
       "017",
       "018"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "tonemapping": "ACES",
+        "bloom": 0.8,
+        "bloom_threshold": 0.9,
+        "bloom_scatter": 0.85,
+        "bloom_tint": "#fbcfe8",
+        "chromatic": 0.1,
+        "split_shadows": "#1e3a8a",
+        "split_highlights": "#fde68a",
+        "hdr": true
+      },
+      "lighting": {
+        "sun_color": "#fde68a",
+        "sun_pitch": 10,
+        "shadows": "soft",
+        "ambient": "skybox",
+        "fog_color": "#fbcfe8"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "per-object cel shader for characters (two bands, sky-tinted rim, thin hull line) over URP Lit scenery",
+      "screen-space lens flare streaks",
+      "baked APV bounce colour",
+      "low box-projected reflection probes over wet ground",
+      "SSAO"
     ]
   },
   {
@@ -1190,6 +1689,42 @@
       "089",
       "009",
       "016"
+    ],
+    "render_family": "neon",
+    "render": {
+      "surface": {
+        "bands": 3,
+        "band_soft": 0.0,
+        "spec": 0,
+        "edge_glow": 2.5,
+        "rim": 0.6,
+        "rim_color": "#1b998b",
+        "edge_glow_color": "#3a86ff"
+      },
+      "post": {
+        "enabled": true,
+        "stage": "before_post",
+        "outline": 1.5,
+        "outline_color": "#0a0a14"
+      },
+      "volume": {
+        "bloom_threshold": 1.0,
+        "bloom_scatter": 0.6,
+        "chromatic": 0,
+        "grain": 0.15,
+        "contrast": 10
+      },
+      "lighting": {
+        "ambient": "flat",
+        "ambient_sky": "#0a0a14",
+        "fog_color": "#2e294e",
+        "background_color": "#0a0a14"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "bands quantised per additional light colour (lit only by many point/spot lights, no sun)",
+      "rim coloured by the brightest additional light"
     ]
   },
   {
@@ -1259,6 +1794,46 @@
       "002",
       "015",
       "014"
+    ],
+    "render_family": "toon",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "band_soft": 0.1,
+        "shadow_color": "#aa96da",
+        "rim": 0.4
+      },
+      "post": {
+        "enabled": true,
+        "outline": 1.5,
+        "outline_color": "#4d5b8c"
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "bloom": 0.3,
+        "bloom_threshold": 0.9,
+        "bloom_scatter": 0.85,
+        "split_shadows": "#aa96da",
+        "hdr": true
+      },
+      "lighting": {
+        "shadows": "soft",
+        "ambient": "trilight",
+        "ambient_sky": "#a8d8ea",
+        "ambient_intensity": 1.2,
+        "fog": 0.004,
+        "fog_color": "#a8d8ea",
+        "background": "sky"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "outline colour derived per material (base darkened and saturated)",
+      "outline off on terrain (per-object outline)",
+      "face shadow threshold map",
+      "matcap-like metal highlight stripe",
+      "depth-offset screen-space rim",
+      "lift-gamma-gain black lift"
     ]
   },
   {
@@ -1328,6 +1903,37 @@
       "015",
       "011",
       "098"
+    ],
+    "render_family": "toon",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "band_soft": 0.0,
+        "spec": 1.0,
+        "spec_size": 0.05
+      },
+      "post": {
+        "enabled": true,
+        "outline_color": "#111111",
+        "outline_fade": 0
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "bloom": 1.0,
+        "bloom_threshold": 1.2,
+        "hdr": true,
+        "grain": 0,
+        "vignette": 0
+      },
+      "lighting": {
+        "shadows": "hard",
+        "ambient": "flat",
+        "fog": 0
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "highlight streak masked to chamfered edges by baked curvature and animated along them"
     ]
   },
   {
@@ -1395,6 +2001,45 @@
       "041",
       "072",
       "073"
+    ],
+    "render_family": "ink",
+    "render": {
+      "surface": {
+        "bands": 4,
+        "band_soft": 0.0,
+        "mono": 1,
+        "shadow_floor": 0.0,
+        "spec": 0.5,
+        "texture": 0
+      },
+      "post": {
+        "enabled": true,
+        "outline_color": "#000000",
+        "halftone": 1.0,
+        "halftone_pitch": 6,
+        "halftone_angle": 45,
+        "halftone_color": "#000000",
+        "threshold": 1,
+        "paper": 0,
+        "threshold_level": 0.2
+      },
+      "volume": {
+        "tonemapping": "None",
+        "hdr": false
+      },
+      "lighting": {
+        "shadows": "hard",
+        "ambient_sky": "#000000",
+        "fog": 0,
+        "background": "color",
+        "background_color": "#ffffff"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "screentone at 2-3 fixed dot densities with fixed radius per tone band",
+      "pen line width varied by vertex colour and view angle",
+      "pen hatching instead of dots on rough materials (per material)"
     ]
   },
   {
@@ -1457,6 +2102,39 @@
       "024",
       "026",
       "060"
+    ],
+    "render_family": "painterly",
+    "render": {
+      "surface": {
+        "bands": 4,
+        "band_soft": 0.1,
+        "band_noise": 0.2,
+        "spec": 0
+      },
+      "post": {
+        "enabled": true,
+        "kuwahara": 4,
+        "paper": 0,
+        "edge_darken": 0,
+        "strokes": 0.9,
+        "stroke_pitch": 16,
+        "stroke_length": 1.8
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "bloom": 0.3,
+        "bloom_threshold": 1.0,
+        "vignette": 0.2
+      },
+      "lighting": {
+        "shadows": "soft"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "per-room global hue for shadow steps, fog and colour filter",
+      "baked APV room-hue fill",
+      "SSAO"
     ]
   },
   {
@@ -1526,6 +2204,44 @@
       "082",
       "025",
       "007"
+    ],
+    "render_family": "ink",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "band_soft": 0.2,
+        "shadow_floor": 0.7,
+        "noise": 0.2,
+        "texture": 0
+      },
+      "post": {
+        "enabled": true,
+        "stage": "before_post",
+        "outline_color": "#1c1a17",
+        "wobble": 1.0,
+        "halftone": 0,
+        "paper": 0.3,
+        "paper_color": "#f3ead7",
+        "edge_darken": 0.3
+      },
+      "volume": {
+        "tonemapping": "None",
+        "vignette": 0.15
+      },
+      "lighting": {
+        "shadows": "none",
+        "ambient": "flat",
+        "fog": 0.006,
+        "fog_color": "#f3ead7",
+        "background": "color",
+        "background_color": "#f3ead7"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "calligraphic line width (thick mid-stroke, thin dry ends) with dry-brush breaks",
+      "ink-bleed blur of the line mask",
+      "objects alpha-fading into the paper at low coverage"
     ]
   },
   {
@@ -1602,6 +2318,32 @@
       "013",
       "005",
       "024"
+    ],
+    "render_family": "stylised",
+    "render": {
+      "surface": {
+        "wrap": 1.0,
+        "shadow_floor": 0.6,
+        "spec": 0
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "bloom": 0.3,
+        "bloom_threshold": 1.0,
+        "saturation": 10
+      },
+      "lighting": {
+        "sun_intensity": 1.2,
+        "shadows": "soft",
+        "shadow_strength": 0.55,
+        "ambient": "trilight",
+        "fog": 0.008,
+        "fog_color": "#3b5fa8"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "linear fog (only exp2)"
     ]
   },
   {
@@ -1671,6 +2413,46 @@
       "021",
       "028",
       "026"
+    ],
+    "render_family": "painterly",
+    "render": {
+      "surface": {
+        "bands": 5,
+        "band_soft": 0.08,
+        "band_noise": 0.25,
+        "shadow_color": "#1f2a44",
+        "spec": 0.5,
+        "rim": 0.6,
+        "rim_hard": 1
+      },
+      "post": {
+        "enabled": true,
+        "kuwahara": 5,
+        "paper": 0
+      },
+      "volume": {
+        "tonemapping": "ACES",
+        "bloom": 0.3,
+        "grain": 0.15,
+        "dof": "bokeh",
+        "split_shadows": "#3e8e8c",
+        "split_highlights": "#c2553f"
+      },
+      "lighting": {
+        "sun_color": "#e3a857",
+        "ambient": "flat",
+        "ambient_sky": "#1f2a44",
+        "fog": 0.01,
+        "fog_color": "#1f2a44"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "Kuwahara masked by depth so near characters keep detail",
+      "specular drawn as stroke-masked brush dabs",
+      "tone planes coloured from a teal-to-gold ramp",
+      "band boundaries offset by a UV-aligned stroke texture",
+      "SSAO"
     ]
   },
   {
@@ -1738,6 +2520,41 @@
       "022",
       "012",
       "060"
+    ],
+    "render_family": "painterly",
+    "render": {
+      "surface": {
+        "unlit": 1,
+        "bands": 0,
+        "spec": 0,
+        "texture": 0
+      },
+      "post": {
+        "enabled": true,
+        "kuwahara": 0,
+        "paper": 0.3,
+        "paper_color": "#f4efe9",
+        "edge_darken": 0.5,
+        "wobble": 1.5,
+        "strokes": 0
+      },
+      "volume": {
+        "tonemapping": "None",
+        "vignette": 0
+      },
+      "lighting": {
+        "shadows": "none",
+        "fog": 0.01,
+        "fog_color": "#f4efe9",
+        "background": "color",
+        "background_color": "#f4efe9"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "per-layer paleness toward paper colour (fog by depth approximates)",
+      "global hue-reveal radius (colour outside replaced by grey-white)",
+      "watercolour soft blooms/backruns"
     ]
   },
   {
@@ -1806,6 +2623,37 @@
       "021",
       "095",
       "029"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "surface": {
+        "smoothness": 0.45,
+        "normal_scale": 0.5
+      },
+      "post": {
+        "enabled": true,
+        "stage": "before_post",
+        "kuwahara": 2
+      },
+      "volume": {
+        "saturation": -20,
+        "contrast": 0,
+        "temperature": -10,
+        "color_filter": "#e4ebf2",
+        "bloom": 0.1,
+        "grain": 0
+      },
+      "lighting": {
+        "sun_color": "#e9ecee",
+        "sun_intensity": 0.8,
+        "fog": 0.008,
+        "fog_color": "#9aa6b0"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "SSAO with a soft wide radius",
+      "baked indirect light (lightmaps, adaptive probe volumes) carrying most of the lighting"
     ]
   },
   {
@@ -1874,6 +2722,35 @@
       "093",
       "070",
       "023"
+    ],
+    "render_family": "neon",
+    "render": {
+      "surface": {
+        "spec": 0.15,
+        "spec_size": 0.5,
+        "edge_glow": 3.5,
+        "edge_glow_color": "#5fa8d3"
+      },
+      "volume": {
+        "bloom_threshold": 0.8,
+        "bloom": 2.0,
+        "bloom_scatter": 0.85,
+        "chromatic": 0,
+        "vignette": 0.4,
+        "saturation": 10,
+        "split_shadows": "#1b4965",
+        "dof": "bokeh"
+      },
+      "lighting": {
+        "sun_color": "#5fa8d3",
+        "ambient_sky": "#0d1b2a",
+        "fog_color": "#1b4965",
+        "background_color": "#0d1b2a"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "per-object material overrides: unlit near-black foreground silhouettes and a Fresnel-glow hero only"
     ]
   },
   {
@@ -1935,6 +2812,41 @@
       "076",
       "075",
       "024"
+    ],
+    "render_family": "painterly",
+    "render": {
+      "surface": {
+        "bands": 6,
+        "band_soft": 0.05,
+        "band_noise": 0.3,
+        "shadow_color": "#5d7a6a",
+        "shadow_floor": 0.5
+      },
+      "post": {
+        "enabled": true,
+        "kuwahara": 5,
+        "paper": 0.15,
+        "paper_color": "#b9b3a0"
+      },
+      "volume": {
+        "saturation": -10,
+        "bloom": 0
+      },
+      "lighting": {
+        "sun_intensity": 0.7,
+        "shadow_strength": 0.4,
+        "ambient_sky": "#b9b3a0",
+        "ambient_equator": "#5d7a6a",
+        "ambient_ground": "#3a4a4f",
+        "ambient_intensity": 1.3,
+        "fog": 0.01,
+        "fog_color": "#b9b3a0"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "per-cell (Voronoi, stroke-sized) random tone offset before quantising; band_noise is only a low-frequency edge shift",
+      "warm-to-cool hue shift at every tone step (only one shadow tint)"
     ]
   },
   {
@@ -2010,6 +2922,32 @@
       "031",
       "092",
       "085"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "exposure": -1.0,
+        "grain": 0.4,
+        "vignette": 0.4,
+        "chromatic": 0.1
+      },
+      "lighting": {
+        "sun_intensity": 0.3,
+        "shadows": "hard",
+        "ambient": "flat",
+        "ambient_sky": "#2a2622",
+        "ambient_intensity": 0.3,
+        "fog": 0.01,
+        "fog_color": "#0b0c0d",
+        "background": "color",
+        "background_color": "#0b0c0d"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "high-intensity SSAO",
+      "a narrow spot-light key (flashlight with cookie, hard shadows); the preset has only a directional sun",
+      "motion blur"
     ]
   },
   {
@@ -2079,6 +3017,31 @@
       "031",
       "097",
       "032"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "surface": {
+        "normal_scale": 1.4
+      },
+      "volume": {
+        "saturation": -60,
+        "contrast": 35
+      },
+      "lighting": {
+        "sun_pitch": 20,
+        "shadows": "hard",
+        "ambient_sky": "#8f8a7a",
+        "ambient_equator": "#6e6a5e",
+        "ambient_ground": "#3b3a36",
+        "fog_color": "#6e6a5e"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "unsharp-mask sharpening pass after post",
+      "Shadows Midtones Highlights shadow crush",
+      "strong SSAO",
+      "motion blur"
     ]
   },
   {
@@ -2155,6 +3118,32 @@
       "029",
       "030",
       "094"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "saturation": -25,
+        "temperature": -15,
+        "split_shadows": "#1f2a33",
+        "grain": 0.1,
+        "vignette": 0.35
+      },
+      "lighting": {
+        "sun_color": "#a8b4c4",
+        "sun_intensity": 0.5,
+        "ambient": "flat",
+        "ambient_sky": "#1f2a33",
+        "fog": 0.04,
+        "fog_color": "#1f2a33",
+        "background": "color",
+        "background_color": "#0e1116"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "hue-selective desaturation that protects the blood-red accent",
+      "layered depth-faded scrolling fog cards",
+      "SSAO"
     ]
   },
   {
@@ -2232,6 +3221,26 @@
       "033",
       "030",
       "075"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "saturation": 0,
+        "temperature": 5,
+        "dof": "bokeh",
+        "dof_focus": 100
+      },
+      "lighting": {
+        "sun_color": "#ffdbba",
+        "sun_pitch": 18,
+        "ambient": "skybox",
+        "fog_color": "#9db4c8"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "sun lens flare (SRP)",
+      "moderate SSAO"
     ]
   },
   {
@@ -2301,6 +3310,31 @@
       "032",
       "060",
       "061"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "split_shadows": "#1f6f8b",
+        "split_highlights": "#e07b1a",
+        "split_balance": -20,
+        "saturation": 30,
+        "contrast": 25,
+        "vignette": 0.15
+      },
+      "lighting": {
+        "sun_pitch": 68,
+        "sun_intensity": 2.4,
+        "shadows": "hard",
+        "ambient": "skybox",
+        "fog_color": "#f2b04a"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "channel mixer / generated colour LUT grade",
+      "light sharpening pass after post",
+      "linear (not exp2) fog",
+      "motion blur"
     ]
   },
   {
@@ -2377,6 +3411,35 @@
       "099",
       "057",
       "059"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "surface": {
+        "smoothness": 0.2,
+        "normal_scale": 0.5,
+        "palette_snap": 1
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "temperature": 10,
+        "saturation": -5,
+        "contrast": 0,
+        "vignette": 0.2,
+        "bloom": 0,
+        "grain": 0
+      },
+      "lighting": {
+        "sun_intensity": 0.8,
+        "shadow_strength": 0.4,
+        "ambient_intensity": 1.3,
+        "fog": 0
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "per-category palette tint table (palette_snap is nearest-colour only)",
+      "optional 4:3 letterbox",
+      "low-intensity SSAO"
     ]
   },
   {
@@ -2446,6 +3509,33 @@
       "063",
       "091",
       "097"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "surface": {
+        "smoothness": 0.3,
+        "normal_scale": 0.3
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "exposure": 0.85,
+        "bloom": 0.6,
+        "bloom_threshold": 1.0,
+        "bloom_scatter": 0.85,
+        "split_shadows": "#a9c4e8",
+        "grain": 0,
+        "vignette": 0
+      },
+      "lighting": {
+        "sun_intensity": 2.5,
+        "ambient": "skybox",
+        "fog": 0
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "baked GI colour bleeding from saturated accents onto white surfaces (lightmap albedo boost, several bounces)",
+      "low-intensity SSAO"
     ]
   },
   {
@@ -2522,6 +3612,32 @@
       "037",
       "046",
       "043"
+    ],
+    "render_family": "retro",
+    "render": {
+      "surface": {
+        "snap": 240,
+        "affine": 1
+      },
+      "post": {
+        "enabled": true,
+        "pixel": 240,
+        "palette": "off",
+        "posterise": 32
+      },
+      "lighting": {
+        "shadows": "none",
+        "ambient_sky": "#4a4438",
+        "fog": 0.05,
+        "fog_color": "#1a1a22",
+        "background_color": "#1a1a22"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "per-vertex (Gouraud) lighting",
+      "linear fog with a short hard end distance and matching far clip (only exp2)",
+      "4x4 Bayer matrix specifically (dither size not selectable)"
     ]
   },
   {
@@ -2591,6 +3707,34 @@
       "036",
       "057",
       "003"
+    ],
+    "render_family": "retro",
+    "render": {
+      "surface": {
+        "point_filter": false
+      },
+      "post": {
+        "enabled": false
+      },
+      "volume": {
+        "saturation": 10,
+        "render_scale": 0.22,
+        "msaa": 4
+      },
+      "lighting": {
+        "shadows": "none",
+        "ambient_sky": "#b0bec5",
+        "fog": 0.015,
+        "fog_color": "#b0bec5",
+        "background_color": "#b0bec5"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "320x240 target upscaled with bilinear filtering (pixel pass is point-sampled; render_scale upscale filter not selectable)",
+      "per-vertex Gouraud lighting multiplied by vertex colour",
+      "slight horizontal blur pass on the low-res target",
+      "linear fog"
     ]
   },
   {
@@ -2658,6 +3802,37 @@
       "039",
       "041",
       "042"
+    ],
+    "render_family": "retro",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "band_soft": 0
+      },
+      "post": {
+        "enabled": true,
+        "pixel": 144,
+        "palette": "ramp",
+        "palette_colors": [
+          "#0f380f",
+          "#306230",
+          "#8bac0f",
+          "#cadc9f"
+        ],
+        "dither": 0,
+        "outline": 7.5,
+        "outline_color": "#0f380f",
+        "outline_normal": 0
+      },
+      "lighting": {
+        "shadows": "none",
+        "background_color": "#cadc9f"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "optional LCD pixel-grid gaps and 20-30 percent frame ghosting (history buffer)",
+      "letterbox bars in the darkest shade"
     ]
   },
   {
@@ -2725,6 +3900,37 @@
       "038",
       "042",
       "040"
+    ],
+    "render_family": "retro",
+    "render": {
+      "surface": {
+        "unlit": 1
+      },
+      "post": {
+        "enabled": true,
+        "pixel": 200,
+        "palette": "nearest",
+        "palette_colors": [
+          "#000000",
+          "#55ffff",
+          "#ff55ff",
+          "#ffffff"
+        ],
+        "outline": 5.4,
+        "outline_color": "#000000",
+        "outline_normal": 0
+      },
+      "lighting": {
+        "shadows": "none",
+        "background_color": "#000000"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "non-square pixels (320x200 stretched to 4:3)",
+      "2x2 checkerboard dither between the two nearest palette entries (only Bayer)",
+      "outlines only where two non-black regions touch",
+      "optional composite colour bleed"
     ]
   },
   {
@@ -2799,6 +4005,41 @@
       "088",
       "062",
       "090"
+    ],
+    "render_family": "neon",
+    "render": {
+      "surface": {
+        "unlit": 1,
+        "edge_glow": 0
+      },
+      "post": {
+        "enabled": true,
+        "stage": "before_post",
+        "edges_only": 1,
+        "paper_color": "#000000",
+        "outline": 2,
+        "outline_color": "#39ff14"
+      },
+      "volume": {
+        "bloom": 2.0,
+        "bloom_threshold": 0.9,
+        "bloom_scatter": 0.6,
+        "bloom_tint": "#39ff14",
+        "chromatic": 0,
+        "vignette": 0
+      },
+      "lighting": {
+        "fog": 0,
+        "background_color": "#000000"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "phosphor persistence history buffer (max(current, history*decay))",
+      "2-3 percent brightness flicker",
+      "see-through wireframe of all mesh edges with no hidden-line removal",
+      "brighter beam-dwell dots at segment ends and corners",
+      "HDR line intensity (style-pass lines are LDR)"
     ]
   },
   {
@@ -2863,6 +4104,35 @@
       "020",
       "072",
       "038"
+    ],
+    "render_family": "retro",
+    "render": {
+      "surface": {
+        "mono": 1,
+        "shadow_floor": 0.1
+      },
+      "post": {
+        "enabled": true,
+        "pixel": 360,
+        "palette": "nearest",
+        "palette_colors": [
+          "#333319",
+          "#e5ffff"
+        ],
+        "dither": 1.0,
+        "outline": 3,
+        "outline_mode": "invert"
+      },
+      "lighting": {
+        "sun_intensity": 1.0,
+        "ambient_sky": "#1a1a1a"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "dither stabilised against camera motion (object or sphere-mapped dither, not screen space)",
+      "blue-noise dither on organic surfaces",
+      "invert outline mode maps to the tinted pair, not black and white"
     ]
   },
   {
@@ -2939,7 +4209,45 @@
       "044",
       "047",
       "039"
-    ]
+    ],
+    "render_family": "retro",
+    "render": {
+      "surface": {
+        "bands": 3,
+        "band_soft": 0,
+        "facet": 1
+      },
+      "post": {
+        "enabled": true,
+        "pixel": 240,
+        "palette": "nearest",
+        "palette_colors": [
+          "#000000",
+          "#fcfcfc",
+          "#bcbcbc",
+          "#7c7c7c",
+          "#f83800",
+          "#a81000",
+          "#fca044",
+          "#ac7c00",
+          "#00a800",
+          "#005800",
+          "#b8f818",
+          "#0058f8",
+          "#0000bc",
+          "#5c94fc",
+          "#3cbcfc",
+          "#d800cc"
+        ],
+        "dither": 0
+      },
+      "lighting": {
+        "shadows": "none",
+        "background_color": "#5c94fc"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": []
   },
   {
     "id": "043",
@@ -3014,7 +4322,28 @@
       "066",
       "036",
       "063"
-    ]
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "wrap": 0,
+        "bands": 12,
+        "band_soft": 0
+      },
+      "post": {
+        "enabled": true,
+        "pixel": 200
+      },
+      "volume": {
+        "msaa": 0
+      },
+      "lighting": {
+        "shadows": "none",
+        "background_color": "#3e6fd1"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": []
   },
   {
     "id": "044",
@@ -3084,6 +4413,31 @@
       "052",
       "042",
       "036"
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "tri_tone": 1,
+        "texture": 1,
+        "palette_snap": 0,
+        "point_filter": true
+      },
+      "volume": {
+        "msaa": 0
+      },
+      "lighting": {
+        "shadows": "none",
+        "fog": 0.01,
+        "fog_color": "#4fa3e0",
+        "background_color": "#4fa3e0"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "per-vertex corner ambient occlusion baked by the mesher",
+      "stepped block-light and sky-light levels (1/15) from vertex data",
+      "four fixed face levels (top 1.0, N-S 0.8, E-W 0.6, bottom 0.5); tri_tone has three",
+      "linear fog starting at 70 percent of view distance"
     ]
   },
   {
@@ -3151,6 +4505,35 @@
       "040",
       "041",
       "088"
+    ],
+    "render_family": "retro",
+    "render": {
+      "post": {
+        "enabled": true,
+        "stage": "before_post",
+        "pixel": 0,
+        "glyphs": 120,
+        "palette": "ramp",
+        "palette_colors": [
+          "#000000",
+          "#33ff33"
+        ],
+        "dither": 0
+      },
+      "volume": {
+        "bloom": 0.8,
+        "bloom_threshold": 0.5
+      },
+      "lighting": {
+        "sun_intensity": 2.0,
+        "ambient_sky": "#202020",
+        "background_color": "#000000"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "directional edge glyphs (slash, backslash, bar, underscore) chosen from depth/normal edge angle",
+      "optional 16-colour terminal hue mode"
     ]
   },
   {
@@ -3219,6 +4602,30 @@
       "036",
       "047",
       "044"
+    ],
+    "render_family": "retro",
+    "render": {
+      "surface": {
+        "unlit": 1
+      },
+      "post": {
+        "enabled": true,
+        "pixel": 200,
+        "dither": 0
+      },
+      "lighting": {
+        "shadows": "none",
+        "fog": 0.04,
+        "fog_color": "#000000",
+        "background_color": "#1b1b1b"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "256-colour palette snap through a 3D LUT (palette_colors max 16; snaps to the 8 guide colours)",
+      "per-sector light level from vertex colour",
+      "distance darkening in discrete bands through a colour map (fog is smooth)",
+      "non-square pixels (320x200 stretched to 4:3)"
     ]
   },
   {
@@ -3295,6 +4702,36 @@
       "057",
       "042",
       "046"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "surface": {
+        "point_filter": true,
+        "smoothness": 0.2
+      },
+      "volume": {
+        "dof": "bokeh",
+        "dof_focal": 100,
+        "dof_aperture": 2.8,
+        "bloom": 0.6,
+        "bloom_threshold": 0.9,
+        "vignette": 0.3,
+        "split_highlights": "#e8c170",
+        "split_shadows": "#4a6fa5",
+        "grain": 0
+      },
+      "lighting": {
+        "sun_color": "#4a6fa5",
+        "sun_intensity": 0.6,
+        "ambient": "flat",
+        "ambient_sky": "#4a6fa5",
+        "fog_color": "#4a6fa5"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "evenly lit camera-facing sprite material (no NdotL) that still casts shadows",
+      "medium SSAO"
     ]
   },
   {
@@ -3370,6 +4807,22 @@
       "049",
       "057",
       "051"
+    ],
+    "render_family": "craft",
+    "render": {
+      "surface": {
+        "smoothness": 0.4,
+        "rim": 0.2
+      },
+      "volume": {
+        "dof_aperture": 2.0
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "warm subsurface transmission on thin parts",
+      "per-animation-step normal-map UV offset (clay shimmer)",
+      "small-radius SSAO"
     ]
   },
   {
@@ -3446,6 +4899,30 @@
       "048",
       "071",
       "031"
+    ],
+    "render_family": "craft",
+    "render": {
+      "volume": {
+        "vignette": 0.45,
+        "dof_aperture": 8.0,
+        "saturation": -20,
+        "temperature": 0
+      },
+      "lighting": {
+        "sun_color": "#a8b0d0",
+        "sun_pitch": 20,
+        "shadows": "hard",
+        "ambient": "flat",
+        "ambient_sky": "#3b3350",
+        "fog": 0.01,
+        "fog_color": "#6b6f7a",
+        "background": "color",
+        "background_color": "#14141c"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "hue-selective desaturation that keeps orange and green accents (or emissive accents)"
     ]
   },
   {
@@ -3515,6 +4992,35 @@
       "064",
       "098",
       "067"
+    ],
+    "render_family": "craft",
+    "render": {
+      "surface": {
+        "smoothness": 0.07,
+        "spec": 0.05,
+        "facet": 1,
+        "sheen": 0,
+        "noise": 0.07,
+        "noise_scale": 45,
+        "wrap": 0.25,
+        "shadow_floor": 0.45
+      },
+      "volume": {
+        "dof_aperture": 8.0
+      },
+      "lighting": {
+        "sun_pitch": 80,
+        "shadow_strength": 0.65,
+        "ambient": "flat",
+        "ambient_sky": "#f7f3e8",
+        "background": "color",
+        "background_color": "#f7f3e8"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "cut-edge rim lighten/darken from a UV-border mask",
+      "two-sided (cull off) rendering for single sheets"
     ]
   },
   {
@@ -3582,6 +5088,34 @@
       "056",
       "048",
       "050"
+    ],
+    "render_family": "craft",
+    "render": {
+      "surface": {
+        "wrap": 0.3,
+        "spec": 0.0,
+        "smoothness": 0.05,
+        "sheen": 0.5,
+        "noise": 0.25,
+        "noise_scale": 40
+      },
+      "volume": {
+        "dof_aperture": 5.6,
+        "vignette": 0.0,
+        "temperature": 0
+      },
+      "lighting": {
+        "shadow_strength": 0.5,
+        "ambient": "flat",
+        "ambient_sky": "#f5f0e6",
+        "background": "color",
+        "background_color": "#f5f0e6"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "shell-layer fibre fuzz for close-ups",
+      "SSAO"
     ]
   },
   {
@@ -3650,6 +5184,24 @@
       "044",
       "057",
       "006"
+    ],
+    "render_family": "craft",
+    "render": {
+      "surface": {
+        "shader": "urp-lit",
+        "smoothness": 0.85
+      },
+      "volume": {
+        "dof_aperture": 2.0,
+        "dof_focal": 85,
+        "bloom": 0.2,
+        "bloom_threshold": 1.0
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "studio softbox reflection probe",
+      "SSAO darkening brick seams"
     ]
   },
   {
@@ -3709,6 +5261,29 @@
       "100",
       "091",
       "055"
+    ],
+    "render_family": "craft",
+    "render": {
+      "surface": {
+        "shader": "urp-lit",
+        "smoothness": 0.9
+      },
+      "volume": {
+        "dof_aperture": 5.6,
+        "vignette": 0.0,
+        "temperature": 0
+      },
+      "lighting": {
+        "sun_color": "#ffffff",
+        "ambient": "flat",
+        "ambient_sky": "#dfe6ee"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "diffuse wrap for porcelain translucency on top of URP Lit glaze",
+      "window-rectangle reflection probe",
+      "SSAO"
     ]
   },
   {
@@ -3777,6 +5352,44 @@
       "079",
       "055",
       "086"
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "unlit": 1,
+        "facet": 0,
+        "spec": 0,
+        "texture": 0,
+        "palette_snap": 1
+      },
+      "post": {
+        "enabled": true,
+        "stage": "before_post",
+        "outline": 4.0,
+        "outline_color": "#0d0d10",
+        "outline_normal": 1.0
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "hdr": true,
+        "bloom": 0.6,
+        "bloom_threshold": 0.8,
+        "bloom_scatter": 0.5,
+        "vignette": 0.45,
+        "vignette_color": "#000000"
+      },
+      "lighting": {
+        "sun_intensity": 0,
+        "shadows": "none",
+        "ambient_sky": "#0d0d10",
+        "background": "color",
+        "background_color": "#0d0d10"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "view-dependent pane shimmer",
+      "coloured light patches from window-shaped spot-light cookies"
     ]
   },
   {
@@ -3846,6 +5459,26 @@
       "100",
       "077",
       "054"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "tonemapping": "Neutral",
+        "contrast": 0,
+        "bloom": 0.1,
+        "bloom_threshold": 1.2,
+        "grain": 0,
+        "vignette": 0
+      },
+      "lighting": {
+        "sun_pitch": 15,
+        "fog": 0
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "per-tile glint emission pulse",
+      "SSAO deepening grout"
     ]
   },
   {
@@ -3914,7 +5547,27 @@
       "051",
       "086",
       "082"
-    ]
+    ],
+    "render_family": "craft",
+    "render": {
+      "surface": {
+        "shader": "urp-lit",
+        "smoothness": 0.15
+      },
+      "volume": {
+        "dof": "off",
+        "vignette": 0,
+        "temperature": 0
+      },
+      "lighting": {
+        "sun_pitch": 15,
+        "shadows": "none",
+        "ambient": "flat",
+        "ambient_sky": "#d8c9a3"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": []
   },
   {
     "id": "057",
@@ -3983,6 +5636,33 @@
       "048",
       "037",
       "052"
+    ],
+    "render_family": "craft",
+    "render": {
+      "surface": {
+        "shader": "urp-lit",
+        "smoothness": 0.7
+      },
+      "post": {
+        "enabled": true,
+        "stage": "after_post",
+        "tilt_shift": 0.8
+      },
+      "volume": {
+        "dof": "off",
+        "bloom": 0.2,
+        "bloom_threshold": 1.0,
+        "saturation": 10
+      },
+      "lighting": {
+        "sun_pitch": 65,
+        "shadow_strength": 0.7
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "tilt-shift focus band that follows the player's screen height",
+      "SSAO"
     ]
   },
   {
@@ -4042,7 +5722,26 @@
       "070",
       "087",
       "064"
-    ]
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "unlit": 1
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "hdr": true,
+        "bloom": 0.3,
+        "bloom_threshold": 0.9,
+        "bloom_scatter": 0.5,
+        "vignette": 0.4
+      },
+      "lighting": {
+        "shadows": "none"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": []
   },
   {
     "id": "059",
@@ -4115,6 +5814,20 @@
       "066",
       "098",
       "084"
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "tri_tone": 1
+      },
+      "lighting": {
+        "shadows": "none",
+        "background": "sky"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "designer-set top, left and right colours per material (tri_tone derives the three tones from one base colour)"
     ]
   },
   {
@@ -4183,6 +5896,31 @@
       "064",
       "061",
       "066"
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "facet": 0,
+        "bands": 3,
+        "band_soft": 0.0
+      },
+      "volume": {
+        "hdr": true,
+        "bloom": 0.5,
+        "bloom_threshold": 1.5,
+        "msaa": 4
+      },
+      "lighting": {
+        "sun_pitch": 10,
+        "shadows": "none",
+        "fog": 0.03,
+        "fog_color": "#f9d9a0",
+        "background": "sky"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "multi-stop depth colour ramp (purple, magenta, orange, pale yellow) replacing fog so each layer is one flat colour"
     ]
   },
   {
@@ -4249,6 +5987,32 @@
       "012",
       "060",
       "033"
+    ],
+    "render_family": "stylised",
+    "render": {
+      "surface": {
+        "shadow_color": "#c9683c",
+        "rim": 0
+      },
+      "volume": {
+        "bloom_threshold": 1.0,
+        "bloom_scatter": 0.85,
+        "vignette": 0.2,
+        "color_filter": "#fbe9c6"
+      },
+      "lighting": {
+        "sun_pitch": 15,
+        "ambient_sky": "#f6d08a",
+        "ambient_equator": "#fbe9c6",
+        "ambient_ground": "#c9683c",
+        "fog": 0.01,
+        "fog_color": "#fbe9c6"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "HDR glitter sparkle thresholded against the half-vector",
+      "warm backscatter when looking toward the sun"
     ]
   },
   {
@@ -4315,6 +6079,34 @@
       "040",
       "088",
       "073"
+    ],
+    "render_family": "ink",
+    "render": {
+      "post": {
+        "enabled": true,
+        "stage": "before_post",
+        "edges_only": 1,
+        "outline": 2.0,
+        "outline_color": "#ffffff",
+        "halftone": 0,
+        "paper": 0.15,
+        "paper_color": "#0b3d91"
+      },
+      "volume": {
+        "vignette": 0.3,
+        "vignette_color": "#082a66"
+      },
+      "lighting": {
+        "shadows": "none",
+        "background": "color",
+        "background_color": "#0b3d91"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "1 px dashed hidden lines drawn through occluders (ZTest Greater)",
+      "second line weight and colour (#bcd4f6) for hidden and construction lines",
+      "slight blur and bleed on the line layer"
     ]
   },
   {
@@ -4381,6 +6173,31 @@
       "035",
       "074",
       "091"
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "spec": 0.6,
+        "spec_size": 0.2,
+        "shadow_floor": 0.7
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "exposure": 0.5,
+        "bloom": 0.2,
+        "hdr": true,
+        "msaa": 4
+      },
+      "lighting": {
+        "sun_intensity": 0.5,
+        "shadows": "none",
+        "ambient_sky": "#ffffff",
+        "background_color": "#f4f4f4"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "SSAO that alone defines form in the white rooms"
     ]
   },
   {
@@ -4453,6 +6270,25 @@
       "080",
       "060",
       "050"
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "unlit": 1
+      },
+      "post": {
+        "enabled": true,
+        "paper": 0.1,
+        "paper_color": "#f4ead2"
+      },
+      "lighting": {
+        "shadows": "none",
+        "background_color": "#e8501e"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "slight ink unevenness inside flat areas"
     ]
   },
   {
@@ -4519,6 +6355,24 @@
       "070",
       "060",
       "058"
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "band_soft": 0.0,
+        "shadow_floor": 0.0
+      },
+      "lighting": {
+        "sun_intensity": 0,
+        "shadows": "hard",
+        "ambient_sky": "#0d1117",
+        "background_color": "#0d1117"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "hard lit/unlit step on additional spot-light attenuation and shadow, ignoring NdotL, so lamp cones cut geometric shapes"
     ]
   },
   {
@@ -4581,6 +6435,34 @@
       "059",
       "043",
       "067"
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "palette_snap": 0
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "hdr": true,
+        "bloom": 0.2,
+        "saturation": 5,
+        "msaa": 4
+      },
+      "lighting": {
+        "shadows": "soft",
+        "shadow_strength": 0.5,
+        "ambient": "trilight",
+        "ambient_sky": "#4a7fb5",
+        "ambient_equator": "#f7e3af",
+        "ambient_ground": "#2f4858",
+        "fog": 0.005,
+        "fog_color": "#f7e3af",
+        "background": "sky"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "per-triangle brightness jitter from a face-position hash"
     ]
   },
   {
@@ -4651,7 +6533,26 @@
       "003",
       "098",
       "057"
-    ]
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "bands": 3,
+        "band_soft": 0.0,
+        "wrap": 1.0,
+        "shadow_floor": 0.8,
+        "texture": 1
+      },
+      "volume": {
+        "msaa": 4
+      },
+      "lighting": {
+        "shadows": "none",
+        "ambient_sky": "#ffffff"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": []
   },
   {
     "id": "068",
@@ -4723,6 +6624,28 @@
       "069",
       "070",
       "085"
+    ],
+    "render_family": "noir",
+    "render": {
+      "surface": {
+        "shader": "urp-lit"
+      },
+      "volume": {
+        "grain": 0.6,
+        "bloom": 0.2,
+        "bloom_threshold": 1.0,
+        "bloom_scatter": 0.8
+      },
+      "lighting": {
+        "fog": 0.01,
+        "fog_color": "#6e6e6e"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": [
+      "Channel Mixer weights for the grey conversion",
+      "Color Curves S-curve (only linear contrast available)",
+      "SSAO"
     ]
   },
   {
@@ -4790,7 +6713,39 @@
       "010",
       "020",
       "068"
-    ]
+    ],
+    "render_family": "noir",
+    "render": {
+      "surface": {
+        "key_colors": [
+          "#c40000",
+          "#f2d21b"
+        ],
+        "rim": 1.0,
+        "rim_hard": 1,
+        "rim_color": "#ffffff"
+      },
+      "post": {
+        "enabled": true,
+        "stage": "before_post",
+        "threshold": 1,
+        "outline": 3.0,
+        "outline_mode": "invert"
+      },
+      "volume": {
+        "tonemapping": "None",
+        "saturation": 0,
+        "contrast": 0,
+        "grain": 0,
+        "vignette": 0
+      },
+      "lighting": {
+        "ambient_sky": "#000000",
+        "background_color": "#000000"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": []
   },
   {
     "id": "070",
@@ -4851,6 +6806,38 @@
       "058",
       "068",
       "065"
+    ],
+    "render_family": "noir",
+    "render": {
+      "surface": {
+        "unlit": 0,
+        "ambient_mix": 0,
+        "spec": 0,
+        "rim": 0
+      },
+      "volume": {
+        "tonemapping": "Neutral",
+        "contrast": 0,
+        "grain": 0.8,
+        "vignette": 0.55,
+        "bloom": 0.5,
+        "bloom_threshold": 0.5,
+        "bloom_scatter": 0.85,
+        "dof": "bokeh"
+      },
+      "lighting": {
+        "shadows": "none",
+        "fog": 0.02,
+        "fog_color": "#ececec",
+        "sun_intensity": 0,
+        "background": "color",
+        "background_color": "#ececec"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "irregular exposure flicker",
+      "drifting soft dust specks"
     ]
   },
   {
@@ -4918,6 +6905,28 @@
       "068",
       "049",
       "078"
+    ],
+    "render_family": "noir",
+    "render": {
+      "surface": {
+        "unlit": 1
+      },
+      "volume": {
+        "color_filter": "#b5a878",
+        "grain": 0.8,
+        "vignette": 0.6,
+        "vignette_smoothness": 0.2,
+        "vignette_rounded": true
+      },
+      "lighting": {
+        "shadows": "none",
+        "ambient_sky": "#f1ead6"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "film scratches and brightness flicker pass",
+      "whole-frame hold at 12 to 16 fps via a history texture"
     ]
   },
   {
@@ -4985,6 +6994,40 @@
       "020",
       "073",
       "041"
+    ],
+    "render_family": "ink",
+    "render": {
+      "surface": {
+        "bands": 5,
+        "shadow_floor": 0.0,
+        "mono": 1,
+        "rim": 0.5,
+        "rim_hard": 1,
+        "rim_color": "#ffffff"
+      },
+      "post": {
+        "enabled": true,
+        "outline": 2.0,
+        "outline_color": "#14110f",
+        "halftone": 0,
+        "hatch": 1.0,
+        "hatch_color": "#14110f",
+        "paper_color": "#f2ead8",
+        "palette": "nearest",
+        "palette_colors": [
+          "#14110f",
+          "#f2ead8"
+        ]
+      },
+      "lighting": {
+        "background_color": "#f2ead8"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "hatch lines in UV space that follow surface curvature and change direction by surface",
+      "line swell and taper with tone",
+      "blur-then-threshold ink spread"
     ]
   },
   {
@@ -5044,6 +7087,42 @@
       "072",
       "074",
       "020"
+    ],
+    "render_family": "ink",
+    "render": {
+      "surface": {
+        "bands": 4,
+        "mono": 1
+      },
+      "post": {
+        "enabled": true,
+        "outline": 1.5,
+        "outline_color": "#4a4a4a",
+        "wobble": 2.0,
+        "halftone": 0,
+        "hatch": 0.8,
+        "hatch_color": "#4a4a4a",
+        "paper": 0.3,
+        "paper_color": "#f7f5ef",
+        "palette": "ramp",
+        "palette_colors": [
+          "#2e2e2e",
+          "#4a4a4a",
+          "#8c8c8c",
+          "#c8c6c0",
+          "#f7f5ef"
+        ]
+      },
+      "lighting": {
+        "shadows": "soft",
+        "background_color": "#f7f5ef"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "doubled or tripled contour copies with different noise offsets",
+      "line boil re-seeded 8 to 12 times per second",
+      "short diagonal scribble strokes at one hand angle"
     ]
   },
   {
@@ -5102,6 +7181,23 @@
       "063",
       "073",
       "069"
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "unlit": 1
+      },
+      "volume": {
+        "msaa": 4
+      },
+      "lighting": {
+        "shadows": "none",
+        "background_color": "#ffffff"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "per-object paint masks (RenderTexture on a second UV set) stamped at runtime, with drips"
     ]
   },
   {
@@ -5177,6 +7273,40 @@
       "077",
       "076",
       "028"
+    ],
+    "render_family": "painterly",
+    "render": {
+      "surface": {
+        "bands": 0,
+        "shadow_color": "#c9b6e4",
+        "shadow_floor": 0.6,
+        "spec": 0
+      },
+      "post": {
+        "enabled": true,
+        "kuwahara": 0,
+        "edge_darken": 0,
+        "dots": 1.0,
+        "dots_stretch": 2.5,
+        "paper_color": "#f6f0dc",
+        "dots_hue": 0.5
+      },
+      "volume": {
+        "saturation": 5
+      },
+      "lighting": {
+        "sun_color": "#f4d9a0",
+        "shadow_strength": 0.5,
+        "ambient_sky": "#a9c7e8",
+        "fog": 0.005,
+        "fog_color": "#f6f0dc"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "dab orientation from a direction field (horizontal on water via a mask channel)",
+      "dab positions re-jittered a few times per second for shimmer",
+      "per-pixel hue jitter so dabs pick up varied colours"
     ]
   },
   {
@@ -5252,6 +7382,38 @@
       "075",
       "028",
       "077"
+    ],
+    "render_family": "painterly",
+    "render": {
+      "surface": {
+        "bands": 3,
+        "spec": 0.4,
+        "spec_size": 0.15
+      },
+      "post": {
+        "enabled": true,
+        "kuwahara": 6,
+        "outline": 2.0,
+        "outline_color": "#16203a"
+      },
+      "volume": {
+        "saturation": 15,
+        "bloom": 0.3,
+        "bloom_threshold": 1.0
+      },
+      "lighting": {
+        "shadow_strength": 0.4,
+        "ambient": "flat",
+        "ambient_sky": "#1f3b7a"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "anisotropic Kuwahara aligned to local structure (stroke flow field)",
+      "stroke tile sampled and scrolled along UV direction (flowing strokes)",
+      "paint relief light from luminance gradient",
+      "flow-map swirl on the sky",
+      "contour width broken by a brush-noise mask"
     ]
   },
   {
@@ -5321,6 +7483,54 @@
       "075",
       "081",
       "055"
+    ],
+    "render_family": "painterly",
+    "render": {
+      "surface": {
+        "bands": 0,
+        "band_noise": 0,
+        "noise": 0,
+        "spec": 0,
+        "shadow_color": "#8a5fb5"
+      },
+      "post": {
+        "enabled": true,
+        "kuwahara": 0,
+        "edge_darken": 0,
+        "wobble": 0,
+        "dots": 1.0,
+        "dots_pitch": 7,
+        "dots_stretch": 1,
+        "paper": 0,
+        "paper_color": "#f5efdc",
+        "palette": "nearest",
+        "palette_colors": [
+          "#2f6fb0",
+          "#f2c94c",
+          "#e2574c",
+          "#4caf6a",
+          "#f08a3c",
+          "#8a5fb5",
+          "#f5efdc"
+        ],
+        "dots_hue": 0.8
+      },
+      "volume": {
+        "tonemapping": "None",
+        "vignette": 0,
+        "render_scale": 1
+      },
+      "lighting": {
+        "sun_pitch": 30,
+        "background": "color",
+        "background_color": "#f5efdc"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "per-dot probabilistic pigment choice (optical mixing) instead of nearest-colour snap",
+      "jittered double dot grid",
+      "complementary pigment bias at depth edges (contrast halo)"
     ]
   },
   {
@@ -5396,6 +7606,26 @@
       "071",
       "066",
       "079"
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "tri_tone": 1,
+        "noise": 0.1
+      },
+      "volume": {
+        "msaa": 4
+      },
+      "lighting": {
+        "shadows": "none",
+        "background_color": "#8a7a5c"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "per-facet gradient with randomised direction (vertex colour)",
+      "broken line segments on a random subset of facet edges",
+      "view-dependent facet offset (sliding planes)"
     ]
   },
   {
@@ -5464,7 +7694,20 @@
       "098",
       "054",
       "080"
-    ]
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "unlit": 1,
+        "facet": 0
+      },
+      "lighting": {
+        "shadows": "none",
+        "background_color": "#f7f5ee"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": []
   },
   {
     "id": "080",
@@ -5538,6 +7781,29 @@
       "064",
       "008",
       "098"
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "unlit": 1,
+        "facet": 0,
+        "noise": 0.1
+      },
+      "post": {
+        "enabled": true,
+        "stage": "after_post",
+        "paper": 0.2,
+        "paper_color": "#efe6d0"
+      },
+      "lighting": {
+        "shadows": "none",
+        "background_color": "#efe6d0"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "1 px red-plate misregistration",
+      "coarse halftone only inside photomontage sprites (per-material screen)"
     ]
   },
   {
@@ -5611,6 +7877,40 @@
       "009",
       "011",
       "079"
+    ],
+    "render_family": "ink",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "shadow_color": "#000000",
+        "shadow_floor": 0.0
+      },
+      "post": {
+        "enabled": true,
+        "outline": 5.0,
+        "outline_color": "#000000",
+        "halftone": 0,
+        "paper": 0,
+        "palette": "nearest",
+        "palette_colors": [
+          "#000000",
+          "#ffffff",
+          "#e3202a",
+          "#ffd500",
+          "#1747b5",
+          "#f7c8b0"
+        ]
+      },
+      "volume": {
+        "msaa": 8,
+        "render_scale": 1
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "uniform Ben-Day dot fill per material (fill-colour dots on white, 16 px pitch, not light-modulated)",
+      "stripe fill mode",
+      "outline width swelling by vertex-colour weight"
     ]
   },
   {
@@ -5680,6 +7980,33 @@
       "022",
       "011",
       "083"
+    ],
+    "render_family": "ink",
+    "render": {
+      "surface": {
+        "unlit": 1,
+        "bands": 0,
+        "texture": 0,
+        "palette_snap": 1
+      },
+      "post": {
+        "enabled": true,
+        "outline": 1.5,
+        "outline_color": "#243041",
+        "wobble": 0.5,
+        "halftone": 0,
+        "paper_color": "#f1e3c4"
+      },
+      "lighting": {
+        "shadows": "none",
+        "background_color": "#f1e3c4"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "bokashi gradient on sky and water materials",
+      "per-colour-block screen offset (misregistration)",
+      "low-strength wood-grain tile in colour areas"
     ]
   },
   {
@@ -5756,6 +8083,31 @@
       "082",
       "086",
       "096"
+    ],
+    "render_family": "ink",
+    "render": {
+      "surface": {
+        "bands": 2,
+        "band_soft": 0.3,
+        "shadow_floor": 0.87
+      },
+      "post": {
+        "enabled": true,
+        "outline": 4.0,
+        "outline_color": "#3b2f2f",
+        "halftone": 0,
+        "paper_color": "#f3ead2"
+      },
+      "lighting": {
+        "shadows": "none",
+        "ambient_sky": "#f3ead2",
+        "background_color": "#f3ead2"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "line weight hierarchy (4-5 px outer silhouette hull, 1.5 px inner lines)",
+      "gold ornament overlay with view-dependent sheen"
     ]
   },
   {
@@ -5832,6 +8184,33 @@
       "059",
       "061",
       "097"
+    ],
+    "render_family": "toon",
+    "render": {
+      "surface": {
+        "bands": 4,
+        "band_soft": 0.0,
+        "shadow_color": "#6b4a32",
+        "shadow_floor": 0.1,
+        "spec": 0,
+        "rim": 0,
+        "noise": 0.08
+      },
+      "post": {
+        "enabled": true,
+        "outline": 1.25,
+        "outline_color": "#3a2a1e",
+        "outline_normal": 0.5
+      },
+      "lighting": {
+        "sun_pitch": 15,
+        "shadow_strength": 1.0
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "cast shadow as one flat dark colour regardless of surface colour",
+      "per-object fake shadows with disagreeing directions"
     ]
   },
   {
@@ -5908,6 +8287,33 @@
       "029",
       "068",
       "049"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "color_filter": "#e8cfa0",
+        "temperature": 10,
+        "vignette": 0.55,
+        "vignette_color": "#000000",
+        "dof": "gaussian",
+        "bloom": 0,
+        "grain": 0
+      },
+      "lighting": {
+        "sun_pitch": 60,
+        "ambient": "flat",
+        "ambient_sky": "#0a0705",
+        "fog": 0,
+        "background": "color",
+        "background_color": "#0a0705"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "narrow-cone spot key raking the back wall (pack has only a directional sun)",
+      "warm transmission tint at the skin terminator",
+      "SSAO",
+      "craquelure overlay"
     ]
   },
   {
@@ -5978,7 +8384,30 @@
       "056",
       "083",
       "100"
-    ]
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "unlit": 1,
+        "facet": 0,
+        "texture": 1
+      },
+      "post": {
+        "enabled": true,
+        "stage": "after_post",
+        "paper": 0.2,
+        "paper_color": "#e9d8a6"
+      },
+      "volume": {
+        "render_scale": 1
+      },
+      "lighting": {
+        "shadows": "none",
+        "background_color": "#e9d8a6"
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": []
   },
   {
     "id": "087",
@@ -6046,6 +8475,22 @@
       "058",
       "086",
       "064"
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "unlit": 1,
+        "facet": 0,
+        "texture": 1
+      },
+      "lighting": {
+        "shadows": "none",
+        "background_color": "#c96a2b"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "soft specular restricted to the black gloss on an unlit surface"
     ]
   },
   {
@@ -6113,6 +8558,28 @@
       "040",
       "090",
       "089"
+    ],
+    "render_family": "neon",
+    "render": {
+      "surface": {
+        "smoothness": 0.85,
+        "edge_glow_color": "#18e0ff"
+      },
+      "volume": {
+        "bloom": 2.0,
+        "bloom_threshold": 1.0,
+        "chromatic": 0
+      },
+      "lighting": {
+        "sun_intensity": 0,
+        "ambient_sky": "#0a1220",
+        "fog_color": "#123a5a",
+        "background_color": "#020308"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "realtime or planar reflection of the glow in the glossy floor"
     ]
   },
   {
@@ -6190,6 +8657,33 @@
       "017",
       "029",
       "093"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "bloom": 1.0,
+        "bloom_threshold": 0.9,
+        "bloom_scatter": 0.8,
+        "grain": 0.4,
+        "chromatic": 0.1,
+        "vignette": 0.3
+      },
+      "lighting": {
+        "sun_intensity": 0,
+        "ambient": "flat",
+        "ambient_sky": "#1c2a3a",
+        "ambient_intensity": 0.3,
+        "fog_color": "#1c2a3a",
+        "background": "color",
+        "background_color": "#0b0e14"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "anamorphic horizontal lens-flare streaks",
+      "wet surface with puddle mask and rain-ripple normals",
+      "SSAO",
+      "volumetric haze tinted by nearby signs"
     ]
   },
   {
@@ -6265,6 +8759,35 @@
       "088",
       "060",
       "040"
+    ],
+    "render_family": "neon",
+    "render": {
+      "surface": {
+        "edge_glow_color": "#ff2fd1"
+      },
+      "post": {
+        "enabled": true,
+        "stage": "after_post",
+        "scanlines": 0.3
+      },
+      "volume": {
+        "bloom": 2.0,
+        "bloom_threshold": 0.9,
+        "chromatic": 0.4,
+        "vignette": 0.3
+      },
+      "lighting": {
+        "sun_intensity": 0,
+        "shadows": "none",
+        "fog_color": "#2a0a4a",
+        "background_color": "#12002b"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "linear fog (only exp2 available)",
+      "VHS noise (drifting jitter band, chroma noise)",
+      "chrome horizon-ramp reflection by reflected view Y"
     ]
   },
   {
@@ -6340,6 +8863,27 @@
       "035",
       "063",
       "092"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "tonemapping": "Neutral",
+        "bloom": 0.1,
+        "grain": 0,
+        "vignette": 0
+      },
+      "lighting": {
+        "sun_color": "#ffffff",
+        "shadow_strength": 0.3,
+        "ambient": "flat",
+        "ambient_sky": "#f4f4f1",
+        "ambient_intensity": 1.5,
+        "fog": 0
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "baked area light from emissive panels (even, shadowless interior light)"
     ]
   },
   {
@@ -6417,6 +8961,29 @@
       "029",
       "094",
       "089"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "exposure": -0.5,
+        "grain": 0.4,
+        "vignette": 0.3,
+        "saturation": -10
+      },
+      "lighting": {
+        "sun_intensity": 0,
+        "ambient": "flat",
+        "ambient_sky": "#2b332f",
+        "ambient_intensity": 0.5,
+        "fog_color": "#59645c",
+        "background": "color",
+        "background_color": "#0f1412"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "anamorphic horizontal lens-flare streaks",
+      "strong SSAO"
     ]
   },
   {
@@ -6485,6 +9052,31 @@
       "027",
       "088",
       "089"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "bloom": 0.8,
+        "bloom_scatter": 0.5,
+        "dof": "bokeh",
+        "saturation": 10,
+        "vignette": 0.2
+      },
+      "lighting": {
+        "sun_color": "#3a7bff",
+        "sun_intensity": 0.2,
+        "sun_pitch": 75,
+        "ambient": "flat",
+        "ambient_sky": "#030812",
+        "fog_color": "#0a2a3a",
+        "background": "color",
+        "background_color": "#030812"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "subsurface back-face emission glow on thin leaves",
+      "SSAO"
     ]
   },
   {
@@ -6551,6 +9143,30 @@
       "092",
       "031",
       "030"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "saturation": -90,
+        "exposure": -0.5,
+        "grain": 0.3,
+        "vignette": 0.45,
+        "bloom": 0
+      },
+      "lighting": {
+        "sun_intensity": 0.5,
+        "ambient": "flat",
+        "ambient_sky": "#5b5852",
+        "fog_color": "#2b2a28",
+        "background": "color",
+        "background_color": "#0c0c0d"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "high-intensity SSAO (deep recess occlusion)",
+      "cavity mask and second broad specular lobe (airbrushed sheen)",
+      "rim highlights on urp-lit surfaces"
     ]
   },
   {
@@ -6629,6 +9245,31 @@
       "096",
       "026",
       "092"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "bloom": 0.8,
+        "bloom_threshold": 1.0,
+        "bloom_tint": "#e6c88a",
+        "vignette": 0.2,
+        "temperature": 10,
+        "split_shadows": "#3a2a1c",
+        "split_highlights": "#e6c88a"
+      },
+      "lighting": {
+        "sun_color": "#ff9f46",
+        "sun_intensity": 0.8,
+        "ambient": "flat",
+        "ambient_sky": "#2f1f14",
+        "fog_color": "#3a2a1c",
+        "background": "color",
+        "background_color": "#2f1f14"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "SSAO"
     ]
   },
   {
@@ -6706,6 +9347,24 @@
       "095",
       "083",
       "099"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "bloom": 0.3,
+        "bloom_threshold": 1.1,
+        "grain": 0
+      },
+      "lighting": {
+        "ambient": "flat",
+        "ambient_sky": "#0f1a24",
+        "fog": 0
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "planar reflection on polished floors",
+      "upward key light (uplighting) from a pitch below the horizon"
     ]
   },
   {
@@ -6780,6 +9439,29 @@
       "030",
       "035",
       "091"
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "tonemapping": "Neutral",
+        "saturation": -30,
+        "contrast": 10,
+        "bloom": 0,
+        "grain": 0,
+        "vignette": 0
+      },
+      "lighting": {
+        "sun_color": "#c4c1b8",
+        "sun_intensity": 0.5,
+        "ambient": "flat",
+        "ambient_sky": "#a9a69f",
+        "fog_color": "#8c8a84"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "world-space triplanar mapping for board marks",
+      "large-radius SSAO"
     ]
   },
   {
@@ -6854,6 +9536,27 @@
       "079",
       "052",
       "067"
+    ],
+    "render_family": "flat",
+    "render": {
+      "surface": {
+        "facet": 0,
+        "bands": 3,
+        "band_soft": 0.15,
+        "wrap": 1.0,
+        "shadow_floor": 0.7,
+        "spec": 0
+      },
+      "lighting": {
+        "shadows": "soft",
+        "shadow_strength": 0.45,
+        "ambient_sky": "#ffffff",
+        "background_color": "#f5f2ea"
+      }
+    },
+    "render_coverage": "partial",
+    "render_missing": [
+      "one per-material exception: glossy chrome tube (metallic 1, smoothness 0.9) beside the matte soft-step shader"
     ]
   },
   {
@@ -6931,7 +9634,23 @@
       "034",
       "096",
       "057"
-    ]
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "tonemapping": "Neutral",
+        "temperature": 5,
+        "saturation": 10,
+        "bloom_threshold": 1.0,
+        "grain": 0
+      },
+      "lighting": {
+        "ambient": "skybox",
+        "fog": 0
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": []
   },
   {
     "id": "100",
@@ -6999,6 +9718,23 @@
       "055",
       "053",
       "086"
-    ]
+    ],
+    "render_family": "realistic",
+    "render": {
+      "volume": {
+        "tonemapping": "Neutral",
+        "contrast": 0,
+        "bloom": 0,
+        "grain": 0,
+        "vignette": 0,
+        "render_scale": 1
+      },
+      "lighting": {
+        "shadows": "hard",
+        "fog": 0
+      }
+    },
+    "render_coverage": "full",
+    "render_missing": []
   }
 ]

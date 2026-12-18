@@ -1,0 +1,35 @@
+{
+  "family": "realistic",
+  "title": "Realistic PBR",
+  "summary": "URP Lit as made by forge-models; the look is the grade, the light and the lens.",
+  "surface": {
+    "shader": "urp-lit"
+  },
+  "post": {
+    "enabled": false
+  },
+  "volume": {
+    "tonemapping": "ACES",
+    "contrast": 5,
+    "bloom": 0.3,
+    "bloom_threshold": 1.0,
+    "vignette": 0.25,
+    "grain": 0.15,
+    "hdr": true,
+    "msaa": 4
+  },
+  "lighting": {
+    "sun_color": "#fff1dc",
+    "sun_intensity": 1.6,
+    "sun_pitch": 45,
+    "sun_yaw": -35,
+    "shadows": "soft",
+    "ambient": "trilight",
+    "ambient_sky": "#9db4cf",
+    "ambient_equator": "#8a8a80",
+    "ambient_ground": "#4a4238",
+    "fog": 0.004,
+    "fog_color": "#b9c3c9",
+    "background": "sky"
+  }
+}

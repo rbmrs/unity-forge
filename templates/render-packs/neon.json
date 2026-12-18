@@ -1,0 +1,40 @@
+{
+  "family": "neon",
+  "title": "Neon and emissive",
+  "summary": "Dark glossy surfaces, edges and strips that glow in saturated colour, strong bloom over a near-black night.",
+  "surface": {
+    "shader": "forge",
+    "shadow_floor": 0.0,
+    "spec": 1.0,
+    "spec_size": 0.15,
+    "edge_glow": 2.5,
+    "edge_glow_color": "#00e5ff",
+    "emission_boost": 1.2
+  },
+  "post": {
+    "enabled": false
+  },
+  "volume": {
+    "tonemapping": "None",
+    "bloom": 1.5,
+    "bloom_threshold": 0.7,
+    "bloom_scatter": 0.7,
+    "chromatic": 0.15,
+    "vignette": 0.3,
+    "hdr": true,
+    "msaa": 4
+  },
+  "lighting": {
+    "sun_color": "#6a5acd",
+    "sun_intensity": 0.4,
+    "sun_pitch": 40,
+    "sun_yaw": -35,
+    "shadows": "soft",
+    "ambient": "flat",
+    "ambient_sky": "#0b0a1a",
+    "fog": 0.02,
+    "fog_color": "#120a24",
+    "background": "color",
+    "background_color": "#05040d"
+  }
+}

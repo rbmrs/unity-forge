@@ -1,0 +1,38 @@
+{
+  "family": "noir",
+  "title": "Noir, monochrome and selective colour",
+  "summary": "Grey or two-value images from hard light, deep blacks, grain and vignette; one key colour may survive.",
+  "surface": {
+    "shader": "forge",
+    "mono": 1,
+    "shadow_floor": 0.0,
+    "spec": 0.6,
+    "spec_size": 0.3,
+    "rim": 0.4,
+    "rim_width": 0.3,
+    "rim_color": "#ffffff",
+    "ambient_mix": 0.3
+  },
+  "post": {
+    "enabled": false
+  },
+  "volume": {
+    "tonemapping": "ACES",
+    "saturation": -100,
+    "contrast": 40,
+    "grain": 0.5,
+    "vignette": 0.4,
+    "hdr": true,
+    "msaa": 4
+  },
+  "lighting": {
+    "sun_color": "#ffffff",
+    "sun_intensity": 2.5,
+    "sun_pitch": 30,
+    "sun_yaw": -70,
+    "shadows": "hard",
+    "ambient": "flat",
+    "ambient_sky": "#101010",
+    "background": "color"
+  }
+}

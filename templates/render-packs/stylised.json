@@ -1,0 +1,41 @@
+{
+  "family": "stylised",
+  "title": "Stylised PBR and hand-painted",
+  "summary": "Soft wrapped light, a clearly coloured (cool) shadow side, broad soft highlights and a crisp rim; no lines.",
+  "surface": {
+    "shader": "forge",
+    "wrap": 0.6,
+    "shadow_color": "#5d68c4",
+    "shadow_floor": 0.2,
+    "spec": 0.6,
+    "spec_size": 0.4,
+    "rim": 0.45,
+    "rim_width": 0.3,
+    "rim_color": "#ffffff",
+    "rim_hard": 0.4,
+    "ambient_mix": 0.8
+  },
+  "post": {
+    "enabled": false
+  },
+  "volume": {
+    "tonemapping": "Neutral",
+    "saturation": 15,
+    "bloom": 0.4,
+    "bloom_threshold": 1.0,
+    "hdr": true,
+    "msaa": 4
+  },
+  "lighting": {
+    "sun_color": "#fff0d8",
+    "sun_intensity": 1.5,
+    "sun_pitch": 45,
+    "sun_yaw": -35,
+    "shadows": "soft",
+    "ambient": "trilight",
+    "ambient_sky": "#a9c4e8",
+    "ambient_equator": "#a7a59a",
+    "ambient_ground": "#5a5048",
+    "background": "sky"
+  }
+}

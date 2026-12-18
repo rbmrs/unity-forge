@@ -1,0 +1,42 @@
+{
+  "family": "ink",
+  "title": "Ink, comic, halftone and print",
+  "summary": "Light cut into flat tones, heavy contour ink, and print marks (halftone dots, hatching, screentone) over the shadows.",
+  "surface": {
+    "shader": "forge",
+    "bands": 3,
+    "band_soft": 0.0,
+    "shadow_color": "#ffffff",
+    "shadow_floor": 0.2,
+    "wrap": 0.5,
+    "ambient_mix": 0
+  },
+  "post": {
+    "enabled": true,
+    "stage": "after_post",
+    "outline": 3.0,
+    "outline_color": "#111111",
+    "outline_depth": 1.0,
+    "outline_normal": 1.0,
+    "halftone": 0.8,
+    "halftone_pitch": 7,
+    "halftone_color": "#111111",
+    "paper": 0.15,
+    "paper_color": "#f4ecd8"
+  },
+  "volume": {
+    "tonemapping": "None",
+    "hdr": false,
+    "msaa": 4
+  },
+  "lighting": {
+    "sun_color": "#ffffff",
+    "sun_intensity": 1.0,
+    "sun_pitch": 55,
+    "sun_yaw": -45,
+    "shadows": "hard",
+    "ambient": "flat",
+    "ambient_sky": "#7a7a7a",
+    "background": "color"
+  }
+}

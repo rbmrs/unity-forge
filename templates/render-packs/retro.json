@@ -1,0 +1,34 @@
+{
+  "family": "retro",
+  "title": "Retro pixel, dither and palette-limited",
+  "summary": "A low virtual resolution in square pixels, every pixel snapped to the console palette with an ordered dither; PS1 vertex snap and affine textures where the guide asks.",
+  "surface": {
+    "shader": "forge",
+    "shadow_floor": 0.35,
+    "point_filter": true,
+    "ambient_mix": 0,
+    "wrap": 0.3
+  },
+  "post": {
+    "enabled": true,
+    "stage": "after_post",
+    "pixel": 240,
+    "palette": "nearest",
+    "dither": 0.5
+  },
+  "volume": {
+    "tonemapping": "None",
+    "hdr": false,
+    "msaa": 0
+  },
+  "lighting": {
+    "sun_color": "#ffffff",
+    "sun_intensity": 1.0,
+    "sun_pitch": 50,
+    "sun_yaw": -35,
+    "shadows": "hard",
+    "ambient": "flat",
+    "ambient_sky": "#6a6a7a",
+    "background": "color"
+  }
+}

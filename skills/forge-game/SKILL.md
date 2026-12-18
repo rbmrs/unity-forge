@@ -230,9 +230,21 @@ Look at the PNGs from `shot` (and from in-play captures, below) before calling a
   post-processing, effects, UI. A style the person names is the style. Otherwise pick at random among styles fitting
   the genre: `python3 "<forge>/tools/art-style.py" pick --genre <slug>` (`list` shows genres; styles other games already
   use are picked last). Take what it picks unless the style cannot carry the game's story or setting. Adopt it with
-  `python3 "<forge>/tools/art-style.py" use <id> <game folder>`, which writes `Docs/ArtStyle.md`. Read the whole guide
-  before building assets or scenes; bring every asset to the style with the guide's Unity recipe. An asset left as it
-  came beside restyled ones breaks the style.
+  `python3 "<forge>/tools/art-style.py" use <id> <game folder>`, which writes `Docs/ArtStyle.md` and the style's
+  **render pack** settings, `Docs/RenderPack.json` (one of ten render families: realistic, stylised, toon, ink, flat,
+  retro, noir, painterly, neon, craft; `<forge>/docs/art-styles/render-packs.md`). Apply the pack with
+  `python3 Scripts/forge.py step --method <Project>.EditorTools.Render.RenderPackSetup.Apply` after models,
+  characters and scenes exist, and again after any of them change: it sets the style pass (outlines, pixel grid and
+  palette, halftone, hatching, Kuwahara, paper), the Volume, the lighting preset in the build scenes, and swaps every
+  URP Lit material to the family's `Forge/Style Lit`. Then gate it:
+  `python3 Scripts/forge.py step --render --method <Project>.EditorTools.Render.RenderPackCheck.Run` (exit 1 when the
+  test frame misses the guide's palette, lines, pixel grid or bands, does not differ from plain URP Lit the way the
+  family should, shows the error shader, or draws differently under Forward, Forward+ and Deferred; look at
+  `Logs/render-check/<id>-<family>.png` beside `-plain.png`). A scene's own global Volume overrides the pack's grade:
+  keep scene Volumes for effects the pack does not set.
+  Read the whole guide before building assets or scenes; what the pack cannot do (the `missing` list in
+  `Docs/RenderPack.json`) is asset or scene work from the guide's recipe. An asset left as it came beside restyled
+  ones breaks the style.
 - **Where art comes from:** every environment model, surface and sky goes through **forge-models**: download from
   CC0 libraries (Poly Haven, ambientCG) or build by script in Blender (`python3 "<forge>/tools/forge.py" blender`
   prints the binary), then gates, a contact sheet, the restyle to the game's art style, and the Unity import. Doors, chests, vehicles,

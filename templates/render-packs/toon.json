@@ -1,0 +1,41 @@
+{
+  "family": "toon",
+  "title": "Toon and cel with outlines",
+  "summary": "Light in hard bands with a tinted shadow, a hard highlight and rim, ink lines from depth and normals.",
+  "surface": {
+    "shader": "forge",
+    "bands": 2,
+    "band_soft": 0.02,
+    "shadow_color": "#8a8fc0",
+    "shadow_floor": 0.5,
+    "spec": 0.6,
+    "spec_size": 0.15,
+    "rim": 0.3,
+    "rim_width": 0.25,
+    "wrap": 0.6,
+    "ambient_mix": 0
+  },
+  "post": {
+    "enabled": true,
+    "stage": "before_post",
+    "outline": 2.0,
+    "outline_color": "#1a1a1a",
+    "outline_depth": 1.0,
+    "outline_normal": 1.0
+  },
+  "volume": {
+    "tonemapping": "None",
+    "hdr": false,
+    "msaa": 4
+  },
+  "lighting": {
+    "sun_color": "#ffffff",
+    "sun_intensity": 1.0,
+    "sun_pitch": 50,
+    "sun_yaw": -35,
+    "shadows": "hard",
+    "ambient": "flat",
+    "ambient_sky": "#8f96b0",
+    "background": "sky"
+  }
+}

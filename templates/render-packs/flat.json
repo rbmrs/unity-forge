@@ -1,0 +1,33 @@
+{
+  "family": "flat",
+  "title": "Flat-shaded, low-poly and flat graphic",
+  "summary": "One colour per face or per shape from the palette: faceted normals, few or no tones, clean anti-aliased edges.",
+  "surface": {
+    "shader": "forge",
+    "facet": 1,
+    "wrap": 0.3,
+    "shadow_floor": 0.45,
+    "texture": 0,
+    "palette_snap": 1,
+    "ambient_mix": 0
+  },
+  "post": {
+    "enabled": false
+  },
+  "volume": {
+    "tonemapping": "None",
+    "hdr": false,
+    "msaa": 8
+  },
+  "lighting": {
+    "sun_color": "#ffffff",
+    "sun_intensity": 1.0,
+    "sun_pitch": 55,
+    "sun_yaw": -40,
+    "shadows": "hard",
+    "shadow_strength": 0.6,
+    "ambient": "flat",
+    "ambient_sky": "#9a9aa8",
+    "background": "color"
+  }
+}

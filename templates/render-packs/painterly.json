@@ -1,0 +1,48 @@
+{
+  "family": "painterly",
+  "title": "Painterly and watercolour",
+  "summary": "Soft tone planes with broken edges, colour-shifted shadows, brush strokes over a Kuwahara pass, and paper or canvas over the frame.",
+  "surface": {
+    "shader": "forge",
+    "bands": 4,
+    "band_soft": 0.15,
+    "band_noise": 0.15,
+    "wrap": 0.4,
+    "shadow_color": "#5f6fa8",
+    "shadow_floor": 0.3,
+    "noise": 0.2,
+    "noise_scale": 6,
+    "spec": 0.2,
+    "spec_size": 0.6
+  },
+  "post": {
+    "enabled": true,
+    "stage": "before_post",
+    "kuwahara": 4,
+    "paper": 0.25,
+    "paper_color": "#f3ead7",
+    "edge_darken": 0.3,
+    "wobble": 1.0,
+    "strokes": 0.7,
+    "stroke_pitch": 11,
+    "stroke_length": 1.8
+  },
+  "volume": {
+    "tonemapping": "Neutral",
+    "vignette": 0.2,
+    "hdr": true,
+    "msaa": 4
+  },
+  "lighting": {
+    "sun_color": "#fff0d6",
+    "sun_intensity": 1.4,
+    "sun_pitch": 45,
+    "sun_yaw": -35,
+    "shadows": "soft",
+    "ambient": "trilight",
+    "ambient_sky": "#a7b8d8",
+    "ambient_equator": "#b0a898",
+    "ambient_ground": "#6a5e50",
+    "background": "sky"
+  }
+}

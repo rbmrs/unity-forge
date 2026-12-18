@@ -1,0 +1,42 @@
+{
+  "family": "craft",
+  "title": "Claymation, papercraft and toy materials",
+  "summary": "Soft wrapped light on handmade matter (clay, paper, felt, plastic, porcelain), surface grain, a sheen, and a macro lens.",
+  "surface": {
+    "shader": "forge",
+    "wrap": 0.5,
+    "shadow_color": "#8a7f9a",
+    "shadow_floor": 0.3,
+    "spec": 0.35,
+    "spec_size": 0.5,
+    "noise": 0.3,
+    "noise_scale": 30,
+    "sheen": 0.2
+  },
+  "post": {
+    "enabled": false
+  },
+  "volume": {
+    "tonemapping": "Neutral",
+    "dof": "bokeh",
+    "dof_focus": 6.5,
+    "dof_aperture": 4.0,
+    "dof_focal": 60,
+    "vignette": 0.2,
+    "temperature": 5,
+    "hdr": true,
+    "msaa": 4
+  },
+  "lighting": {
+    "sun_color": "#fff0dc",
+    "sun_intensity": 1.4,
+    "sun_pitch": 45,
+    "sun_yaw": -35,
+    "shadows": "soft",
+    "ambient": "trilight",
+    "ambient_sky": "#b8c6dc",
+    "ambient_equator": "#b4aa9c",
+    "ambient_ground": "#6e6256",
+    "background": "sky"
+  }
+}

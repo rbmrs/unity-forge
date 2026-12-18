@@ -8,7 +8,11 @@
 // so the forge-models import fills them the same way. Every property sits in one UnityPerMaterial buffer, the same in
 // every pass (SRP Batcher). Light: main and additional lights with shadows, lightmaps (a tree placed as a static
 // object), Adaptive Probe Volumes or light probes; a Meta pass for the bake; LOD cross-fade in every pass. The colour
-// pass is UniversalForwardOnly, so the Deferred renderer draws it forward too.
+// pass is UniversalForwardOnly, so the Deferred renderer draws it forward too (with a DepthNormalsOnly pass for its
+// G-buffer normals).
+// Render packs (docs/art-styles/render-packs.md): RenderPack.Apply sets the game's style values here as on
+// Forge/Style Lit and turns _Styled on; the colour pass then lights with the same code (ForgeStyleLighting.hlsl, in
+// Assets/Art/Render/Shaders), the leaf translucency on top. _Styled 0 (no pack, or a realistic pack): URP's PBR.
 Shader "Forge/TreeWind"
 {
     Properties
@@ -28,6 +32,37 @@ Shader "Forge/TreeWind"
         _Flutter ("Leaf Flutter (m)", Float) = 0.035
         _FlutterSpeed ("Flutter Speed", Float) = 6.0
         _Translucency ("Leaf Translucency", Range(0, 1)) = 0.35
+
+        // the render pack's style values (RenderPack.Apply writes them; the meaning: Forge/Style Lit)
+        [HideInInspector] _Styled ("Styled", Float) = 0
+        [HideInInspector] _UseTexture ("Use Base Map", Float) = 1
+        [HideInInspector] _Bands ("Bands", Float) = 0
+        [HideInInspector] _BandSoft ("Band Edge Softness", Float) = 0.02
+        [HideInInspector] _BandNoise ("Band Edge Noise", Float) = 0
+        [HideInInspector] _Wrap ("Wrap", Float) = 0
+        [HideInInspector] _ShadowColor ("Shadow Tint", Color) = (1, 1, 1, 1)
+        [HideInInspector] _ShadowFloor ("Shadow Floor", Float) = 0.2
+        [HideInInspector] _Ambient ("Ambient", Float) = 1
+        [HideInInspector] _Spec ("Highlight", Float) = 0
+        [HideInInspector] _SpecSize ("Highlight Size", Float) = 0.3
+        [HideInInspector] _Rim ("Rim", Float) = 0
+        [HideInInspector] _RimWidth ("Rim Width", Float) = 0.3
+        [HideInInspector] _RimColor ("Rim Color", Color) = (1, 1, 1, 1)
+        [HideInInspector] _RimHard ("Rim Hard Edge", Float) = 0
+        [HideInInspector] _Facet ("Facets", Float) = 0
+        [HideInInspector] _Unlit ("Unlit", Float) = 0
+        [HideInInspector] _TriTone ("Tri-tone", Float) = 0
+        [HideInInspector] _Mono ("Mono", Float) = 0
+        [HideInInspector] _Key ("Key Colour", Float) = 0
+        [HideInInspector] _Snap ("Vertex Snap Rows", Float) = 0
+        [HideInInspector] _Affine ("Affine Texture Warp", Float) = 0
+        [HideInInspector] _Noise ("Surface Grain", Float) = 0
+        [HideInInspector] _NoiseScale ("Grain per Metre", Float) = 8
+        [HideInInspector] _Sheen ("Sheen", Float) = 0
+        [HideInInspector] _EdgeGlow ("Edge Glow", Float) = 0
+        [HideInInspector] _EdgeGlowColor ("Edge Glow Color", Color) = (0, 0.9, 1, 1)
+        [HideInInspector] _EmissionBoost ("Emission Boost", Float) = 1
+        [HideInInspector] _ForgeSourceColor ("Source Base Color", Color) = (1, 1, 1, 0)
     }
 
     SubShader
@@ -37,6 +72,7 @@ Shader "Forge/TreeWind"
 
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "../Render/Shaders/ForgeStyleFields.hlsl"
 
         TEXTURE2D(_BaseMap);            SAMPLER(sampler_BaseMap);
         TEXTURE2D(_MetallicGlossMap);   SAMPLER(sampler_MetallicGlossMap);
@@ -54,7 +90,10 @@ Shader "Forge/TreeWind"
             float _Flutter;
             float _FlutterSpeed;
             half _Translucency;
+            FORGE_STYLE_FIELDS
         CBUFFER_END
+
+        #include "../Render/Shaders/ForgeStyleCommon.hlsl"
 
         // world-space position after the wind; colour: R sway, G flutter, B phase
         float3 WindWorld(float3 positionOS, float3 normalOS, float4 colour)
@@ -75,11 +114,30 @@ Shader "Forge/TreeWind"
 
         half4 BaseColour(float2 uv)
         {
-            half4 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, uv) * _BaseColor;
-            #if defined(_ALPHATEST_ON)
-                clip(c.a - _Cutoff);
-            #endif
-            return c;
+            return ForgeBase(uv);       // the base map (its alpha only, with a pack's texture 0) times _BaseColor, clipped
+        }
+
+        // the depth-normals passes: DepthNormals (Forward, Forward+) and DepthNormalsOnly (Deferred's G-buffer normals)
+        struct DNAttributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; float4 colour : COLOR; UNITY_VERTEX_INPUT_INSTANCE_ID };
+        struct DNVaryings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 normalWS : TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID };
+
+        DNVaryings DNVert(DNAttributes input)
+        {
+            DNVaryings o = (DNVaryings)0;
+            UNITY_SETUP_INSTANCE_ID(input);
+            UNITY_TRANSFER_INSTANCE_ID(input, o);
+            o.positionCS = ForgeSnap(TransformWorldToHClip(WindWorld(input.positionOS.xyz, input.normalOS, input.colour)));
+            o.normalWS = TransformObjectToWorldNormal(input.normalOS);
+            o.uv = TRANSFORM_TEX(input.uv, _BaseMap);
+            return o;
+        }
+
+        half4 DNFrag(DNVaryings input, bool front : SV_IsFrontFace) : SV_Target
+        {
+            UNITY_SETUP_INSTANCE_ID(input);
+            BaseColour(input.uv);
+            ForgeLODFade(input.positionCS);
+            return ForgePackNormal(normalize(input.normalWS) * (front ? 1.0 : -1.0));
         }
         ENDHLSL
 
@@ -98,6 +156,7 @@ Shader "Forge/TreeWind"
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile _ LIGHTMAP_ON
@@ -108,9 +167,7 @@ Shader "Forge/TreeWind"
             #pragma multi_compile_instancing
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ProbeVolumeVariants.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
-            #if defined(LOD_FADE_CROSSFADE)
-                #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/LODCrossFade.hlsl"
-            #endif
+            #include "../Render/Shaders/ForgeStyleLighting.hlsl"
 
             struct Attributes
             {
@@ -144,7 +201,7 @@ Shader "Forge/TreeWind"
                 UNITY_TRANSFER_INSTANCE_ID(input, o);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 o.positionWS = WindWorld(input.positionOS.xyz, input.normalOS, input.colour);
-                o.positionCS = TransformWorldToHClip(o.positionWS);
+                o.positionCS = ForgeSnap(TransformWorldToHClip(o.positionWS));
                 o.normalWS = TransformObjectToWorldNormal(input.normalOS);
                 o.uv = TRANSFORM_TEX(input.uv, _BaseMap);
                 o.fog = ComputeFogFactor(o.positionCS.z);
@@ -162,52 +219,47 @@ Shader "Forge/TreeWind"
             {
                 UNITY_SETUP_INSTANCE_ID(input);
                 half4 base = BaseColour(input.uv);
-                #if defined(LOD_FADE_CROSSFADE)
-                    LODFadeCrossFade(input.positionCS);
-                #endif
+                ForgeLODFade(input.positionCS);
                 half4 mask = SAMPLE_TEXTURE2D(_MetallicGlossMap, sampler_MetallicGlossMap, input.uv);
                 float3 n = normalize(input.normalWS) * (front ? 1.0 : -1.0);
+                float3 v = GetWorldSpaceNormalizeViewDir(input.positionWS);
+                FORGE_INPUT_DATA(inputData, input, n, v)
 
-                InputData d = (InputData)0;
-                d.positionWS = input.positionWS;
-                d.positionCS = input.positionCS;
-                d.normalWS = n;
-                d.viewDirectionWS = GetWorldSpaceNormalizeViewDir(input.positionWS);
-                d.shadowCoord = TransformWorldToShadowCoord(input.positionWS);
-                d.fogCoord = input.fog;
-                d.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
-                d.shadowMask = half4(1, 1, 1, 1);
-                #if defined(LIGHTMAP_ON)
-                    d.bakedGI = SAMPLE_GI(input.staticLightmapUV, input.vertexSH, n);
-                    d.shadowMask = SAMPLE_SHADOWMASK(input.staticLightmapUV);
-                #elif defined(PROBE_VOLUMES_L1) || defined(PROBE_VOLUMES_L2)
-                    #if defined(USE_APV_PROBE_OCCLUSION)
-                        float4 vertexOcclusion = input.probeOcclusion;
-                    #else
-                        float4 vertexOcclusion = 1;
-                    #endif
-                    d.bakedGI = SAMPLE_GI(input.vertexSH, GetAbsolutePositionWS(d.positionWS), n, d.viewDirectionWS,
-                                          input.positionCS.xy, vertexOcclusion, d.shadowMask);
-                #else
-                    d.bakedGI = SAMPLE_GI(input.staticLightmapUV, input.vertexSH, n);
-                #endif
-
-                SurfaceData s = (SurfaceData)0;
-                s.albedo = base.rgb;
-                s.alpha = 1;
-                s.metallic = mask.r * _Metallic;
-                s.smoothness = mask.a * _Smoothness;
-                s.occlusion = lerp(1, mask.g, _OcclusionStrength);
-                s.specular = half3(0, 0, 0);
-                s.normalTS = half3(0, 0, 1);
-
-                half4 c = UniversalFragmentPBR(d, s);
-                // light through the leaves: the main light seen from behind a card brightens it a little
-                Light sun = GetMainLight(d.shadowCoord);
-                half back = saturate(dot(-n, sun.direction)) * sun.shadowAttenuation * _Translucency;
-                c.rgb += base.rgb * sun.color * back * (1 - mask.r);
-                c.rgb = MixFog(c.rgb, input.fog);
-                return half4(c.rgb, 1);
+                half3 colour;
+                if (_Styled > 0.5)
+                {
+                    // the render pack's lighting, as on every Forge/Style Lit surface
+                    ForgeSurface fs = (ForgeSurface)0;
+                    fs.albedo = base.rgb;
+                    fs.metallic = mask.r * _Metallic;
+                    fs.smooth = mask.a * _Smoothness;
+                    fs.occlusion = lerp(1, mask.g, _OcclusionStrength);
+                    fs.positionWS = input.positionWS;
+                    fs.normalWS = n;
+                    fs.viewWS = v;
+                    colour = ForgeStyleShade(fs, inputData);
+                }
+                else
+                {
+                    SurfaceData s = (SurfaceData)0;
+                    s.albedo = base.rgb;
+                    s.alpha = 1;
+                    s.metallic = mask.r * _Metallic;
+                    s.smoothness = mask.a * _Smoothness;
+                    s.occlusion = lerp(1, mask.g, _OcclusionStrength);
+                    s.specular = half3(0, 0, 0);
+                    s.normalTS = half3(0, 0, 1);
+                    colour = UniversalFragmentPBR(inputData, s).rgb;
+                }
+                // light through the leaves: the main light seen from behind a card brightens it a little (a lit,
+                // unlit or mono style keeps its own rule: the translucency follows the style's grey and flatness)
+                Light sun = GetMainLight(inputData.shadowCoord);
+                half back = saturate(dot(-n, sun.direction)) * sun.shadowAttenuation * _Translucency * (1 - mask.r);
+                half3 through = base.rgb * sun.color * back * (1 - _Unlit * _Styled);
+                if (_Styled > 0.5 && _Mono > 0 && _Key < 0.5) through = lerp(through, Luminance(through).xxx, _Mono);
+                colour += through;
+                colour = MixFog(colour, input.fog);
+                return half4(colour, 1);
             }
             ENDHLSL
         }
@@ -230,9 +282,6 @@ Shader "Forge/TreeWind"
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_instancing
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
-            #if defined(LOD_FADE_CROSSFADE)
-                #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/LODCrossFade.hlsl"
-            #endif
 
             float3 _LightDirection;
             float3 _LightPosition;
@@ -261,9 +310,7 @@ Shader "Forge/TreeWind"
             {
                 UNITY_SETUP_INSTANCE_ID(input);
                 BaseColour(input.uv);
-                #if defined(LOD_FADE_CROSSFADE)
-                    LODFadeCrossFade(input.positionCS);
-                #endif
+                ForgeLODFade(input.positionCS);
                 return 0;
             }
             ENDHLSL
@@ -284,9 +331,6 @@ Shader "Forge/TreeWind"
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_instancing
-            #if defined(LOD_FADE_CROSSFADE)
-                #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/LODCrossFade.hlsl"
-            #endif
 
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; float4 colour : COLOR; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
@@ -296,7 +340,7 @@ Shader "Forge/TreeWind"
                 Varyings o = (Varyings)0;
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_TRANSFER_INSTANCE_ID(input, o);
-                o.positionCS = TransformWorldToHClip(WindWorld(input.positionOS.xyz, input.normalOS, input.colour));
+                o.positionCS = ForgeSnap(TransformWorldToHClip(WindWorld(input.positionOS.xyz, input.normalOS, input.colour)));
                 o.uv = TRANSFORM_TEX(input.uv, _BaseMap);
                 return o;
             }
@@ -305,9 +349,7 @@ Shader "Forge/TreeWind"
             {
                 UNITY_SETUP_INSTANCE_ID(input);
                 BaseColour(input.uv);
-                #if defined(LOD_FADE_CROSSFADE)
-                    LODFadeCrossFade(input.positionCS);
-                #endif
+                ForgeLODFade(input.positionCS);
                 return input.positionCS.z;
             }
             ENDHLSL
@@ -322,39 +364,29 @@ Shader "Forge/TreeWind"
 
             HLSLPROGRAM
             #pragma target 3.0
-            #pragma vertex Vert
-            #pragma fragment Frag
+            #pragma vertex DNVert
+            #pragma fragment DNFrag
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_instancing
-            #if defined(LOD_FADE_CROSSFADE)
-                #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/LODCrossFade.hlsl"
-            #endif
+            ENDHLSL
+        }
 
-            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; float4 colour : COLOR; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 normalWS : TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID };
+        Pass
+        {
+            Name "DepthNormalsOnly"
+            Tags { "LightMode" = "DepthNormalsOnly" }
+            ZWrite On
+            Cull [_Cull]
 
-            Varyings Vert(Attributes input)
-            {
-                Varyings o = (Varyings)0;
-                UNITY_SETUP_INSTANCE_ID(input);
-                UNITY_TRANSFER_INSTANCE_ID(input, o);
-                o.positionCS = TransformWorldToHClip(WindWorld(input.positionOS.xyz, input.normalOS, input.colour));
-                o.normalWS = TransformObjectToWorldNormal(input.normalOS);
-                o.uv = TRANSFORM_TEX(input.uv, _BaseMap);
-                return o;
-            }
-
-            half4 Frag(Varyings input, bool front : SV_IsFrontFace) : SV_Target
-            {
-                UNITY_SETUP_INSTANCE_ID(input);
-                BaseColour(input.uv);
-                #if defined(LOD_FADE_CROSSFADE)
-                    LODFadeCrossFade(input.positionCS);
-                #endif
-                float3 n = normalize(input.normalWS) * (front ? 1.0 : -1.0);
-                return half4(NormalizeNormalPerPixel(n), 0.0);
-            }
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma vertex DNVert
+            #pragma fragment DNFrag
+            #pragma shader_feature_local _ALPHATEST_ON
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
+            #pragma multi_compile _ LOD_FADE_CROSSFADE
+            #pragma multi_compile_instancing
             ENDHLSL
         }
 
