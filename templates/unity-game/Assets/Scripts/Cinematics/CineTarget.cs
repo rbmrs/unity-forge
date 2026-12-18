@@ -1,7 +1,9 @@
-// forge-cinematics: what a cinematic camera follows and aims at instead of the character itself. It trails the
-// subject's root with a critically damped spring (about one gait cycle), at mid-body, a little ahead in the direction the
-// body faces, and turns with the body's smoothed heading. A camera reading the raw body would carry every step, turn in
-// place and speed ramp into the frame (blender-animator camera.md: smooth the target over a gait cycle, aim 0.5 m ahead).
+// forge-cinematics: what a cinematic camera follows and aims at instead of the character itself: the subject's root
+// (a character controller's root carries no step bob, unlike the hips) through a critically damped spring, at
+// mid-body, 0.5 m ahead along the body's smoothed heading, turning with that heading. A camera reading the raw body
+// would carry every turn in place and speed ramp into the frame (blender-animator camera.md: smooth the target, aim
+// 0.5 m ahead). The position spring stays short: a long one trails a running body by metres (0.5 s at 5 m/s lost the
+// subject off the frame edge in a follow shot); the heading spring is the long one.
 using UnityEngine;
 
 namespace __PROJECT__.Cinematics
@@ -15,8 +17,8 @@ namespace __PROJECT__.Cinematics
         public float HeightFraction = 0.55f;
         [Tooltip("Metres ahead of the body, along its smoothed heading.")]
         public float Lead = 0.5f;
-        [Tooltip("Seconds the position spring takes to catch up (about one gait cycle).")]
-        public float PositionSmooth = 0.5f;
+        [Tooltip("Seconds the position spring takes to catch up.")]
+        public float PositionSmooth = 0.15f;
         [Tooltip("Seconds the heading spring takes to catch up.")]
         public float HeadingSmooth = 0.8f;
 

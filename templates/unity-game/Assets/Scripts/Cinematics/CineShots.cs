@@ -1,5 +1,7 @@
 // forge-cinematics: shot presets as Cinemachine 3 rigs, and the named shot lists a capture plays. Every rig follows and
-// aims at a CineTarget (the subject smoothed over a gait cycle, mid-body, 0.5 m ahead), never at the raw body.
+// aims at a CineTarget (the subject's root smoothed, mid-body, 0.5 m ahead), never at the raw body.
+// No CinemachineDecollider: its push out of an obstacle is instant (only the return is damped), so every hit reads as a
+// 1.5-3 degree spike in the jitter gate; a shot whose path clips is caught by the clipping gate and moved instead.
 //   follow        3/4 behind, CinemachineFollow bound to the target's smoothed heading + RotationComposer; the distance
 //                 puts the subject at heightPct of the frame height (55-65% band in cine_gates.py)
 //   establishing  CinemachineOrbitalFollow (sphere) round the target, a wide lens, swept at a constant rate
@@ -59,11 +61,11 @@ namespace __PROJECT__.Cinematics
             return cam;
         }
 
-        static CinemachineRotationComposer Aim(CinemachineCamera cam, float damping)
+        static CinemachineRotationComposer Aim(CinemachineCamera cam, float damping, float down = 0f)
         {
             var c = cam.gameObject.AddComponent<CinemachineRotationComposer>();
             c.Damping = new Vector2(damping, damping);
-            c.TargetOffset = Vector3.zero;
+            c.TargetOffset = Vector3.down * down;
             return c;
         }
 
@@ -80,13 +82,15 @@ namespace __PROJECT__.Cinematics
             t.PositionDamping = new Vector3(0.3f, 0.3f, 0.3f);
             t.RotationDamping = new Vector3(0f, 0.3f, 0f);
             f.TrackerSettings = t;
-            Aim(cam, 0.3f);
+            // the aim point is 0.5 m ahead, away from a camera behind: looking down past it sets the body low in the
+            // frame, so the aim drops 15% of the height to centre the body
+            Aim(cam, 0.3f, 0.15f * target.Height);
             return new CineShot { Name = name, Type = "follow", Frames = frames, Rig = cam.gameObject };
         }
 
         /// <summary>A constant-rate orbit of sweepDegrees round the target, starting behind it.</summary>
         public static CineShot Establishing(string name, int frames, CineTarget target, Camera main, float fov = 50f,
-                                            float radiusHeights = 4f, float pitchDegrees = 22f, float sweepDegrees = 90f)
+                                            float radiusHeights = 4f, float pitchDegrees = 30f, float sweepDegrees = 90f)
         {
             var cam = Rig(name, target, main, fov);
             var o = cam.gameObject.AddComponent<CinemachineOrbitalFollow>();
