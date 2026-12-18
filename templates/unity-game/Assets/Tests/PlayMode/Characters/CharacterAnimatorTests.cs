@@ -396,7 +396,8 @@ namespace __PROJECT__.Characters.Tests
             for (var t = 0f; t < 3f && character.IsActing; t += Time.deltaTime) { Step(true); yield return null; }
             Assert.IsFalse(character.IsActing, $"{trigger}: movement in the recovery did not cancel the action");
             Assert.AreEqual(1, recovered, $"{trigger}: ActionRecovered fired {recovered} times");
-            yield return Hold(0.5f, () => Step(true));
+            // the feet step back under the pose first (up to ~0.45 s, the body waits), then it walks away
+            yield return Hold(1.2f, () => Step(true));
             Assert.Greater(Vector3.ProjectOnPlane(go.transform.position - root, Vector3.up).magnitude, 0.2f, "the body did not travel after the action");
         }
 
