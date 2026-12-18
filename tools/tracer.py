@@ -790,6 +790,8 @@ def pick_sounds(run, game, style, genre, ground_words, target, seed, wanted):
             extra = sorted([r for r in rows if r not in fit], key=lambda r: min(abs(r[1] - lo), abs(r[1] - hi)))
             fit += extra[:takes - len(fit)]
             notes.append(f'{cue}: only {len(fit)} clip(s) near {lo}-{hi} s')
+        taken = {k for ks in picks.values() for k in ks}     # one clip serves one cue: the manifest keys a clip by its cue
+        fit = [r for r in fit if r[0] not in taken] or fit
         other = used_elsewhere(game, cue)
         fresh = [r for r in fit if r[0] not in other]
         pool = (fresh if len(fresh) >= takes else fit)[:max(takes * 3, takes)]
