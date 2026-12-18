@@ -27,6 +27,7 @@ A game (new-game copies this file to <game>/Scripts/forge.py), run from any fold
   python3 Scripts/forge.py apk                        mobile games: the Android APK
   python3 Scripts/forge.py play [--scenario <n>] [--render] [--seconds 60] [--extra "..."]
   python3 Scripts/forge.py shot [--scene <Assets/...unity>] [--width 1920] [--height 1080]
+  python3 Scripts/forge.py cine <name> [--scenario <n>] [--fps 30] [--width 1920] [--height 1080] [--sound]
 Every flag also takes the old PowerShell spelling (-Method, -Render, -NoQuit, -Scene, -Platform ...).
 
 machine-setup checks the toolchain (git, git-lfs, gh, Unity Hub, ffmpeg; installs what is missing with brew or winget
@@ -46,6 +47,9 @@ the newest installed Unity 6 (or --unity, any Unity 6); after that ProjectSettin
 secondary install path, and $UNITY_HUB_EDITORS; $UNITY_EDITOR names one editor binary outright.
 `build` makes this machine's player: Build/macOS/<Project>.app, Build/Windows/<Project>.exe, Build/Linux.
 `shot` renders each build scene (or --scene) from its main camera to Logs/shots/<scene>.png.
+`cine` captures shot list <name> (Assets/Scripts/Cinematics) in the development player with graphics, silent, one PNG a
+frame at --fps game time (Time.captureFramerate), to Logs/cine/<name>/: frames/, framelog.json, <name>.mp4 (H.264,
+ffmpeg) and gates.json (cine_gates.py, beside this file: jitter, framing, feet, clipping, video spec; exit 1 on a FAIL).
 Unity locks a project: close any editor that has it open first. Logs go to <game>/Logs/forge/.
 Python 3.9+, standard library only.
 """
@@ -471,6 +475,34 @@ def cmd_whois(a):
         print(json.dumps(e, indent=2))
 
 
+def launch_player(g, exe, folder, log, render, seconds, scenario=0, sound=False, review_window=True, review=None,
+                  window=(1280, 800), extra=()):
+    """Runs the built player once (render: a window; else batchmode); its exit code, 124 when stopped at the timeout.
+    Silent (-mute) unless sound; on a Mac a rendered run is kept awake by caffeinate."""
+    if log.exists():
+        log.unlink()
+    args = [str(exe), '-logFile', str(log)]
+    args += (['-screen-fullscreen', '0', '-screen-width', str(window[0]), '-screen-height', str(window[1])] if render
+             else ['-batchmode', '-nographics'])
+    if render and review_window:
+        args += ['-review-window']          # the player moves its window to the laptop's built-in screen
+    if review:
+        args += ['-review-code', review['code'], '-review-slug', review['slug']]
+    if scenario > 0:
+        args += ['-scenario', str(scenario)]
+    args += ['-sound'] if sound else ['-mute']     # a scripted run is silent unless --sound
+    args += list(extra)
+    if HOST == 'mac' and render and shutil.which('caffeinate'):
+        args = ['caffeinate', '-d', '-i', '--'] + args   # a sleeping display stalls Metal presents: the player would hang
+    p = subprocess.Popen(resolved(args), cwd=str(folder), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        return p.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        return 124
+
+
 def cmd_play(a):
     g = find_game(a.game)
     exe, folder = player(g)
@@ -481,28 +513,14 @@ def cmd_play(a):
     log = g.logs / 'play.log'
     if log.exists():
         log.unlink()
-    args = [str(exe), '-logFile', str(log)]
-    args += ['-screen-fullscreen', '0', '-screen-width', '1280', '-screen-height', '800'] if a.render else ['-batchmode', '-nographics']
-    if a.render and not getattr(a, 'no_review_window', False):
-        args += ['-review-window']          # the player moves its window to the laptop's built-in screen
+    review = None
     if a.render:
         # a code name on the window (development builds draw it) and in the registry: "the window amber-fox-07"
-        e = review_entry(g, exe, a, log)
-        args += ['-review-code', e['code'], '-review-slug', e['slug']]
-        print(f"review: {e['code']} · {e['slug']} (forge.py whois {e['code']})")
-    if a.scenario > 0:
-        args += ['-scenario', str(a.scenario)]
-    args += ['-sound'] if getattr(a, 'sound', False) else ['-mute']     # a scripted run is silent unless --sound
-    args += shlex.split(a.extra, posix=True)
-    if HOST == 'mac' and getattr(a, 'render', False) and shutil.which('caffeinate'):
-        args = ['caffeinate', '-d', '-i', '--'] + args   # a sleeping display stalls Metal presents: the player would hang
-    p = subprocess.Popen(resolved(args), cwd=str(folder), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        code = p.wait(timeout=a.seconds)
-    except subprocess.TimeoutExpired:
-        p.kill()
-        p.wait()
-        code = 124
+        review = review_entry(g, exe, a, log)
+        print(f"review: {review['code']} · {review['slug']} (forge.py whois {review['code']})")
+    code = launch_player(g, exe, folder, log, a.render, a.seconds, scenario=a.scenario, sound=getattr(a, 'sound', False),
+                         review_window=not getattr(a, 'no_review_window', False), review=review,
+                         extra=shlex.split(a.extra, posix=True))
     if log.is_file():
         lines = [x.strip() for x in log.read_text(encoding='utf-8', errors='replace').splitlines() if 'Exception' in x or 'Error' in x]
         for x in lines[-20:]:
@@ -510,6 +528,64 @@ def cmd_play(a):
     if code == 124:
         print(f'stopped after {a.seconds} s (the timeout, not a crash)')
     g.done(code)
+
+
+def cmd_cine(a):
+    """Captures cinematic <name> (forge-cinematics): the development player with graphics, -cinematic <name>; one PNG a
+    frame (Time.captureFramerate) and the frame log; ffmpeg makes the H.264 video; cine_gates.py checks it."""
+    g = find_game(a.game)
+    exe, folder = player(g)
+    if exe is None:
+        die(f'no player build in {folder} (run: {PY} Scripts/forge.py build --development)', 2)
+    if not has('ffmpeg'):
+        die('ffmpeg not found (run machine-setup; macOS: brew install ffmpeg)', 2)
+    gates = HERE.parent / 'cine_gates.py'
+    if not gates.is_file():
+        die(f'no {gates.name} beside {HERE.name} (the kit has tools/cine_gates.py; copy it into Scripts/)', 2)
+    if not re.match(r'^[A-Za-z0-9][A-Za-z0-9_-]*$', a.name):
+        die(f"cinematic name '{a.name}': letters, digits, - and _ only", 2)
+    g.logs.mkdir(parents=True, exist_ok=True)
+    g.t0 = time.time()
+    out = g.root / 'Logs' / 'cine' / a.name
+    out.mkdir(parents=True, exist_ok=True)
+    framelog = out / 'framelog.json'
+    video = out / f'{a.name}.mp4'
+    for old in (framelog, video):
+        if old.exists():
+            old.unlink()
+    log = g.logs / 'cine.log'
+    extra = ['-cinematic', a.name, '-cine-out', str(out), '-cine-fps', str(a.fps), '-cine-width', str(a.width),
+             '-cine-height', str(a.height)]
+    if a.subject:
+        extra += ['-cine-subject', a.subject]
+    extra += shlex.split(a.extra, posix=True)
+    print(f'capturing {a.name} ({a.width}x{a.height} at {a.fps} fps, {"with sound" if a.sound else "silent"}): {out}')
+    # a small window: the frames come from a render texture at the asked size, whatever the window
+    code = launch_player(g, exe, folder, log, True, a.seconds, scenario=a.scenario, sound=a.sound, review_window=False,
+                         window=(960, 540), extra=extra)
+    if log.is_file():
+        for x in log.read_text(encoding='utf-8', errors='replace').splitlines():
+            if '[cine]' in x or 'Exception' in x:
+                print(x.strip())
+    if code == 124:
+        print(f'stopped after {a.seconds} s (the timeout, not a crash)')
+    pngs = sorted((out / 'frames').glob('*.png'))
+    if code != 0 or not framelog.is_file() or not pngs:
+        print(f'capture failed: exit {code}, {len(pngs)} frames, log {"present" if framelog.is_file() else "missing"} ({log})')
+        g.done(code or 1)
+    ff = subprocess.run(resolved(['ffmpeg', '-y', '-loglevel', 'error', '-framerate', str(a.fps), '-start_number', '0',
+                                  '-i', str(out / 'frames' / '%05d.png'), '-c:v', 'libx264', '-preset', 'slow',
+                                  '-crf', str(a.crf), '-pix_fmt', 'yuv420p', '-r', str(a.fps), '-movflags', '+faststart',
+                                  str(video)]))
+    if ff.returncode != 0 or not video.is_file():
+        print(f'ffmpeg failed (exit {ff.returncode})')
+        g.done(ff.returncode or 1)
+    print(f'video: {video} ({len(pngs)} frames)')
+    report = out / 'gates.json'
+    gcode = subprocess.run(resolved([sys.executable, str(gates), str(framelog), '--video', str(video), '--json',
+                                     str(report)])).returncode
+    print(f'gates: {report}')
+    g.done(gcode)
 
 
 def cmd_shot(a):
@@ -622,6 +698,7 @@ def cmd_new_game(a):
     runner = path / 'Scripts' / 'forge.py'
     runner.parent.mkdir(parents=True, exist_ok=True)
     runner.write_bytes(HERE.read_bytes().replace(b'\r\n', b'\n'))
+    (runner.parent / 'cine_gates.py').write_bytes((HERE.parent / 'cine_gates.py').read_bytes().replace(b'\r\n', b'\n'))
     if HOST != 'windows':
         runner.chmod(0o755)
 
@@ -1022,6 +1099,17 @@ def main():
     c.add_argument(*flag('sound'), action='store_true', help='play with sound (default: the player gets -mute)')
     c.add_argument(*flag('no-review-window'), action='store_true',
                    help='--render: leave the window where macOS puts it (default: -review-window, on the built-in screen)')
+    c = command('cine', cmd_cine, help='capture a cinematic to PNG frames + an H.264 video, then gate it (forge-cinematics)')
+    c.add_argument('name', help='the shot list (Assets/Scripts/Cinematics/CineShots.cs names it), e.g. test')
+    c.add_argument(*flag('scenario'), type=int, default=0, help='the scenario the player starts in (the tracer: 2, the autopilot plays)')
+    c.add_argument(*flag('fps'), type=int, default=30)
+    c.add_argument(*flag('width'), type=int, default=1920)
+    c.add_argument(*flag('height'), type=int, default=1080)
+    c.add_argument(*flag('crf'), type=int, default=18, help='x264 quality (lower is better; 18 is visually lossless)')
+    c.add_argument(*flag('subject'), help='the object the shots frame (default: tagged Player, else named Player)')
+    c.add_argument(*flag('seconds'), type=int, default=900, help='stop the player after this long (exit 124)')
+    c.add_argument(*flag('extra'), default='', help='more player arguments')
+    c.add_argument(*flag('sound'), action='store_true', help='with sound (default: silent, -mute)')
     c = command('whois', cmd_whois, game=False, help='which rendered play a code name on a window came from')
     c.add_argument('code', help='the code name shown on the window, e.g. amber-fox-07')
     c = command('shot', cmd_shot, help='render scenes from their main camera to Logs/shots/')
