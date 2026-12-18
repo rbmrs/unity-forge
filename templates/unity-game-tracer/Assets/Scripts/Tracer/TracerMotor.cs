@@ -206,20 +206,33 @@ namespace __PROJECT__.Tracer
             var moving = wish.sqrMagnitude > 1e-4f && speed > 0f;
             // the angle between where the body faces and where it is asked to go
             var off = moving ? Vector3.Angle(transform.forward, wish) : 0f;
-            Turning = actionLocksMovement && !Acting && moving && !strafe && off > moveAlignDegrees;
+            Turning = actionLocksMovement && !Acting && moving && !strafe && (off > moveAlignDegrees || character.IsTurning);
             if (Acting || Turning || !onLocomotion) speed = 0f;
             if (!actionLocksMovement) Turning = false;
             // after a hold or a turn the speed ramps up from 0 with the locomotion blend (no full speed on a still pose)
             travel = speed > 0f ? Mathf.MoveTowards(travel, 1f, dt / Mathf.Max(0.01f, travelRamp)) : 0f;
             if (actionLocksMovement) speed *= travel;
 
+            // a turn clip's root rotation since the last frame: the body turns by it (every frame, or it snaps back)
+            var clipYaw = character.TakeTurn();
             if (!Acting && look.sqrMagnitude > 1e-4f)
             {
-                var rate = !actionLocksMovement ? 720f : speed > 0f ? turnDegreesPerSecond : turnInPlaceDegreesPerSecond;
                 // turning before a move: face the move, not a face target
                 var want = Turning ? wish : look;
-                transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(want.normalized), rate * dt);
+                var signed = Vector3.SignedAngle(transform.forward, want, Vector3.up);
+                // standing, the bridge turns the body: its turn clip when the set has one (TurnInPlace), else a turn at
+                // its standing rate while it steps the feet (StandingTurnRate): never a free pivot on the idle pose
+                var standing = actionLocksMovement && speed <= 0f;
+                if (standing && (character.IsTurning || (Turning && character.TurnInPlace(signed))))
+                    transform.Rotate(0f, clipYaw, 0f);
+                else
+                {
+                    var rate = !actionLocksMovement ? 720f : speed > 0f ? turnDegreesPerSecond
+                        : Mathf.Min(turnInPlaceDegreesPerSecond, character.StandingTurnRate);
+                    transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(want.normalized), rate * dt);
+                }
             }
+            else if (character.IsTurning) transform.Rotate(0f, clipYaw, 0f);
 
             if (body.isGrounded && vertical < 0f) vertical = -2f;
             if (!Frozen && !Acting && input.Jump && body.isGrounded && character.Has("Jump"))
