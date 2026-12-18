@@ -1,0 +1,17 @@
+{
+    "name": "__PROJECT__.Cinematics",
+    "rootNamespace": "__PROJECT__.Cinematics",
+    "references": [
+        "Unity.Cinemachine",
+        "Unity.Timeline"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
