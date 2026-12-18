@@ -1253,16 +1253,22 @@ def go(run, a, path, style, guide, font, seed, title, view, layout, target_shape
                     runner + ['build', '--development'], force=True)
     run.check('development player builds', code == 0, 'Logs/forge/build.log')
     if code == 0:
+        # a locked Mac screen hangs a windowed player in its Metal present (#21): the rendered play runs offscreen
+        # (batchmode with graphics, the shots by Camera.Render), and the retry for a window that hung is not needed
+        locked = F.screen_locked()
+        if locked:
+            print('  the screen is locked: scenario 2 plays offscreen (batchmode with graphics, shots by Camera.Render)')
         for scenario, render, label in ((2, True, 'autopilot plays to a win (rendered, in-play shots)'),
                                         (3, False, 'nobody plays: the clock runs out to a loss')):
             played = game / 'Logs' / 'forge' / 'play.log'
-            for attempt in (1, 2):
+            for attempt in ((1,) if locked else (1, 2)):
                 # a player launched in the background can hang after its result (exit 124, the timeout): once more
                 code = run.step(f'check-play-{scenario}' + ('' if attempt == 1 else '-retry'), 'player',
                                 f'play scenario {scenario}: {label}' + ('' if attempt == 1 else ' (again: exit 124 before)'),
                                 runner + ['play', '--scenario', str(scenario), '--seconds', str(a['seconds'] + 60),
                                           '--extra=' + ('-shots' if render else '') + ('' if a.get('sound') else ' -mute')]
-                                + (['--render'] if render else []) + (['--sound'] if a.get('sound') else []),
+                                + ((['--offscreen'] if locked else ['--render']) if render else [])
+                                + (['--sound'] if a.get('sound') else []),
                                 ok_codes=(0, 124), force=True)
                 if code != 124:
                     break
