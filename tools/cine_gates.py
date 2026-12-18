@@ -16,6 +16,9 @@ Gates (limits are constants below):
             A shot may set "height_pct": [lo, hi] for its own band; other shot types have no band by default.
   feet      every contact (a run of consecutive frames with the foot's contact flag on): largest
             horizontal drift (Unity x/z) from the first contact frame, cm  < 2
+            The release counts too: for 0.1 s after a contact ends, while the foot stays on the ground (under
+            3 cm, or no higher than at its last contact frame) and has not planted again, its drift from the last
+            contact frame (a foot lock let go slid 45 cm into the idle stance with no lift; a step lifts).
   clipping  frames with "near_clip": true (camera near plane inside a collider), also "limb_clip": true
             (limb through body, from the strip check) = 0
   spec      only with --video: ffprobe fps, resolution and codec equal the log; duration = frames / fps
@@ -56,6 +59,8 @@ FOOT_DRIFT_CM = 2.0          # strict: drift must be below this
 CLIP_FRAMES = 0
 SAFE_AREA = (0.05, 0.05, 0.95, 0.95)
 HEIGHT_BANDS = {'follow': (55.0, 65.0)}   # percent of frame height
+RELEASE_S = 0.1             # feet: seconds after a contact ends that a foot on the ground is still watched
+RELEASE_LOW_M = 0.03         # feet: under this height (m, from the subject's root) a foot is on the ground
 MA_HALF = 4                  # blender-animator camera_jitter.py window: 9 frames
 
 
@@ -230,28 +235,56 @@ def gate_framing(log):
                 height_out_of_band=height_bad[:20], height_out_of_band_count=len(height_bad))
 
 
+def _foot_height(f):
+    h = f.get('height')
+    return f['position'][1] if h is None else h
+
+
+def _release_drift(frames, k, name, fps):
+    """Largest horizontal drift (m) from the last contact frame frames[k], over the frames after it while the foot
+    stays on the ground and has not planted again, up to RELEASE_S: a foot that slides off its spot as a contact
+    ends (a lock let go) is caught; one that lifts to step is not."""
+    last = frames[k]['feet'][name]
+    p0, h0 = last['position'], _foot_height(last)
+    drift = 0.0
+    for n, fr in enumerate(frames[k + 1:k + 1 + max(1, round(RELEASE_S * fps))], 1):
+        f = (fr.get('feet') or {}).get(name)
+        if not f or f.get('contact') or fr['index'] != frames[k]['index'] + n:
+            break
+        h = _foot_height(f)
+        if not (h < RELEASE_LOW_M or h <= h0 + 0.005):
+            break
+        drift = max(drift, math.hypot(f['position'][0] - p0[0], f['position'][2] - p0[2]))
+    return drift
+
+
 def gate_feet(log):
     contacts = []
-    names = sorted({n for fr in log['frames'] for n in (fr.get('feet') or {})})
+    frames = log['frames']
+    fps = log.get('fps') or 30
+    names = sorted({n for fr in frames for n in (fr.get('feet') or {})})
     for name in names:
         seg = []
 
         def close(seg):
             if not seg:
                 return
-            p0 = seg[0][1]
-            drift = max(math.hypot(p[0] - p0[0], p[2] - p0[2]) for _, p in seg)
-            contacts.append({'foot': name, 'frames': [seg[0][0], seg[-1][0]], 'drift_cm': round(drift * 100, 3)})
+            p0 = seg[0][2]
+            drift = max(math.hypot(p[0] - p0[0], p[2] - p0[2]) for _, _, p in seg)
+            release = _release_drift(frames, seg[-1][1], name, fps)
+            contacts.append({'foot': name, 'frames': [seg[0][0], seg[-1][0]],
+                             'drift_cm': round(max(drift, release) * 100, 3),
+                             'inside_cm': round(drift * 100, 3), 'release_cm': round(release * 100, 3)})
 
         prev = None
-        for fr in log['frames']:
+        for k, fr in enumerate(frames):
             f = (fr.get('feet') or {}).get(name)
             on = bool(f and f.get('contact'))
             if on and seg and prev is not None and fr['index'] != prev + 1:
                 close(seg)
                 seg = []
             if on:
-                seg.append((fr['index'], f['position']))
+                seg.append((fr['index'], k, f['position']))
             elif seg:
                 close(seg)
                 seg = []

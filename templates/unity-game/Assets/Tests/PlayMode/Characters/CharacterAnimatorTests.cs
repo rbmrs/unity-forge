@@ -466,6 +466,100 @@ namespace __PROJECT__.Characters.Tests
         }
 
         [UnityTest]
+        public IEnumerator Standing_turn_keeps_planted_feet([ValueSource(nameof(Prefabs))] string path)
+        {
+            yield return Spawn(path);
+            if (!animator.isHuman || !character.stepFeetWhileTurning) Assert.Ignore("the feet step only on a Humanoid with stepFeetWhileTurning");
+            var feet = Feet(animator);
+            yield return Hold(1f, () => character.Move(Vector3.zero, Time.deltaTime));
+            var contacts = new Contacts(feet);
+            // the motor turns the body by hand while it stands (a lock-on, a set without turn clips): 180 one way, 90 back
+            foreach (var degrees in new[] { 180f, -90f })
+            {
+                var left = Mathf.Abs(degrees);
+                while (left > 0f)
+                {
+                    var step = Mathf.Min(left, character.StandingTurnRate * Time.deltaTime);
+                    left -= step;
+                    character.Move(Vector3.zero, Time.deltaTime);
+                    go.transform.Rotate(0f, Mathf.Sign(degrees) * step, 0f);
+                    yield return null;
+                    contacts.Sample();
+                }
+                yield return Hold(1f, () => { character.Move(Vector3.zero, Time.deltaTime); contacts.Sample(); });
+            }
+            Debug.Log($"[characters] {path}: standing turn at {character.StandingTurnRate:0} deg/s: {contacts}");
+            Assert.LessOrEqual(contacts.Worst, 0.02f * go.transform.lossyScale.y, $"a planted foot slid during a standing turn: {contacts}");
+        }
+
+        [UnityTest]
+        public IEnumerator Action_end_steps_the_feet([ValueSource(nameof(Prefabs))] string path)
+        {
+            yield return Spawn(path);
+            var trigger = ActionTrigger();
+            if (trigger == null) Assert.Ignore("this set has no action");
+            if (!animator.isHuman || !character.lockFeetWhileActing) Assert.Ignore("the action foot lock is on a Humanoid only");
+            var feet = Feet(animator);
+            var ground = 0f;
+            // walk into the action (the run's last stride leaves the feet apart), then stand through it and after it
+            var walk = character.SpeedOf("walk") > 0f ? character.SpeedOf("walk") : character.TopSpeed;
+            yield return Hold(1f, () => go.transform.position += character.Move(go.transform.forward * walk, Time.deltaTime) * Time.deltaTime);
+            character.Trigger(trigger);
+            var lowest = float.MaxValue;
+            for (var t = 0f; t < 6f && character.IsActing; t += Time.deltaTime)
+            {
+                go.transform.position += character.Move(Vector3.zero, Time.deltaTime) * Time.deltaTime;
+                yield return null;
+                lowest = Mathf.Min(lowest, feet.Min(f => f.position.y));
+            }
+            Assert.IsFalse(character.IsActing, $"{trigger} never recovered");
+            ground = go.transform.position.y;
+            // from the end of the action: a foot the lock held steps (lifted) to the idle stance, it does not slide there
+            var contacts = new Contacts(feet);
+            yield return Hold(1.5f, () => { go.transform.position += character.Move(Vector3.zero, Time.deltaTime) * Time.deltaTime; contacts.Sample(); });
+            Debug.Log($"[characters] {path}: after {trigger} standing: {contacts}; the feet {(lowest - ground) * 100f:0.0} cm above the root at their lowest in the action");
+            Assert.LessOrEqual(contacts.Worst, 0.02f * go.transform.lossyScale.y, $"a foot slid into the idle stance after {trigger}: {contacts}");
+        }
+
+        /// <summary>Planted contacts of the feet (a run of samples with the foot within 2 cm of the lowest height it has
+        /// been at and not rising or falling faster than 0.3 m/s): the largest horizontal drift of one contact from where
+        /// it began, so a foot that slides or pops sideways at ground height is caught, and a foot that lifts to step (or
+        /// sets down at the end of a step) is not.</summary>
+        class Contacts
+        {
+            readonly Transform[] feet;
+            readonly float[] low;
+            readonly Vector3?[] start;
+            readonly float[] lastY;
+            public float Worst { get; private set; }
+            public int Count { get; private set; }
+
+            public Contacts(Transform[] feet)
+            {
+                this.feet = feet;
+                low = feet.Select(f => f.position.y).ToArray();
+                start = new Vector3?[feet.Length];
+                lastY = feet.Select(f => f.position.y).ToArray();
+            }
+
+            public void Sample()
+            {
+                for (var i = 0; i < feet.Length; i++)
+                {
+                    var p = feet[i].position;
+                    low[i] = Mathf.Min(low[i], p.y);
+                    var vertical = Time.deltaTime > 0f ? Mathf.Abs(p.y - lastY[i]) / Time.deltaTime : 0f;
+                    lastY[i] = p.y;
+                    if (p.y > low[i] + 0.02f || vertical > 0.3f) { start[i] = null; continue; }
+                    if (start[i] == null) { start[i] = p; Count++; }
+                    Worst = Mathf.Max(Worst, Vector3.ProjectOnPlane(p - start[i].Value, Vector3.up).magnitude);
+                }
+            }
+
+            public override string ToString() => $"{Count} planted contacts, the worst drifted {Worst * 100f:0.0} cm";
+        }
+
+        [UnityTest]
         public IEnumerator Turn_then_move_keeps_facing_and_travel_together([ValueSource(nameof(Prefabs))] string path)
         {
             yield return Spawn(path);

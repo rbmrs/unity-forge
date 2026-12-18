@@ -125,6 +125,11 @@ namespace __PROJECT__.Characters
         /// <summary>From the moment an action is asked (attack, shot, hit, death, interaction, pick-up) until its
         /// recovery has blended out: the body does not travel (Move returns 0) unless moveWhileActing.</summary>
         public bool IsActing => acting || asked;
+        // the feet an action held step back under the pose before the body travels (a 0.1 s release into a run slid a
+        // held foot 39 cm over the ground): the held weight of a lock not yet released, then the steps (StepTurn)
+        bool FeetSettling => Animator != null && Animator.isHuman && lockFeetWhileActing && stepFeetWhileTurning && !Dead
+            && (settling || (actionHeld && !acting && (lockWeight[0] > 0f || lockWeight[1] > 0f)));
+
         /// <summary>An action has recovered: the body may turn and travel again.</summary>
         public event Action ActionRecovered;
         /// <summary>The action is in its recovery (after its HitEnd or ComboClose event, or past cancelAt): a Move with
@@ -155,6 +160,8 @@ namespace __PROJECT__.Characters
         readonly float[] lockWeight = new float[2], groundY = new float[2];
         readonly bool[] locked = new bool[2];
         bool locking;
+        bool actionHeld;      // lockWeight is the action lock's (not the step mode's hand-over): its end steps the feet
+        bool settling;        // the step mode steps the feet back under the pose after an action (the body waits)
         // a standing turn without a turn clip: the feet stay planted and step (OnAnimatorIK, StepTurn)
         bool stepping;                                      // the step mode is on
         float lastYaw = float.NaN, turnedAt = -1f;
@@ -194,7 +201,7 @@ namespace __PROJECT__.Characters
         public Vector3 Move(Vector3 velocity, float deltaTime)
         {
             if (!moveWhileActing && IsActing && CanCancel && new Vector2(velocity.x, velocity.z).sqrMagnitude > 1e-4f) CancelAction();
-            var acting = !moveWhileActing && (IsActing || asked || Dead);
+            var acting = !moveWhileActing && (IsActing || asked || Dead || FeetSettling);
             travel = acting ? 0f : Mathf.MoveTowards(travel, 1f, deltaTime / Mathf.Max(0.01f, travelReturn));
             var flat = new Vector3(velocity.x, 0f, velocity.z) * travel;
             if (sideByTurning) TurnOntoDiagonal(flat, deltaTime);
@@ -623,8 +630,10 @@ namespace __PROJECT__.Characters
 
         // Planted feet hold during a standing action: on the first frame of the action each foot's height is the
         // ground; while the clip keeps a foot within 3 cm of it the foot stays where it was planted (its height and
-        // tilt the clip's), lifted it steps freely, set down it plants anew. A foot is held at once and let go over
-        // 0.1 s, so the end of the action does not snap it. The base layer and the full-body copies of the action layers have an IK pass.
+        // tilt the clip's, its heading held; never under the ground), lifted it steps freely, set down it plants anew. A foot is held at
+        // once; when the action has blended out, each held foot steps to where the pose puts it, one foot at a time
+        // (StepTurn), while Move holds the body (FeetSettling). The base layer and the
+        // full-body copies of the action layers have an IK pass.
         void OnAnimatorIK(int layer)
         {
             if (!Animator.isHuman) return;
@@ -639,7 +648,14 @@ namespace __PROJECT__.Characters
                 {
                     if (!locking) groundY[i] = p.y;
                     var planted = p.y < groundY[i] + 0.03f * Scale;
-                    if (planted && !locked[i]) { lockAt[i] = p; lockRot[i] = Animator.GetIKRotation(goal); }
+                    // a foot plants where it is seen: a foot the step mode or the last lock still holds (an attack asked
+                    // while the feet step back) stays there, it does not snap to the pose
+                    if (planted && !locked[i])
+                    {
+                        var w = Mathf.Clamp01(lockWeight[i]);
+                        lockAt[i] = Vector3.Lerp(p, lockAt[i], w);
+                        lockRot[i] = Quaternion.Slerp(Animator.GetIKRotation(goal), lockRot[i], w);
+                    }
                     locked[i] = planted;
                 }
                 else locked[i] = false;
@@ -648,23 +664,31 @@ namespace __PROJECT__.Characters
                 if (lockWeight[i] <= 0f) continue;
                 Animator.SetIKPositionWeight(goal, lockWeight[i]);
                 Animator.SetIKRotationWeight(goal, lockWeight[i]);
-                Animator.SetIKPosition(goal, new Vector3(lockAt[i].x, p.y, lockAt[i].z));
-                Animator.SetIKRotation(goal, lockRot[i]);
+                var rot = Heading(lockRot[i], Animator.GetIKRotation(goal));
+                Animator.SetIKPosition(goal, OnGround(i, new Vector3(lockAt[i].x, p.y, lockAt[i].z), rot));
+                Animator.SetIKRotation(goal, rot);
             }
-            if (layer == 0) locking = on;
+            if (layer == 0)
+            {
+                locking = on;
+                if (on) actionHeld = true;
+                else if (lockWeight[0] <= 0f && lockWeight[1] <= 0f) actionHeld = false;
+            }
         }
 
         // A standing turn with no turn clip (the set has none, or a motor turns the body by hand while it stands): each
         // foot stays where it was planted while the body turns over it; when the pose has pulled a foot stepDistance
         // away, that foot steps (lifted stepLift, over stepTime) to where the pose puts it, one foot at a time. The turn
         // is seen from the body's yaw; the mode stays on after the turn until both feet are back under the pose, so
-        // the end of the turn neither snaps nor slides a foot. True while it holds the feet (the action lock waits).
+        // the end of the turn neither snaps nor slides a foot. The end of a standing action's foot lock starts the mode
+        // too: the held feet step back under the pose (a 0.1 s release popped them 45 cm into the idle stance). True
+        // while it holds the feet (the action lock waits).
         bool StepTurn(int layer)
         {
             if (layer != 0)
             {
                 if (!stepping) return false;
-                for (var i = 0; i < 2; i++) SetFoot(i == 0 ? AvatarIKGoal.LeftFoot : AvatarIKGoal.RightFoot, goalPos[i], goalRot[i]);
+                for (var i = 0; i < 2; i++) SetFoot(i, goalPos[i], goalRot[i]);
                 return true;
             }
             var yaw = transform.eulerAngles.y;
@@ -680,17 +704,19 @@ namespace __PROJECT__.Characters
             var turning = can && now - turnedAt < 0.1f;
             var p = new Vector3[2];
             var r = new Quaternion[2];
-            var off = new float[2];
             for (var i = 0; i < 2; i++)
             {
                 var goal = i == 0 ? AvatarIKGoal.LeftFoot : AvatarIKGoal.RightFoot;
                 p[i] = Animator.GetIKPosition(goal);
                 r[i] = Animator.GetIKRotation(goal);
-                off[i] = stepping ? Vector3.ProjectOnPlane(p[i] - goalPos[i], Vector3.up).magnitude : 0f;
             }
             if (!stepping)
             {
-                if (!turning) return false;
+                // the action's foot lock has ended (its weight still holds a foot) and the body stands
+                var released = can && actionHeld && (lockWeight[0] > 0f || lockWeight[1] > 0f);
+                if (!turning && !released) return false;
+                settling = released;
+                actionHeld = locking = false;
                 // the turn starts: both feet plant where they stand now (where the action lock still holds them, else
                 // where the pose has them): a turn out of an action's recovery must not snap a held foot
                 stepping = true;
@@ -707,10 +733,14 @@ namespace __PROJECT__.Characters
             else if (!can && stepFoot < 0)
             {
                 // a move, an action or a turn clip takes over: the feet follow the pose again, let go over 0.1 s
-                stepping = false;
+                stepping = settling = false;
                 HandOver();
                 return false;
             }
+            // how far the pose pulls each foot from where it is held (after the mode starts: a release starts it with
+            // the feet apart and no turn, so the step must see the pull on its first frame)
+            var off = new float[2];
+            for (var i = 0; i < 2; i++) off[i] = Vector3.ProjectOnPlane(p[i] - goalPos[i], Vector3.up).magnitude;
             var settle = 0.005f * Scale;
             if (stepFoot < 0)
             {
@@ -725,7 +755,7 @@ namespace __PROJECT__.Characters
                 }
                 else if (!turning)
                 {
-                    stepping = false;      // both feet are back under the pose: it holds them again
+                    stepping = settling = false;      // both feet are back under the pose: it holds them again
                     HandOver();
                     return false;
                 }
@@ -748,7 +778,7 @@ namespace __PROJECT__.Characters
             {
                 // a planted foot keeps its place; its height follows the pose
                 if (i != stepFoot) goalPos[i] = new Vector3(goalPos[i].x, p[i].y, goalPos[i].z);
-                SetFoot(i == 0 ? AvatarIKGoal.LeftFoot : AvatarIKGoal.RightFoot, goalPos[i], goalRot[i]);
+                SetFoot(i, goalPos[i], goalRot[i]);
             }
             return true;
         }
@@ -760,12 +790,35 @@ namespace __PROJECT__.Characters
             stepFoot = -1;
         }
 
-        void SetFoot(AvatarIKGoal goal, Vector3 position, Quaternion rotation)
+        void SetFoot(int i, Vector3 position, Quaternion rotation)
         {
+            var goal = i == 0 ? AvatarIKGoal.LeftFoot : AvatarIKGoal.RightFoot;
+            rotation = Heading(rotation, Animator.GetIKRotation(goal));
             Animator.SetIKPositionWeight(goal, 1f);
             Animator.SetIKRotationWeight(goal, 1f);
-            Animator.SetIKPosition(goal, position);
+            Animator.SetIKPosition(goal, OnGround(i, position, rotation));
             Animator.SetIKRotation(goal, rotation);
+        }
+
+        // a held foot keeps the way it points (its heading) and takes its tilt from the pose: the tilt held from the
+        // run's last stride (heel up, toes down) with the foot set on the ground sank the toes 9 cm into the floor
+        static Quaternion Heading(Quaternion held, Quaternion pose)
+        {
+            var a = Vector3.ProjectOnPlane(held * Vector3.forward, Vector3.up);
+            var b = Vector3.ProjectOnPlane(pose * Vector3.forward, Vector3.up);
+            if (a.sqrMagnitude < 1e-4f || b.sqrMagnitude < 1e-4f) return held;
+            return Quaternion.AngleAxis(Vector3.SignedAngle(b, a, Vector3.up), Vector3.up) * pose;
+        }
+
+        // a held foot's goal raised so its sole is not under the ground the body stands on (its root): an attack clip
+        // that sets the feet 6.5 cm lower than the walk sank a held foot into the floor
+        Vector3 OnGround(int i, Vector3 position, Quaternion rotation)
+        {
+            var bottom = i == 0 ? Animator.leftFeetBottomHeight : Animator.rightFeetBottomHeight;
+            var sole = position.y + (rotation * new Vector3(0f, -bottom, 0f)).y;
+            var ground = transform.position.y;
+            if (sole < ground) position.y += ground - sole;
+            return position;
         }
 
         /// <summary>Sets the bool of a held slot by its parameter name ("Victory", "Sit", ...).</summary>

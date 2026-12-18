@@ -35,9 +35,9 @@ def make_log(yaw=None, shots=None):
         for name, phase in (('LeftFoot', 0), ('RightFoot', 1)):
             step = i // 15
             contact = step % 2 == phase
-            # planted foot stays where the step started; swinging foot moves
+            # planted foot stays where the step started; swinging foot lifts 10 cm and moves
             x = (step - phase) * 0.5 if contact else i * 0.033
-            feet[name] = {'position': [x, 0.0, 0.1 * phase], 'contact': contact}
+            feet[name] = {'position': [x, 0.0 if contact else 0.1, 0.1 * phase], 'contact': contact}
         frames.append({
             'index': i, 'time': i / FPS,
             'camera': {'position': [i * 2.0 / FPS, 1.6, -4.0], 'rotation': yaw_q(yaw(i)), 'fov': 40.0},
@@ -103,6 +103,35 @@ class CineGates(unittest.TestCase):
         self.assertAlmostEqual(g['feet']['value'], 2.8, places=2)
         self.assertEqual(g['feet']['worst'][0]['frames'], [0, 14])
         self.assertFalse(r['pass'])
+
+    def test_foot_pop_after_contact_fails(self):
+        log = make_log()
+        # LeftFoot contact frames 0-14 holds still; then it slides 45 cm at ground height in 2 frames, no lift
+        for i, x in ((15, 0.2), (16, 0.45), (17, 0.45)):
+            log['frames'][i]['feet']['LeftFoot']['position'] = [x, 0.0, 0.0]
+        r, g = gates(log)
+        self.assertFalse(g['feet']['pass'])
+        self.assertAlmostEqual(g['feet']['value'], 45.0, places=2)
+        w = g['feet']['worst'][0]
+        self.assertEqual(w['frames'], [0, 14])
+        self.assertEqual(w['inside_cm'], 0.0)
+        self.assertFalse(r['pass'])
+
+    def test_foot_lifted_after_contact_passes(self):
+        log = make_log()
+        # the same 45 cm after the contact, lifted 4 cm (a step): not a slide
+        for i, x in ((15, 0.2), (16, 0.45), (17, 0.45)):
+            log['frames'][i]['feet']['LeftFoot']['position'] = [x, 0.04, 0.0]
+        _, g = gates(log)
+        self.assertTrue(g['feet']['pass'], g['feet'])
+
+    def test_foot_pop_uses_logged_height(self):
+        log = make_log()
+        # positions at y 0 but FrameLog's height says the foot is 8 cm up: a step, not a slide
+        for i, x in ((15, 0.2), (16, 0.45)):
+            log['frames'][i]['feet']['LeftFoot'].update(position=[x, 0.0, 0.0], height=0.08)
+        _, g = gates(log)
+        self.assertTrue(g['feet']['pass'], g['feet'])
 
     def test_subject_out_of_frame_fails(self):
         log = make_log()

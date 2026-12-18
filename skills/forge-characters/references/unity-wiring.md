@@ -215,14 +215,16 @@ controller.Move(v * Time.deltaTime);
 | `bool IsTurning` (property) | a turn clip plays, or a turn asked still has degrees to give. |
 | `float StandingTurnRate` (property) | degrees a second a motor turns the body standing when `TurnInPlace` returns false (no turn clip). With `stepFeetWhileTurning` (on) a Humanoid's feet stay planted under a standing turn and step one at a time (foot IK, `stepDistance` 10 cm, `stepTime` 0.22 s, `stepLift` 7 cm): never a free pivot on the idle pose. |
 | `Vector3 TakeLunge()` | the action clip's own root motion since the last call (zero for in-place clips). |
-| `bool lockFeetWhileActing` (field, default true) | while a full-body action plays standing, a foot the clip keeps within 3 cm of the ground holds where it was planted (foot IK on the base layer and the full-body copies, weights fading over 0.1 s); a lifted foot steps freely. A standing jab's shuffle slid the feet 5.7 cm. |
+| `bool lockFeetWhileActing` (field, default true) | while a full-body action plays standing, a foot the clip keeps within 3 cm of the ground holds where it was planted (foot IK on the base layer and the full-body copies), never under the ground; a lifted foot steps freely. When the action has blended out, each held foot steps to the idle stance one at a time (the standing turn's step; a 0.1 s release slid them 45 cm), and `Move` holds the body (returns 0) until both have stepped, about 0.2 to 0.45 s. A standing jab's shuffle slid the feet 5.7 cm. |
 | `bool moveWhileActing` (field, default false) | the opt-out: the body travels whatever plays (an upper-body attack while running) and `Move` returns the velocity as given. |
 | `void BeforeAnimator(float dt)`, `void AfterAnimator()` | what `Update` and `LateUpdate` do; an edit-mode tool that steps the Animator calls them around `Animator.Update(dt)` (the gates do). |
 
 The state tags behind it (the builder writes them): `Use` (attack, shoot, reload, melee: a holstered prop comes to
 the hand), `Action` (hit, stagger, death, interact, pick-up, draw, holster). Gate C30 and the PlayMode tests
 `Action_roots_the_body` and `No_moonwalk` hold the contract: the body never travels faster than 0.2 m/s on legs that
-take less than 90 % of their pose from locomotion.
+take less than 90 % of their pose from locomotion. `Standing_turn_keeps_planted_feet` (a 180 and a 90 turned by hand
+at `StandingTurnRate`) and `Action_end_steps_the_feet` (1.5 s after a standing action) hold each planted contact of
+the feet to <= 2 cm of drift.
 
 ## A sample motor (third person; the game writes its own)
 
