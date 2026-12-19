@@ -32,6 +32,10 @@ Format (the reference is skills/forge-cinematics/references/beats.md):
      "stills": [60],               # optional: frames (capture-wide, inside the beat) kept as store stills
      "subject_in_frame": true,     # optional: false = no subject to frame (the framing gate skips the beat)
      "height_pct": [50, 70],       # optional: the subject's height band, % of the frame (follow: 55-65 by default)
+     "feet_visible": false,        # optional: the subject's feet are out of frame (a waist-up shot): the feet gate
+                                   #   does not ask this beat for planted feet (default true: feet must log contacts)
+     "occluded": true,             # optional: the beat means to hide the subject (behind a wall, in a crowd): the
+                                   #   occlusion gate skips it (a reveal beat is skipped anyway)
      "note": "free text"}          # optional, shown in STORYBOARD.md
   ]
 }
@@ -46,7 +50,7 @@ SHOTS = ('establishing', 'follow', 'over_shoulder', 'action', 'reveal')
 ACTIONS = ('idle', 'walk', 'run', 'attack')
 CAMERA_KEYS = ('angle', 'dist', 'height', 'lens')
 BEAT_KEYS = {'id', 'frames', 'shot', 'action', 'camera', 'transition', 'whip', 'stills', 'subject_in_frame',
-             'height_pct', 'note'}
+             'height_pct', 'feet_visible', 'occluded', 'note'}
 TOP_KEYS = {'name', 'fps', 'subject', 'beats', 'note'}
 ACTION_KEYS = {'do', 'heading', 'at'}
 ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]*$')
@@ -226,8 +230,9 @@ def check(sheet, folder_name=None):
             errors.append(f'{where}: whip {b["whip"]!r}: true or false')
         if b.get('whip') and shot not in ('action', 'establishing'):
             warnings.append(f'{where}: a whip in a {shot} shot (the presets allow whips in action shots)')
-        if 'subject_in_frame' in b and not isinstance(b['subject_in_frame'], bool):
-            errors.append(f'{where}: subject_in_frame {b["subject_in_frame"]!r}: true or false')
+        for k in ('subject_in_frame', 'feet_visible', 'occluded'):
+            if k in b and not isinstance(b[k], bool):
+                errors.append(f'{where}: {k} {b[k]!r}: true or false')
         if 'stills' in b:
             st = b['stills']
             if not isinstance(st, list) or not all(_int(x) for x in st):
@@ -273,6 +278,8 @@ def normalise(sheet, name=None):
         out['whip'] = bool(b.get('whip', False))
         out['stills'] = list(b.get('stills', []))
         out['subjectInFrame'] = bool(b.get('subject_in_frame', True))
+        out['feetVisible'] = bool(b.get('feet_visible', True))
+        out['occluded'] = bool(b.get('occluded', False))
         lo, hi = b.get('height_pct', [0.0, 0.0])
         out['heightLo'], out['heightHi'] = float(lo), float(hi)
         out['worldBinding'] = p['binding'] == 'world'

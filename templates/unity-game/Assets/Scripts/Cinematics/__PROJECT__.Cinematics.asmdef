@@ -3,7 +3,8 @@
     "rootNamespace": "__PROJECT__.Cinematics",
     "references": [
         "Unity.Cinemachine",
-        "Unity.Timeline"
+        "Unity.Timeline",
+        "Unity.RenderPipelines.Universal.Runtime"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

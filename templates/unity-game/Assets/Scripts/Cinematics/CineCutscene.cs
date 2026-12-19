@@ -30,6 +30,8 @@ namespace __PROJECT__.Cinematics
             public string Id, Shot, Action;
             public int First, Last, BlendIn;
             public bool SubjectInFrame = true, Whip;
+            public bool FeetVisible = true;    // false: the subject's feet are out of frame (the feet gate skips it)
+            public bool Occluded;              // the beat means to hide the subject (the occlusion gate skips it)
             public int[] Stills = new int[0];
             public float HeightLo, HeightHi;   // 0, 0: the shot type's band
         }
@@ -51,6 +53,8 @@ namespace __PROJECT__.Cinematics
         public CineTarget Target { get; private set; }
         public PlayableDirector Director => director != null ? director : director = GetComponent<PlayableDirector>();
         public bool Playing { get; private set; }
+        /// <summary>Played for a portrait frame: every rig reframed (CineRig.Portrait), the vertical pass.</summary>
+        public bool Portrait { get; private set; }
         /// <summary>A still frame's signal fired (capture-wide frame).</summary>
         public event Action<int> Still;
         public event Action<CineCutscene> Finished;
@@ -88,9 +92,12 @@ namespace __PROJECT__.Cinematics
         }
 
         /// <summary>Binds the Timeline to the scene and plays it from frame 0, through camera (null: the main camera).
-        /// Manual (a capture): the Timeline moves only on Step, one call per frame.</summary>
-        public bool Begin(Transform subject = null, Action<CineCutscene> finished = null, Camera camera = null, bool manual = false)
+        /// Manual (a capture): the Timeline moves only on Step, one call per frame. Portrait: every beat reframed for a
+        /// tall frame (CineRig), as the vertical pass needs.</summary>
+        public bool Begin(Transform subject = null, Action<CineCutscene> finished = null, Camera camera = null, bool manual = false,
+                          bool portrait = false)
         {
+            Portrait = portrait;
             Subject = subject != null ? subject : FindSubject(SubjectName);
             if (Subject == null)
             {
@@ -111,7 +118,7 @@ namespace __PROJECT__.Cinematics
             Target.Subject = Subject;
             Target.Height = HeightOf(Subject);
             Target.Snap();
-            foreach (var r in Rigs) if (r != null) r.Bind(Target, Target.Height, cam);
+            foreach (var r in Rigs) if (r != null) r.Bind(Target, Target.Height, cam, portrait);
             var timeline = Director.playableAsset as TimelineAsset;
             if (timeline == null)
             {

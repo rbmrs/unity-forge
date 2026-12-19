@@ -16,7 +16,9 @@
 // bands, stills). Else <name> is a shot list in code (CineShots).
 // The subject is -cine-subject, else the object tagged Player, else the one named Player. The other Cinemachine cameras
 // are off while the shots play; the brain cuts between shots (no blend). Silent unless -sound.
-// A portrait size (height > width, the vertical format) is its own pass: CineShots reframes the presets for it.
+// A portrait size (height > width, the vertical format) is its own pass: CineShots reframes the presets for it, and a
+// cutscene reframes every beat's rig (CineRig.Portrait); the log says "portrait_reframed": true only then, and logs
+// the portrait height bands (CineRig.PortraitBand).
 // Output: <dir>/frames/00000.png ..., <dir>/framelog.json; one "[cine]" line per step in the player log; the player
 // quits with 0 when every frame is saved, 2 on a setup error (no camera, unknown name).
 using System;
@@ -43,7 +45,7 @@ namespace __PROJECT__.Cinematics
         CineCutscene cut;
         readonly List<FrameLog.Shot> logShots = new List<FrameLog.Shot>();
         readonly List<Behaviour> disabled = new List<Behaviour>();
-        bool done, started, portrait;
+        bool done, started, portrait, reframed;
         int settled;
 
         public static CinePlayer Instance { get; private set; }
@@ -145,7 +147,7 @@ namespace __PROJECT__.Cinematics
                 shots = CineShots.Build(cineName, target, cam, portrait);
                 if (shots == null) { Fail($"unknown cinematic '{cineName}' (known: {string.Join(", ", CineShots.Names)}, or a cutscene in Resources/Cinematics)"); yield break; }
             }
-            else if (portrait) Debug.LogWarning($"[cine] cutscene {cineName}: a portrait pass uses the landscape rigs (BEATS.json has no portrait framing yet)");
+            reframed = portrait;   // CineShots.Build(portrait) and Begin(portrait) both reframe every shot
 
             var frames = Path.Combine(outDir, "frames");
             Directory.CreateDirectory(frames);
@@ -162,10 +164,16 @@ namespace __PROJECT__.Cinematics
             var total = 0;
             if (cut != null)
             {
-                foreach (var b in cut.Beats)
+                for (var i = 0; i < cut.Beats.Length; i++)
+                {
+                    var b = cut.Beats[i];
+                    var rig = i < cut.Rigs.Length ? cut.Rigs[i] : null;
+                    var band = portrait ? CineRig.PortraitBand(b.Shot, b.HeightLo, b.HeightHi, rig != null ? rig.FollowPct : 60f)
+                             : b.HeightHi > 0f ? new Vector2(b.HeightLo, b.HeightHi) : (Vector2?)null;
                     logShots.Add(new FrameLog.Shot { Name = b.Id, Type = b.Shot, First = b.First, Last = b.Last,
                                                      Subject = b.SubjectInFrame, Stills = b.Stills, Whip = b.Whip, Blend = b.BlendIn,
-                                                     HeightBand = b.HeightHi > 0f ? new Vector2(b.HeightLo, b.HeightHi) : (Vector2?)null });
+                                                     HeightBand = band, FeetHidden = !b.FeetVisible, Occluded = b.Occluded });
+                }
                 total = cut.Frames;
             }
             else
@@ -187,7 +195,7 @@ namespace __PROJECT__.Cinematics
             if (cut != null)
             {
                 // the Timeline stepped by hand, frame k at k / fps, while Time.captureFramerate steps the game 1/fps
-                if (!cut.Begin(subject, null, cam, manual: true)) { Fail($"cutscene {cineName} did not start"); yield break; }
+                if (!cut.Begin(subject, null, cam, manual: true, portrait: portrait)) { Fail($"cutscene {cineName} did not start"); yield break; }
                 var beat = 0;
                 double drift = 0;
                 for (; frame < total; frame++)
@@ -272,7 +280,7 @@ namespace __PROJECT__.Cinematics
             if (log == null) return;
             var path = Path.Combine(outDir, "framelog.json");
             log.Save(path, fps, width, height, logShots, cineName,
-                     $"  \"complete\": {(complete ? "true" : "false")},\n  \"capture\": \"camera-rendertexture\",\n  \"portrait\": {(portrait ? "true" : "false")},\n  \"warmup_frames\": {warmup}");
+                     $"  \"complete\": {(complete ? "true" : "false")},\n  \"capture\": \"camera-rendertexture\",\n  \"portrait\": {(portrait ? "true" : "false")},\n  \"portrait_reframed\": {(reframed ? "true" : "false")},\n  \"warmup_frames\": {warmup}");
             Debug.Log($"[cine] log {path}: {log.Count} frames{(complete ? "" : " (cut short)")}");
         }
 
@@ -313,6 +321,7 @@ namespace __PROJECT__.Cinematics
             if (Instance == this) Instance = null;
             if (rt != null) { if (cam != null && cam.targetTexture == rt) cam.targetTexture = null; rt.Release(); Destroy(rt); }
             if (readback != null) Destroy(readback);
+            log?.Release();
         }
 
         static void Quit(int code)
