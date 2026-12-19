@@ -1,6 +1,6 @@
 ---
 name: forge-cinematics
-description: 'Cutscenes, trailers, store and Steam videos, gameplay GIFs, store stills, key art and hero shots for a unity-forge Unity 6 game, made from the game''s own scenes, characters and clips: a frame-pinned beat sheet (BEATS.json) built into a Timeline cutscene with Cinemachine 3 shot presets that plays at runtime and is captured frame-exact, silent and offscreen (forge.py cine-build, forge.py cine: store, steam, vertical, gif, stills); a Blender hero shot or key art of the dressed character (HERO.json, cine --blender); numeric gates (jitter, framing, planted feet, clipping, video spec) and a contact-sheet review; and the full trailer edit (shot order, pacing, title cards in the game''s font, logo) for the person to review. Use whenever a game needs a cutscene, an intro shot, a trailer, a store or Steam video, a GIF, store screenshots, key art or a hero shot, and for the store and marketing pass of the quality bar.'
+description: 'Cutscenes, trailers, store and Steam videos, gameplay GIFs, store stills, key art and hero shots for a unity-forge Unity 6 game, made from the game''s own scenes, characters and clips: a frame-pinned beat sheet (BEATS.json) built into a Timeline cutscene with Cinemachine 3 shot presets that plays at runtime and is captured frame-exact, silent and offscreen (forge.py cine-build, forge.py cine: store, steam, vertical, gif, stills); a Blender hero shot or key art of the dressed character (HERO.json, cine --blender); numeric gates (jitter, framing, planted feet, clipping of the camera and of limbs, occlusion, video spec, the assembled trailer) and a contact-sheet review; and the full trailer edit (shot order, pacing, title cards in the game''s font, logo) for the person to review. Use whenever a game needs a cutscene, an intro shot, a trailer, a store or Steam video, a GIF, store screenshots, key art or a hero shot, and for the store and marketing pass of the quality bar.'
 ---
 
 # Cinematics (Unity, Blender for hero shots)
@@ -17,13 +17,16 @@ python3 Scripts/forge.py cine <name> [--scenario <n>] [--format store steam vert
         [--window] [--sound]
 python3 Scripts/cine_beats.py check Cinematics/<name>/BEATS.json   # the sheet alone, no Unity
 python3 Scripts/cine_gates.py Logs/cine/<name>/framelog.json [--video <mp4>] [--output <format>=<path>]   # gates again
-python3 "${CLAUDE_PLUGIN_ROOT}/tools/forge.py" cine <name> --blender --game <game> [--preview] [--format store steam gif stills]
+python3 Scripts/cine_gates.py --trailer Logs/cine/<trailer>/<trailer>.mp4 [--hold S-E ...]               # the assembled cut
+python3 Scripts/forge.py cine <name> --blender [--preview] [--format store steam gif stills]   # HERO.json in Blender
 ```
 
 On Windows write `python` for `python3`. `<name>` is a cutscene (a folder under `Cinematics/` with a BEATS.json) or
 a shot list in code (`Assets/Scripts/Cinematics/CineShots.cs`; `test` is the built-in one, for trying a framing).
-Unity must not have the game open. A game's `Scripts/` has no `blender/` folder, so the Blender path runs from the
-kit's `forge.py` with `--game`. Exit 1 is a failed gate; exit 2 is bad input (a sheet error, no player, no ffmpeg).
+Unity must not have the game open. `new-game` copies the Blender hero-shot scripts into `Scripts/blender/`; a game made
+before that copies the kit's `tools/blender/{cine_shot,cine_camera,cine_common,cine_motion,char_measure,rigmap}.py`
+there (`cine --blender` names what is missing). Exit 1 is a failed gate; exit 2 is bad input (a sheet error, no
+player, no ffmpeg).
 
 ## Rules
 
@@ -52,7 +55,8 @@ For a trailer, plan the whole cut first (section 5). A cutscene is one BEATS.jso
 
 `Cinematics/<name>/BEATS.json` in the game: `fps`, an optional `subject`, and the beats in frame order from 0, with
 no gaps. Each beat names a `shot` preset, an `action`, camera numbers (one number holds, `[start, end]` eases), a
-`transition` (`"cut"` or `{"blend": N}`) and its `stills`. Unknown keys are errors.
+`transition` (`"cut"` or `{"blend": N}`) and its `stills`; `feet_visible: false` on a beat with the feet out of frame,
+`occluded: true` on one meant to hide the subject. Unknown keys are errors.
 
 Run `cine-build <name>`. It checks the sheet (errors stop it, warnings print), writes `STORYBOARD.md`, and builds
 `Assets/Cinematics/<name>/<name>.playable` and `Assets/Resources/Cinematics/<name>.prefab`. Then
@@ -71,16 +75,19 @@ each `--format` with ffmpeg, and runs the gates into `gates.json`. Read the tabl
 |---|---|
 | jitter: camera rotation, RMS of the 2nd difference (cuts and whips left out) | <= 0.15 deg |
 | framing: subject inside the 5 % safe area, and in its height band (follow 55-65 %) | 100 % of frames |
-| feet: drift of a planted foot, per contact | < 2 cm |
-| clipping: camera near plane inside a collider | 0 frames |
-| spec / spec_<format>: fps, size, codec, length (steam 30-60 s, gif <= 8 s) | as asked |
+| feet: drift of a planted foot, per contact; fails when the feet show but never plant | < 2 cm |
+| clipping: camera near plane inside a collider, or a hand / forearm inside the torso or a thigh | 0 frames |
+| occlusion: share of the subject's pixels nothing hides (reveal and `occluded` beats skipped) | >= 80 % on 100 % of frames |
+| spec / spec_<format>: fps, size, codec, length (steam 30-60 s, gif <= 8 s, vertical reframed) | as asked |
+
+A gate with nothing to measure fails (no feet logged, no limb test, no visibility): it never passes empty.
 
 What each gate misses, and the review that covers it: `references/qa-loop.md`. Formats and sizes:
 `references/outputs.md`.
 
 ## 4. Look, fix, look again
 
-The gates cannot see occlusion, a limb through the body, a bad pose, light or taste. After every capture:
+The gates cannot see a bad pose, a prop through a wall, light or taste. After every capture:
 
 1. Make the contact sheet of the fixed frames (`references/qa-loop.md`): each beat's middle, the 3 frames each side
    of every cut, the centre of every blend, every still. Keep the same frames in every round.
@@ -97,6 +104,8 @@ for changes. The steps, the ffmpeg commands and what is not automated yet: `refe
 - Title cards are rendered in the game's own font (`Assets/Art/Fonts/`), never a system font.
 - Write the cut list in `Cinematics/<trailer>/CUT.md`: order, source file, in and out frames, transitions, cards.
   Rebuild the trailer from it after every change.
+- Gate the assembled file: `cine_gates.py --trailer <file> --hold S-E` for each title card and the logo (spec, 30-60 s,
+  no black or frozen run outside the holds, loudness only when it has audio).
 - Give the person the trailer, its contact sheet and the cut list. Name the shots you are least sure of.
 
 ## 6. Hero shots and key art (Blender)
@@ -106,7 +115,8 @@ For a close-up or key art the game camera cannot frame: `Cinematics/<name>/HERO.
 `cine <name> --blender --preview` for QA rounds and without `--preview` for the final. It renders the game's own
 dressed character and clips, plants the feet, smooths the camera over the gait, writes the same frame log (the same
 gates run) plus `blender_gates.json` (ground, pops), `keyart.png` and `hero.blend`. No vertical pass and no `--4k`:
-the sheet sets its own resolution. A hero shot is one continuous take: the camera never cuts.
+the sheet sets its own resolution. Beats are one continuous take (a change of clip crossfades 12 frames, or
+`{"blend": N}`); `"transition": "cut"` is a real cut of pose and camera. Unknown keys are errors, as in BEATS.json.
 
 ## 7. Ask
 
