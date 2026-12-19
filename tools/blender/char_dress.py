@@ -29,7 +29,10 @@ dressed body (linear blend skinning, as Unity plays it); every vertex that stand
 pose (a kept edge ring of the body, a kept edge ring of an inner layer) must stay under it. The report gives the worst
 depth per joint region (knees, elbows, hips, shoulders) and per clip.
 
-Output in --out: <stem>.fbx (armature, Body, Outfit), <stem>_Outfit.png, <stem>_Outfit_MS.png (R metallic,
+--preview also renders the see-through sheet (gate C32, seethrough.png): the dressed body over a key colour from 8
+level views and 5 from above, back faces culled as Unity draws them; any hole shows in magenta.
+
+Output in --out: <stem>.fbx (armature, Body, Outfit; the outfit in triangles), <stem>_Outfit.png, <stem>_Outfit_MS.png (R metallic,
 A smoothness), <stem>_<Prop>.fbx per prop, and the report (--json): parts, triangles, coverage, poke-through, props.
 Bad input prints one line and exits 2; a crash prints its traceback and exits 2.
 """
@@ -3339,6 +3342,16 @@ def _main(argv):
     timings['meshes'] = round(time.time() - t, 2)
 
     fbx = os.path.join(a.out, f'{stem}.fbx')
+    # the file gets triangles: Unity triangulates a bent quad itself and discarded one it found self-intersecting
+    # (#26, gate C32a). The checks below keep the quads (gate C28 pairs vertices with faces as it always did)
+    quads = outfit.data
+    tris_me = quads.copy()
+    bm = bmesh.new()
+    bm.from_mesh(tris_me)
+    bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method='SHORT_EDGE', ngon_method='BEAUTY')
+    bm.to_mesh(tris_me)
+    bm.free()
+    outfit.data = tris_me
     bpy.context.view_layer.update()
     for o in bpy.data.objects:
         o.select_set(o in (arm, body_obj, outfit))
@@ -3351,6 +3364,8 @@ def _main(argv):
             armature_nodetype='NULL', primary_bone_axis='Y', secondary_bone_axis='X', bake_anim=False, path_mode='STRIP',
             use_custom_props=False)
     tris = {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in (body_obj, outfit)}
+    outfit.data = quads
+    bpy.data.meshes.remove(tris_me)
     res = {'file': a.body, 'out': fbx, 'atlas': atlas_path, 'atlas_ms': ms_path, 'stem': stem,
            'garment': bool(gmat), 'garments': [s_['name'] for s_ in d.shells if s_.get('garment')],
            'parts': d.parts, 'theme': recipe.get('theme', ''), 'tris': tris, 'tris_total': sum(tris.values()),
