@@ -32,6 +32,9 @@ This repo is the kit, not a game. Games are created elsewhere (`$UNITY_FORGE_GAM
 - The template's `Assets/Scripts/Cinematics/` (forge-cinematics: CinePlayer, FrameLog, CineShots, CineTarget) has its own
   asmdef (Cinemachine, Timeline; both pinned in the template manifest). `forge.py cine` reads the player's frame log
   with `tools/cine_gates.py`: new-game copies it into `Scripts/` beside `forge.py`, so keep it standalone (stdlib).
+- `forge.py cine <name> --blender` is the hero-shot path: `tools/blender/cine_shot.py` (with `cine_motion.py`,
+  `cine_camera.py`, vendored from the blender-animator skill onto `rigmap.py`) renders `Cinematics/<name>/HERO.json`
+  and writes the same frame log as Unity, so `cine_gates.py` gates both. `cine_common.py` is stdlib (tests import it).
 - `templates/unity-game/` is copied by new-game with `__PROJECT__`, `__SLUG__`, `__TITLE__`, `__DESCRIPTION__`,
   `__UNITY_VERSION__` replaced (mobile adds `__ORIENTATION__`, `__PORTRAIT__`, `__PHONE_WIDTH__`, `__PHONE_HEIGHT__`,
   `__ANDROID_NAME__`).

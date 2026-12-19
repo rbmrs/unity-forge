@@ -28,6 +28,7 @@ A game (new-game copies this file to <game>/Scripts/forge.py), run from any fold
   python3 Scripts/forge.py play [--scenario <n>] [--render | --offscreen] [--seconds 60] [--extra "..."]
   python3 Scripts/forge.py shot [--scene <Assets/...unity>] [--width 1920] [--height 1080]
   python3 Scripts/forge.py cine <name> [--format store|steam|vertical|gif|stills ...] [--4k] [--gif-start S]
+  python3 Scripts/forge.py cine <name> --blender [--preview] [--format store|steam|gif|stills ...]
           [--scenario <n>] [--fps 30] [--width 1920] [--height 1080] [--window] [--sound]
 Every flag also takes the old PowerShell spelling (-Method, -Render, -NoQuit, -Scene, -Platform ...).
 
@@ -55,6 +56,9 @@ output against its format; exit 1 on a FAIL), plus one file per --format: <name>
 (the same, gated to 30-60 s), <name>.gif (1280 wide, <= 8 s, palettegen), stills/<frame>_<shot>.png (each shot's middle
 frame and the frames it names); vertical is a second, portrait pass (the presets reframed, not a crop) into vertical/
 with <name>_vertical.mp4 (1080x1920) beside the others.
+`cine <name> --blender` is the hero-shot path instead: blender/cine_shot.py renders Cinematics/<name>/HERO.json (the
+game's own dressed character and clips, planted feet, a gait-smoothed spring camera) to the same Logs/cine/<name>/
+frames/ and framelog.json, plus keyart.png, hero.blend and blender_gates.json (ground, pops); the same gates run.
 Unity locks a project: close any editor that has it open first. Logs go to <game>/Logs/forge/.
 Python 3.9+, standard library only.
 """
@@ -621,9 +625,96 @@ def cine_capture(g, exe, folder, a, out, width, height, log):
     return True
 
 
+def cmd_cine_blender(a):
+    """forge.py cine <name> --blender: the Blender hero shot of Cinematics/<name>/HERO.json (blender/cine_shot.py):
+    the game's own dressed character and clips, rendered silent to PNG frames plus a key-art still, with the same frame
+    log as a Unity capture; ffmpeg makes each --format; cine_gates.py checks it, as it checks a Unity capture."""
+    g = find_game(a.game)
+    g.t0 = time.time()
+    if not re.match(r'^[A-Za-z0-9][A-Za-z0-9_-]*$', a.name):
+        die(f"cinematic name '{a.name}': letters, digits, - and _ only", 2)
+    sheet = g.root / 'Cinematics' / a.name / 'HERO.json'
+    if not sheet.is_file():
+        die(f'no {sheet} (the hero sheet: its format is in blender/cine_common.py)', 2)
+    script, gates = HERE.parent / 'blender' / 'cine_shot.py', HERE.parent / 'cine_gates.py'
+    for f in (script, gates):
+        if not f.is_file():
+            die(f'no {f} (the kit has tools/{f.relative_to(HERE.parent).as_posix()}; copy it beside {HERE.name})', 2)
+    b = find_blender()
+    if b is None:
+        die('Blender not found: install it from blender.org (macOS: /Applications/Blender.app), or set BLENDER to its binary', 2)
+    if not has('ffmpeg'):
+        die('ffmpeg not found (run machine-setup; macOS: brew install ffmpeg)', 2)
+    cg = load_cine_gates()
+    fmts = cine_formats(a.format)
+    bad = [f for f in fmts if f not in cg.FORMATS]
+    if bad:
+        die(f'--format {", ".join(bad)}: unknown (known: {", ".join(cg.FORMATS)})', 2)
+    if 'vertical' in fmts or a.uhd:
+        die('--blender renders the hero sheet\'s own resolution: no vertical pass and no --4k (set "resolution" '
+            'and "keyart.resolution" in HERO.json)', 2)
+    out = g.root / 'Logs' / 'cine' / a.name
+    out.mkdir(parents=True, exist_ok=True)
+    log = out / 'blender.log'
+    cmd = [str(b), '-b', '--factory-startup', '--python-exit-code', '2', '-P', str(script), '--', str(sheet),
+           '--root', str(g.root), '--out', str(out)] + (['--preview'] if a.preview else [])
+    print(f'rendering hero shot {a.name} in Blender ({"preview, half size" if a.preview else "full size"}, silent): {out}')
+    with open(log, 'w') as fh:
+        code = subprocess.run(resolved(cmd), stdout=fh, stderr=subprocess.STDOUT).returncode
+    for x in log.read_text(encoding='utf-8', errors='replace').splitlines():
+        if x.startswith('[cine]') or x.startswith('error') or 'Traceback' in x:
+            print(x)
+    frames = out / 'frames'
+    pngs = sorted(frames.glob('*.png'))
+    if code not in (0, 1) or not (out / 'framelog.json').is_file() or not pngs:
+        print(f'blender failed: exit {code}, {len(pngs)} frames ({log})')
+        g.done(2 if code == 2 else 1)
+    flog = cg.load(out / 'framelog.json')
+    fps = flog['fps']
+    files = {'store': out / f'{a.name}.mp4', 'steam': out / f'{a.name}_steam.mp4', 'gif': out / f'{a.name}.gif',
+             'stills': out / 'stills'}
+    outputs = []
+    for f in fmts:
+        if files[f].is_dir():
+            shutil.rmtree(files[f])
+        elif files[f].exists():
+            files[f].unlink()
+        if f in ('store', 'steam'):
+            ok = subprocess.run(resolved(h264_command(frames, fps, a.crf, files[f]))).returncode == 0
+        elif f == 'gif':
+            start, length = cg.gif_window(flog, a.gif_start)
+            ok = length > 0 and subprocess.run(resolved(gif_command(frames, fps, start, length,
+                                                                    cg.gif_size(*flog['resolution']), cg.GIF_FPS,
+                                                                    files[f]))).returncode == 0
+        else:
+            files[f].mkdir(parents=True, exist_ok=True)
+            for i, shot in cg.still_frames(flog):
+                shutil.copyfile(frames / f'{i:05d}.png', files[f] / cg.still_name(i, shot))
+            ok = True
+        if not ok:
+            print(f'ffmpeg failed on {f}')
+            g.done(1)
+        outputs.append((f, files[f]))
+    report = out / 'gates.json'
+    gcmd = [sys.executable, str(gates), str(out / 'framelog.json'), '--json', str(report), '--gif-start', str(a.gif_start)]
+    for f, p in outputs:
+        gcmd += ['--output', f'{f}={p}']
+    gcode = subprocess.run(resolved(gcmd)).returncode
+    print(f'gates: {report} and {out / "blender_gates.json"} (ground, pops)')
+    for p in [files[f] for f in fmts] + [out / 'keyart.png', out / 'hero.blend']:
+        if p.is_file():
+            print(f'output: {p} ({p.stat().st_size / 1e6:.2f} MB)')
+        elif p.is_dir():
+            print(f'output: {p} ({len(list(p.glob("*.png")))} PNG)')
+    g.done(max(gcode, code))
+
+
 def cmd_cine(a):
     """Captures cinematic <name> (forge-cinematics): the development player with graphics, -cinematic <name>; one PNG a
-    frame (Time.captureFramerate) and the frame log; ffmpeg makes each --format; cine_gates.py checks each pass."""
+    frame (Time.captureFramerate) and the frame log; ffmpeg makes each --format; cine_gates.py checks each pass.
+    With --blender: the Blender hero shot instead (cmd_cine_blender)."""
+    if a.blender:
+        return cmd_cine_blender(a)
     g = find_game(a.game)
     exe, folder = player(g)
     if exe is None:
@@ -1249,6 +1340,11 @@ def main():
     c.add_argument('--4k', '-4K', dest='uhd', action='store_true',
                    help='capture the landscape pass at 3840x2160 (store, steam, stills; the gif stays 720p)')
     c.add_argument(*flag('gif-start'), type=float, default=0.0, help='where the gif clip starts in the shot list, s')
+    c.add_argument(*flag('blender'), action='store_true',
+                   help='the Blender hero shot of Cinematics/<name>/HERO.json instead of a player capture: the game\'s '
+                   'own dressed character and clips, a close-up or key art the game camera cannot frame (store, steam, '
+                   'gif, stills; plus keyart.png and hero.blend)')
+    c.add_argument(*flag('preview'), action='store_true', help='--blender: half size, fewer samples (QA rounds)')
     c = command('whois', cmd_whois, game=False, help='which rendered play a code name on a window came from')
     c.add_argument('code', help='the code name shown on the window, e.g. amber-fox-07')
     c = command('shot', cmd_shot, help='render scenes from their main camera to Logs/shots/')
