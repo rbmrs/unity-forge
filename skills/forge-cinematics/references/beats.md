@@ -93,7 +93,9 @@ game with no `ICineActor` keeps its subject standing, and the log shows a warnin
 `ICineActor` on its player once, next to its input.
 
 A run is distance: a run of N frames covers about `(N / fps - 0.2) x run speed` metres. Measure the route against
-the scene before you choose `heading` and the frame span. A body that runs into a collider slides its feet.
+the scene before you choose `heading` and the frame span. A body that runs into a collider turns along it and
+runs on at the slide's speed (the bridge's `SlideAlong`), or stands head-on: the feet hold, but the route and the
+framing are not the ones planned.
 
 ## Capture
 
@@ -160,7 +162,7 @@ name or `{"do": name}` (no `heading`, no `at`). The format's reference is the do
 | framing: subject leaves the safe area in a turn | a longer beat for the turn, a wider `lens`, or `angle` nearer the heading |
 | jitter: spike at a blend | `blend` 20-30 frames, or `"cut"` |
 | jitter: an intended whip | `whip: true` on its own short action beat |
-| feet: slide in a run | shorten the run's frames or change `heading` so it ends before a collider |
+| feet: slide in a run | a bridge older than `SlideAlong` (copy the kit's `CharacterAnimator.cs` and `TracerMotor.cs`), or a body with no `CharacterController` or capsule; else shorten the run's frames or change `heading` so it ends before a collider |
 | feet: slide in a turn in place | give the turn more frames before the run starts |
 | clipping: camera inside a prop | `angle`, `dist` or `height` away from the prop |
 | clipping: limb (`limb_hit` names it) | a different clip or `action` for the beat; if the pose is meant (a hand on the chest), check the frame: the capsules are a core, a hit is a real pass-through |
