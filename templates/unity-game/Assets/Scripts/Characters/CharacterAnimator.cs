@@ -478,7 +478,7 @@ namespace __PROJECT__.Characters
                     }
                     if (nrm.y > walkable) continue;              // a slope the body walks up
                     var wall = Vector3.ProjectOnPlane(nrm, Vector3.up);
-                    if (wall.sqrMagnitude < 1e-6f || Vector3.Dot(way, wall) >= 0f) continue;
+                    if (wall.sqrMagnitude < 1e-6f || Vector3.Dot(way, wall) >= -1e-3f) continue;
                     if (h.distance < best) { best = h.distance; normal = wall.normalized; }
                 }
                 if (best == float.MaxValue) return;
