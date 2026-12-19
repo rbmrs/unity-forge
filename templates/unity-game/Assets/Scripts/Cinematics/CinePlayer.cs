@@ -11,6 +11,9 @@
 // or a Retina screen, and the capture also runs in -batchmode with graphics (no window: a batchmode player renders no
 // camera by itself, and a windowed player stalls in its Metal present while the Mac's screen is locked).
 // Screen-space UI (Canvases) is hidden: the capture holds the camera's picture only.
+// A BEATS.json cutscene (Resources/Cinematics/<name>.prefab, forge.py cine-build) plays its own Timeline (CineCutscene)
+// in game time, so Timeline frame k is capture frame k; its beats make the frame log's shot list (cuts, whips, height
+// bands, stills). Else <name> is a shot list in code (CineShots).
 // The subject is -cine-subject, else the object tagged Player, else the one named Player. The other Cinemachine cameras
 // are off while the shots play; the brain cuts between shots (no blend). Silent unless -sound.
 // A portrait size (height > width, the vertical format) is its own pass: CineShots reframes the presets for it.
@@ -37,6 +40,7 @@ namespace __PROJECT__.Cinematics
         Texture2D readback;
         FrameLog log;
         List<CineShot> shots;
+        CineCutscene cut;
         readonly List<FrameLog.Shot> logShots = new List<FrameLog.Shot>();
         readonly List<Behaviour> disabled = new List<Behaviour>();
         bool done, started, portrait;
@@ -106,17 +110,29 @@ namespace __PROJECT__.Cinematics
             brain.DefaultBlend = new CinemachineBlendDefinition(CinemachineBlendDefinition.Styles.Cut, 0f);
             brain.UpdateMethod = CinemachineBrain.UpdateMethods.LateUpdate;
 
-            var subject = FindSubject();
+            // a BEATS.json cutscene (Resources/Cinematics/<name>, forge.py cine-build) plays its own Timeline; else a
+            // shot list in code (CineShots)
+            if (Resources.Load<GameObject>("Cinematics/" + cineName) != null && Array.IndexOf(CineShots.Names, cineName) < 0)
+            {
+                cut = CineCutscene.Spawn(cineName);
+                if (cut == null) { Fail($"cutscene '{cineName}' did not load"); yield break; }
+            }
+            var subject = !string.IsNullOrEmpty(subjectName) || cut == null ? FindSubject() : CineCutscene.FindSubject(cut.SubjectName);
             if (subject == null) { Fail($"no subject (-cine-subject {subjectName ?? "-"}, a Player tag or an object named Player)"); yield break; }
-            var target = new GameObject("CineTarget").AddComponent<CineTarget>();
-            target.Subject = subject;
-            target.Height = HeightOf(subject);
-            target.Snap();
+            CineTarget target = null;
+            if (cut == null)
+            {
+                target = new GameObject("CineTarget").AddComponent<CineTarget>();
+                target.Subject = subject;
+                target.Height = HeightOf(subject);
+                target.Snap();
+            }
 
             // only the cinematic's cameras, no screen-space UI (before the rigs exist: GetComponentsInChildren on an
             // inactive root still returns the root's own components)
             foreach (var root in SceneManager.GetActiveScene().GetRootGameObjects())
             {
+                if (cut != null && root == cut.gameObject) continue;
                 foreach (var c in root.GetComponentsInChildren<CinemachineVirtualCameraBase>())
                     if (c.enabled) { c.enabled = false; disabled.Add(c); }
                 foreach (var c in root.GetComponentsInChildren<Canvas>())
@@ -124,8 +140,12 @@ namespace __PROJECT__.Cinematics
             }
 
             portrait = height > width;   // the vertical format: its own pass, the presets reframed (not a crop)
-            shots = CineShots.Build(cineName, target, cam, portrait);
-            if (shots == null) { Fail($"unknown cinematic '{cineName}' (known: {string.Join(", ", CineShots.Names)})"); yield break; }
+            if (cut == null)
+            {
+                shots = CineShots.Build(cineName, target, cam, portrait);
+                if (shots == null) { Fail($"unknown cinematic '{cineName}' (known: {string.Join(", ", CineShots.Names)}, or a cutscene in Resources/Cinematics)"); yield break; }
+            }
+            else if (portrait) Debug.LogWarning($"[cine] cutscene {cineName}: a portrait pass uses the landscape rigs (BEATS.json has no portrait framing yet)");
 
             var frames = Path.Combine(outDir, "frames");
             Directory.CreateDirectory(frames);
@@ -140,21 +160,56 @@ namespace __PROJECT__.Cinematics
             cam.enabled = false;   // rendered by hand at the end of each frame (Grab): the same in a window and in -batchmode
             log = new FrameLog(cam, subject);
             var total = 0;
-            foreach (var s in shots)
+            if (cut != null)
             {
-                var stills = new List<int>();
-                if (s.Stills != null)
-                    foreach (var k in s.Stills)
-                        if (k >= 0 && k < s.Frames) stills.Add(total + k);
-                logShots.Add(new FrameLog.Shot { Name = s.Name, Type = s.Type, First = total, Last = total + s.Frames - 1,
-                                                 Subject = s.Subject, Stills = stills.ToArray(), HeightBand = s.HeightBand });
-                total += s.Frames;
+                foreach (var b in cut.Beats)
+                    logShots.Add(new FrameLog.Shot { Name = b.Id, Type = b.Shot, First = b.First, Last = b.Last,
+                                                     Subject = b.SubjectInFrame, Stills = b.Stills, Whip = b.Whip, Blend = b.BlendIn,
+                                                     HeightBand = b.HeightHi > 0f ? new Vector2(b.HeightLo, b.HeightHi) : (Vector2?)null });
+                total = cut.Frames;
             }
-            Debug.Log($"[cine] start {cineName}: {shots.Count} shots, {total} frames at {fps} fps, {width}x{height}, " +
-                      $"{(portrait ? "portrait, " : "")}subject {subject.name} ({target.Height:0.00} m, feet: {log.FeetSource}), out {outDir}");
+            else
+                foreach (var s in shots)
+                {
+                    var stills = new List<int>();
+                    if (s.Stills != null)
+                        foreach (var k in s.Stills)
+                            if (k >= 0 && k < s.Frames) stills.Add(total + k);
+                    logShots.Add(new FrameLog.Shot { Name = s.Name, Type = s.Type, First = total, Last = total + s.Frames - 1,
+                                                     Subject = s.Subject, Stills = stills.ToArray(), HeightBand = s.HeightBand });
+                    total += s.Frames;
+                }
+            Debug.Log($"[cine] start {cineName}: {(cut != null ? cut.Beats.Length + " beats (Timeline)" : shots.Count + " shots")}, {total} frames at {fps} fps, {width}x{height}, " +
+                      $"{(portrait ? "portrait, " : "")}subject {subject.name} ({(target != null ? target.Height : CineCutscene.HeightOf(subject)):0.00} m, feet: {log.FeetSource}), out {outDir}");
 
             var eof = new WaitForEndOfFrame();
             var frame = 0;
+            if (cut != null)
+            {
+                // the Timeline stepped by hand, frame k at k / fps, while Time.captureFramerate steps the game 1/fps
+                if (!cut.Begin(subject, null, cam, manual: true)) { Fail($"cutscene {cineName} did not start"); yield break; }
+                var beat = 0;
+                double drift = 0;
+                for (; frame < total; frame++)
+                {
+                    if (frame > 0) cut.Step(frame);   // frame 0: Begin showed it
+                    yield return eof;
+                    Grab(Path.Combine(frames, frame.ToString("00000", CultureInfo.InvariantCulture) + ".png"));
+                    log.Sample(frame, Time.time);
+                    if (cut != null && cut.Playing)
+                        drift = Math.Max(drift, Math.Abs(cut.Director.time * fps - frame));
+                    if (beat < cut.Beats.Length && cut.Beats[beat].First == frame)
+                    {
+                        var b = cut.Beats[beat++];
+                        Debug.Log($"[cine] beat {b.Id} ({b.Shot}, {(b.BlendIn > 0 ? "blend " + b.BlendIn : "cut")}) frames {b.First}-{b.Last}: " +
+                                  $"live {brain.ActiveVirtualCamera?.Name ?? "none"}, Timeline frame {(cut.Playing ? cut.Director.time * fps : -1):0.00}");
+                    }
+                    yield return null;
+                }
+                Debug.Log($"[cine] Timeline frame drift: at most {drift:0.000} frames from the capture frame");
+                Finish();
+                yield break;
+            }
             CineShot live = null;
             foreach (var s in shots)
             {
@@ -228,7 +283,8 @@ namespace __PROJECT__.Cinematics
             cam.rect = rectBefore;
             cam.ResetAspect();
             cam.enabled = true;
-            foreach (var s in shots) if (s.Rig != null) s.Rig.SetActive(false);
+            if (shots != null) foreach (var s in shots) if (s.Rig != null) s.Rig.SetActive(false);
+            if (cut != null) cut.Skip();
             foreach (var b in disabled) if (b != null) b.enabled = true;
             Save(true);
             Time.captureFramerate = 0;
