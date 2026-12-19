@@ -678,6 +678,41 @@ namespace __PROJECT__.Characters.Tests
         }
 
         [UnityTest]
+        public IEnumerator Running_turn_keeps_the_stance_foot([ValueSource(nameof(Prefabs))] string path)
+        {
+            yield return Spawn(path);
+            if (!character.travelWithThePose || !character.holdStanceFeet || !animator.isHuman) Assert.Ignore("the stance hold needs travelWithThePose and holdStanceFeet on a Humanoid");
+            var feet = Feet(animator);
+            if (feet.Length < 2) Assert.Ignore("no feet to read the ground from");
+            var run = character.SpeedOf("run") > 0f ? character.SpeedOf("run") : character.TopSpeed;
+            yield return Hold(1f, () => character.Move(Vector3.zero, Time.deltaTime));
+            var floor = feet.Select(f => f.position.y).ToArray();
+            void Step(Vector3 way)
+            {
+                var v = character.TurnThenMove(way * run, Time.deltaTime, out var yaw);
+                go.transform.Rotate(0f, yaw, 0f);
+                go.transform.position += v * Time.deltaTime;
+            }
+            yield return Hold(1.5f, () => Step(Vector3.forward));
+            // the way asked swings round at the turn rate while the body runs (a running turn, half a circle): each
+            // stance foot stays where it landed, the body turns over its ball (a 360°/s turn swung it 12 cm)
+            var contacts = new Contacts(feet, floor);
+            var heading = 0f;
+            var turned = 0f;
+            for (var t = 0f; t < 180f / character.turnRate; t += Time.deltaTime)
+            {
+                heading += character.turnRate * Time.deltaTime;
+                Step(Quaternion.Euler(0f, heading, 0f) * Vector3.forward);
+                yield return null;
+                contacts.Sample();
+                turned = go.transform.eulerAngles.y;
+            }
+            Debug.Log($"[characters] {path}: a running turn at {character.turnRate:0} deg/s ({turned:0} degrees): {contacts}");
+            Assert.Greater(contacts.Count, 0, "no foot touched the ground in the running turn");
+            Assert.LessOrEqual(contacts.Worst, 0.03f * go.transform.lossyScale.y, $"a stance foot slid in the running turn: {contacts}");
+        }
+
+        [UnityTest]
         public IEnumerator Turn_then_move_keeps_facing_and_travel_together([ValueSource(nameof(Prefabs))] string path)
         {
             yield return Spawn(path);

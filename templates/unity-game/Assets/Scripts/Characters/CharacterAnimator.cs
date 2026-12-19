@@ -102,6 +102,10 @@ namespace __PROJECT__.Characters
         public bool lockFeetWhileActing = true;
         [Tooltip("On a start from standing each planted foot holds (foot IK) where it was seen until the stride lifts it, so the stance does not snap into a stride (a run start at 30 fps jumped both feet 20 to 45 cm). Needs travelWithThePose.")]
         public bool holdFeetOnStart = true;
+        [Tooltip("While the body travels on the ground, a foot the stride sets down holds where it landed (foot IK) until the stride lifts it: the ball of the foot stays and the heel rolls about it with the pose, so a stance foot neither creeps (a run's stance slid 5 cm as it sped up) nor swings out in a turn (a 360°/s running turn swung it 12 cm). Every hold (a start, a stop, an action) keeps the ball of the foot, and lets go once it lifts. Needs travelWithThePose and a Humanoid with toes.")]
+        public bool holdStanceFeet = true;
+        [Tooltip("Metres (at scale 1) the pose may pull a held stance foot (holdStanceFeet) from where it holds before it lets go: past it the leg would stretch.")]
+        public float strideHoldReach = 0.25f;
         [Tooltip("TurnThenMove: past this many degrees between facing and the wanted direction the body turns before it travels.")]
         public float moveAngle = 40f;
         [Tooltip("TurnThenMove: degrees per second the body turns while it travels.")]
@@ -187,6 +191,21 @@ namespace __PROJECT__.Characters
         Quaternion stepFromRot;
         readonly Vector3[] goalPos = new Vector3[2];        // the IK goals worked out on the base layer's pass
         readonly Quaternion[] goalRot = new Quaternion[2];
+        // the ball of the foot (the Humanoid Toes bone): its place in the foot's IK goal frame, measured on a frame the
+        // foot had no IK, and its height over the root as the body stands; a hold keeps it where it landed
+        Transform[] toeBones;
+        readonly Vector3[] toeOff = new Vector3[2];
+        readonly bool[] toeKnown = new bool[2];
+        readonly float[] toeRest = { float.MaxValue, float.MaxValue };
+        readonly Vector3[] toeAt = new Vector3[2];          // where a held foot's ball stays (world)
+        readonly float[] toeLow = new float[2];             // the pose's lowest ball height since the foot was held
+        readonly bool[] toeHeld = new bool[2];
+        readonly Vector3[] lastToe = new Vector3[2];        // the pose's ball last frame, for its speed
+        readonly float[] toeSpeed = new float[2];           // m/s over the ground, the pose's ball (world)
+        readonly bool[] footFree = new bool[2];             // no IK on the foot this frame: the pose shows it as it is
+        readonly Vector3[] posePos = new Vector3[2];
+        readonly Quaternion[] posePose = new Quaternion[2];
+        bool poseSeen, toeSeen;
 
         public Animator Animator => animator != null ? animator : animator = GetComponent<Animator>();
 
@@ -597,6 +616,7 @@ namespace __PROJECT__.Characters
         {
             if (Animator.updateMode != AnimatorUpdateMode.Fixed) { DropUntaken(); UpdateActing(); }
             Late();
+            MeasureToes();
         }
 
         /// <summary>What the bridge does after each Animator update (LateUpdate in play). An edit-mode tool that steps
@@ -606,6 +626,29 @@ namespace __PROJECT__.Characters
             DropUntaken();
             UpdateActing();
             Late();
+            MeasureToes();
+        }
+
+        // After the Animator wrote the pose: where the ball of each foot sits in its IK goal's frame (rigid bones: one
+        // value), read on a frame the foot had no IK, and the ball's height over the root as the body stands.
+        void MeasureToes()
+        {
+            if (!poseSeen || !Animator.isHuman) return;
+            if (!toeSeen)
+            {
+                toeSeen = true;
+                toeBones = new[] { Animator.GetBoneTransform(HumanBodyBones.LeftToes), Animator.GetBoneTransform(HumanBodyBones.RightToes) };
+            }
+            if (acting || asked || Dead || ActionPlaying()) return;
+            var stands = (!Has(SpeedId) || Animator.GetFloat(SpeedId) < 0.1f) && (!Has(GroundedId) || Animator.GetBool(GroundedId));
+            for (var i = 0; i < 2; i++)
+            {
+                if (!footFree[i] || toeBones[i] == null) continue;
+                var off = Quaternion.Inverse(posePose[i]) * (toeBones[i].position - posePos[i]);
+                toeOff[i] = toeKnown[i] ? Vector3.Lerp(toeOff[i], off, 0.2f) : off;
+                toeKnown[i] = true;
+                if (stands) toeRest[i] = Mathf.Min(toeRest[i], (toeBones[i].position.y - transform.position.y) / Scale);
+            }
         }
 
         void Late()
@@ -628,6 +671,8 @@ namespace __PROJECT__.Characters
         /// layers fade in while the body stands and out while it moves (or while a cancel blends into locomotion).</summary>
         public void BeforeAnimator(float deltaTime)
         {
+            footFree[0] = footFree[1] = true;
+            poseSeen = false;
             var layers = StillLayers();
             if (layers.Length == 0 || !Has(SpeedId)) return;
             var target = Animator.GetFloat(SpeedId) < 0.1f && !cancelling ? 1f : 0f;
@@ -728,21 +773,51 @@ namespace __PROJECT__.Characters
             if (startOn && Time.time - startedAt > 0.3f && ((!locked[0] && !locked[1]) || Time.time - startedAt > 1f)) startOn = false;
             if (!startOn && startedAt >= 0f && Time.time - startedAt > 0.3f) startedAt = -1f;
             stopOn |= startOn;
-            var on = actionOn || stopOn;
+            // the stride (holdStanceFeet): on the ground the legs carry the body, a foot the stride sets down holds
+            var balls = toeKnown[0] && toeKnown[1] && toeRest[0] < float.MaxValue && toeRest[1] < float.MaxValue;
+            var strideOn = holdStanceFeet && locomotion && balls && !stopOn && !stopAsked && Has(SpeedId) && Animator.GetFloat(SpeedId) >= 0.1f;
+            var on = actionOn || stopOn || strideOn;
             var dt = Time.deltaTime > 0f ? Time.deltaTime : 1f / 60f;
             for (var i = 0; i < 2; i++)
             {
                 var goal = i == 0 ? AvatarIKGoal.LeftFoot : AvatarIKGoal.RightFoot;
                 var p = Animator.GetIKPosition(goal);
+                var r = Animator.GetIKRotation(goal);
+                // the pose's ball of the foot, and how fast it moves over the ground (a stance foot barely moves)
+                var ball = toeKnown[i];
+                var pt = ball ? p + r * toeOff[i] : p;
+                if (layer == 0)
+                {
+                    posePos[i] = p;
+                    posePose[i] = r;
+                    poseSeen = true;
+                    toeSpeed[i] = Vector3.ProjectOnPlane(pt - lastToe[i], Vector3.up).magnitude / dt;
+                    lastToe[i] = pt;
+                }
                 if (on)
                 {
                     // the ground is where the foot is on the first frame, never above the floor the body stands on
                     // (the ankle a sole's height over the root, a heel up to 3 cm): a foot in the air there was held
-                    // 7 cm up for the whole action
-                    if (!locking) groundY[i] = Mathf.Min(p.y, transform.position.y + (i == 0 ? Animator.leftFeetBottomHeight : Animator.rightFeetBottomHeight) * Scale + 0.03f * Scale);
-                    // (a start lets a foot go only once the stride clearly lifts it: the snapped stride raised a heel
-                    // past 3 cm and the release slid the foot)
-                    var planted = p.y < groundY[i] + (startOn ? 0.06f : 0.03f) * Scale;
+                    // 7 cm up for the whole action. The stride's ground follows the body (a slope, a step)
+                    var floor = transform.position.y + (i == 0 ? Animator.leftFeetBottomHeight : Animator.rightFeetBottomHeight) * Scale + 0.03f * Scale;
+                    if (!locking) groundY[i] = Mathf.Min(p.y, floor);
+                    else if (strideOn) groundY[i] = floor;
+                    bool planted;
+                    if (strideOn)
+                    {
+                        // the stride sets the ball down low and slow (a swing moves it at up to twice the body's speed);
+                        // held, it lets go once the pose lifts it 3 cm over the lowest it was held at
+                        planted = locked[i] && toeHeld[i] ? pt.y < toeLow[i] + 0.03f * Scale
+                            : pt.y < transform.position.y + (toeRest[i] + 0.03f) * Scale && toeSpeed[i] < (0.5f * shownSpeed + 0.3f) * Scale;
+                    }
+                    else
+                    {
+                        // (a start lets a foot go only once the stride clearly lifts it: the snapped stride raised a heel
+                        // past 3 cm and the release slid the foot)
+                        planted = p.y < groundY[i] + (startOn ? 0.06f : 0.03f) * Scale;
+                        // the heel rolls up while the ball stays down: still planted (a release there glided the ball 5 cm)
+                        if (!planted && locked[i] && toeHeld[i]) planted = pt.y < toeLow[i] + 0.015f * Scale;
+                    }
                     // a foot plants where it is seen: a foot the step mode or the last lock still holds (an attack asked
                     // while the feet step back) stays there, it does not snap to the pose
                     // a start plants each foot where it was seen last frame, not part way to the stride the pose snapped to
@@ -752,15 +827,31 @@ namespace __PROJECT__.Characters
                     {
                         var w = Mathf.Clamp01(lockWeight[i]);
                         lockAt[i] = Vector3.Lerp(p, lockAt[i], w);
-                        lockRot[i] = Quaternion.Slerp(Animator.GetIKRotation(goal), lockRot[i], w);
+                        lockRot[i] = Quaternion.Slerp(r, lockRot[i], w);
+                        // the ball of the foot holds from here: the heel rolls about it with the pose's tilt
+                        toeHeld[i] = ball;
+                        if (ball) toeAt[i] = lockAt[i] + Heading(lockRot[i], r) * toeOff[i];
+                        toeLow[i] = pt.y;
                     }
+                    else if (planted && toeHeld[i])
+                    {
+                        // a stride's foot turns with the body on its ball (a running turn); other holds keep its heading
+                        if (strideOn) lockRot[i] = r;
+                        toeLow[i] = Mathf.Min(toeLow[i], pt.y);
+                        var at = toeAt[i] - Heading(lockRot[i], r) * toeOff[i];
+                        lockAt[i] = new Vector3(at.x, lockAt[i].y, at.z);
+                    }
+                    // the pose pulls a stance foot further than a leg reaches: it goes
+                    if (planted && strideOn && Vector3.ProjectOnPlane(p - lockAt[i], Vector3.up).magnitude > strideHoldReach * Scale) planted = false;
                     locked[i] = planted;
+                    if (!planted) toeHeld[i] = false;
                 }
-                else locked[i] = false;
+                else locked[i] = toeHeld[i] = false;
                 if (layer == 0)     // held at once; let go over 0.1 s
                     lockWeight[i] = locked[i] ? 1f : Mathf.MoveTowards(lockWeight[i], 0f, dt / 0.1f);
                 if (layer == 0) shownAt[i] = Vector3.Lerp(p, new Vector3(lockAt[i].x, p.y, lockAt[i].z), Mathf.Clamp01(lockWeight[i]));
                 if (lockWeight[i] <= 0f) continue;
+                footFree[i] = false;
                 Animator.SetIKPositionWeight(goal, lockWeight[i]);
                 Animator.SetIKRotationWeight(goal, lockWeight[i]);
                 var rot = Heading(lockRot[i], Animator.GetIKRotation(goal));
@@ -772,7 +863,7 @@ namespace __PROJECT__.Characters
                 // (a locomotion hold right after an action's is a locomotion hold: as the action's, Move held the body
                 // while its feet stayed planted, and the autopilot stood stuck)
                 if (actionOn) stopHeld = false;
-                else if (stopOn) stopHeld = true;
+                else if (stopOn || strideOn) stopHeld = true;
                 locking = on;
                 if (on) actionHeld = true;
                 else if (lockWeight[0] <= 0f && lockWeight[1] <= 0f) actionHeld = stopHeld = false;
@@ -834,9 +925,11 @@ namespace __PROJECT__.Characters
                     lockWeight[i] = 0f;
                 }
             }
-            else if (!can && stepFoot < 0)
+            else if (!can && (stepFoot < 0 || travelling || !standing))
             {
-                // a move, an action or a turn clip takes over: the feet follow the pose again, let go over 0.1 s
+                // a move, an action or a turn clip takes over: the feet follow the pose again, let go over 0.1 s. A
+                // move ends a step under way too: the planted foot goes straight to the start's hold, the lifted one
+                // to the stride (a step that went on chasing the pose of a body already running dragged it 15 cm)
                 stepping = settling = false;
                 HandOver();
                 return false;
@@ -899,6 +992,7 @@ namespace __PROJECT__.Characters
             var goal = i == 0 ? AvatarIKGoal.LeftFoot : AvatarIKGoal.RightFoot;
             rotation = Heading(rotation, Animator.GetIKRotation(goal));
             shownAt[i] = position;
+            footFree[i] = false;
             Animator.SetIKPositionWeight(goal, 1f);
             Animator.SetIKRotationWeight(goal, 1f);
             Animator.SetIKPosition(goal, OnGround(i, position, rotation));
