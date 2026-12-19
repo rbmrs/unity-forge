@@ -26,9 +26,12 @@ This repo is the kit, not a game. Games are created elsewhere (`$UNITY_FORGE_GAM
   lists `com.unity.modules.vehicles` (WheelCollider). `Assets/Art/Shaders/ForgeTreeWind.shader` is the tree wind shader.
 - The template's `Assets/Editor/Tools/Characters/`, `Assets/Scripts/Characters/` and
   `Assets/Tests/PlayMode/Characters/` each have their own asmdef.
-- The template's `Assets/Scripts/Cinematics/` (forge-cinematics: CinePlayer, FrameLog, CineShots, CineTarget) has its own
-  asmdef (Cinemachine, Timeline; both pinned in the template manifest). `forge.py cine` reads the player's frame log
-  with `tools/cine_gates.py`: new-game copies it into `Scripts/` beside `forge.py`, so keep it standalone (stdlib).
+- The template's `Assets/Scripts/Cinematics/` (forge-cinematics: CinePlayer, FrameLog, CineShots, CineTarget, and the
+  BEATS.json cutscene runtime CineCutscene, CineRig, the CineRig/CineActor tracks, ICineActor) has its own asmdef
+  (Cinemachine, Timeline; both pinned in the template manifest); `Assets/Editor/Tools/Cinematics/` (CineBuilder) has
+  its own editor asmdef. Timeline clip and track classes are ScriptableObjects: one class per file, named as the file.
+  `forge.py cine` reads the player's frame log with `tools/cine_gates.py`, `forge.py cine-build` checks BEATS.json with
+  `tools/cine_beats.py`: new-game copies both into `Scripts/` beside `forge.py`, so keep them standalone (stdlib).
 - `templates/unity-game/` is copied by new-game with `__PROJECT__`, `__SLUG__`, `__TITLE__`, `__DESCRIPTION__`,
   `__UNITY_VERSION__` replaced (mobile adds `__ORIENTATION__`, `__PORTRAIT__`, `__PHONE_WIDTH__`, `__PHONE_HEIGHT__`,
   `__ANDROID_NAME__`).
