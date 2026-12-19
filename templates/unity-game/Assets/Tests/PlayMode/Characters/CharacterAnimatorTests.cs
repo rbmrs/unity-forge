@@ -605,6 +605,79 @@ namespace __PROJECT__.Characters.Tests
         }
 
         [UnityTest]
+        public IEnumerator Stop_then_go_does_not_wait([ValueSource(nameof(Prefabs))] string path)
+        {
+            yield return Spawn(path);
+            if (!character.travelWithThePose) Assert.Ignore("travelWithThePose is off");
+            var feet = Feet(animator);
+            if (feet.Length < 2) Assert.Ignore("no feet to read the ground from");
+            var run = character.SpeedOf("run") > 0f ? character.SpeedOf("run") : character.TopSpeed;
+            yield return Hold(1f, () => character.Move(Vector3.zero, Time.deltaTime));
+            var floor = feet.Select(f => f.position.y).ToArray();
+            void Step(float speed) => go.transform.position += character.Move(go.transform.forward * speed, Time.deltaTime) * Time.deltaTime;
+            yield return Hold(1f, () => Step(run));
+            // a stop, the body stands, its feet step under the pose ... and the input comes back at once: the body goes,
+            // it does not wait for the steps (a stop's settle held the body ~0.4 s)
+            var contacts = new Contacts(feet, floor);
+            for (var t = 0f; t < 0.6f; t += Time.deltaTime) { Step(0f); yield return null; contacts.Sample(); }
+            var from = go.transform.position;
+            var moved = -1f;
+            for (var t = 0f; t < 1f && moved < 0f; t += Time.deltaTime)
+            {
+                Step(run);
+                yield return null;
+                contacts.Sample();
+                if (Vector3.ProjectOnPlane(go.transform.position - from, Vector3.up).magnitude > 0.05f * go.transform.lossyScale.y) moved = t + Time.deltaTime;
+            }
+            Debug.Log($"[characters] {path}: stop 0.6 s then go: the body moved 5 cm {moved:0.00} s after the input; {contacts}");
+            Assert.Greater(moved, 0f, "the body did not go again within 1 s of the input after a stop");
+            Assert.LessOrEqual(moved, 0.2f, $"the body went {moved:0.00} s after the input: it waited for the stop's steps");
+        }
+
+        [UnityTest]
+        public IEnumerator Turn_asked_while_coasting_brakes_then_turns([ValueSource(nameof(Prefabs))] string path)
+        {
+            yield return Spawn(path);
+            if (!character.travelWithThePose) Assert.Ignore("travelWithThePose is off");
+            var feet = Feet(animator);
+            if (feet.Length < 2) Assert.Ignore("no feet to read the ground from");
+            var run = character.SpeedOf("run") > 0f ? character.SpeedOf("run") : character.TopSpeed;
+            yield return Hold(1f, () => character.Move(Vector3.zero, Time.deltaTime));
+            var floor = feet.Select(f => f.position.y).ToArray();
+            for (var t = 0f; t < 1f; t += Time.deltaTime)
+            {
+                var v = character.TurnThenMove(Vector3.forward * run, Time.deltaTime, out var yaw);
+                go.transform.Rotate(0f, yaw, 0f);
+                go.transform.position += v * Time.deltaTime;
+                yield return null;
+            }
+            // the way back, asked at a run: the legs brake, the body coasts straight (no yaw while it coasts: the held
+            // feet would twist), then it turns and runs back
+            var contacts = new Contacts(feet, floor);
+            var from = go.transform.position;
+            float coast = 0f, back = -1f, worst = 0f;
+            for (var t = 0f; t < 3f; t += Time.deltaTime)
+            {
+                var coasting = character.Coasting;
+                var v = character.TurnThenMove(Vector3.back * run, Time.deltaTime, out var yaw);
+                // (still carried ahead by the run: not yet the run back, which turns at turnRate as it goes)
+                if (coasting && v.z > 0.05f && Mathf.Abs(yaw) > 0.01f) worst = Mathf.Max(worst, Mathf.Abs(yaw));
+                go.transform.Rotate(0f, yaw, 0f);
+                go.transform.position += v * Time.deltaTime;
+                yield return null;
+                if (back < 0f) contacts.Sample();
+                if (back < 0f && v.z >= 0f) coast = Mathf.Max(coast, go.transform.position.z - from.z);
+                if (back < 0f && v.z < -0.5f * run) back = t + Time.deltaTime;
+            }
+            Debug.Log($"[characters] {path}: a turn back asked at a run: coasted {coast:0.00} m, running back at half speed {back:0.00} s after; {contacts}");
+            Assert.AreEqual(0f, worst, 0.001f, $"the body yawed {worst:0.0} degrees in a frame while it still coasted");
+            Assert.Greater(back, 0f, "the body never ran back within 3 s");
+            Assert.LessOrEqual(back, 1.5f, $"the body ran back {back:0.00} s after the input: too slow");
+            Assert.LessOrEqual(coast, 0.4f * go.transform.lossyScale.y, $"the body coasted {coast:0.00} m before it turned");
+            Assert.LessOrEqual(contacts.Worst, 0.03f * go.transform.lossyScale.y, $"a planted foot slid in the turn: {contacts}");
+        }
+
+        [UnityTest]
         public IEnumerator Turn_then_move_keeps_facing_and_travel_together([ValueSource(nameof(Prefabs))] string path)
         {
             yield return Spawn(path);

@@ -1346,10 +1346,12 @@ namespace __PROJECT__.EditorTools.Characters
             var limit = MoonwalkSlideCm * body.size;
             // the stop is reported, not judged: its feet hold by IK, which runs only in Play Mode (the PlayMode test
             // Run_start_and_stop_keep_planted_feet judges it)
-            var ok = bad.Count == 0 && worstSlide <= limit && startCm <= limit;
+            // (with travelWithThePose off the motor ramps the speed itself: the start at once is reported, not judged)
+            var pose = body.bridge.travelWithThePose;
+            var ok = bad.Count == 0 && worstSlide <= limit && (!pose || startCm <= limit);
             report.Gate("C30", "no moonwalk", ok,
                 $"{trigger} standing and moving, movement asked through it: legs {worstLegs * 100f:0} % locomotion at worst while the body travels; planted feet slide {worstSlide:0.0} cm at most"
-                + $"; a run started from idle: planted feet slide {startCm:0.0} cm, full speed {(full < 0f ? "never" : $"{full:0.00} s")} after the input; its stop {stopCm:0.0} cm without IK (not judged)"
+                + $"; a run started from idle{(pose ? "" : " (travelWithThePose off: not judged)")}: planted feet slide {startCm:0.0} cm, full speed {(full < 0f ? "never" : $"{full:0.00} s")} after the input; its stop {stopCm:0.0} cm without IK (not judged)"
                 + (bad.Count > 0 ? $" ({string.Join("; ", bad)})" : ""),
                 $"travel above {MoonwalkSpeed} m/s only on legs >= {LegsLocomotion * 100f:0} % locomotion; a planted foot <= {limit:0.0} cm (in the action and a run's start); walks away",
                 ok ? "Move returns 0 while IsActing and the pose's speed as the legs speed up or slow down" : "Fix: CharacterAnimator (IsActing, CanCancel, Cancel, travelWithThePose) or the action's exit transition (CharacterAnimatorBuilder)");
