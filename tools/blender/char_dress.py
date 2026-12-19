@@ -2863,6 +2863,152 @@ def preview(arm, objs, path, props=()):
     save_png(path, sheet, linear_to_srgb=True)
 
 
+# ---------------------------------------------------------------------------------------------------- the see-through
+SEE_KEY = (0.0, 1.0, 0.0)      # the key colour behind the body in the see-through sheet
+SEE_EYE = (0, 45, 90, 135, 180, 225, 270, 315)        # level views (degrees round the body; 0 is its front)
+SEE_ABOVE = ((0, 50), (90, 50), (180, 50), (270, 50), (0, 88))      # views from above: (round, elevation)
+SEE_LIMIT_PX = 12      # proposal: no see-through hole larger than this in any view (about 1 cm across at 2.9 mm a pixel)
+
+
+def without_parts(ob, prefixes):
+    """A copy of the outfit object without the faces of the parts named (hair: a pack's hair cards are thin and
+    one-sided by design; the gate judges the clothes and the body, not them)."""
+    names = list(ob['part_names'])
+    pv = np.array(ob['part_of_vertex'])
+    drop = np.array([n.startswith(prefixes) for n in names])[pv]
+    cp = ob.copy()
+    cp.data = ob.data.copy()
+    cp.name = ob.name + '_See'
+    bpy.context.scene.collection.objects.link(cp)
+    bm = bmesh.new()
+    bm.from_mesh(cp.data)
+    bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if any(drop[v.index] for v in f.verts)], context='FACES_ONLY')
+    bm.to_mesh(cp.data)
+    bm.free()
+    return cp
+
+
+def largest_region(mask):
+    """The pixel count of the largest 8-connected region of a mask (a short flood fill: holes are few pixels)."""
+    left = set(zip(*np.nonzero(mask)))
+    best = 0
+    while left:
+        stack = [left.pop()]
+        n = 0
+        while stack:
+            y, x = stack.pop()
+            n += 1
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    q = (y + dy, x + dx)
+                    if q in left:
+                        left.remove(q)
+                        stack.append(q)
+        best = max(best, n)
+    return int(best)
+
+
+def see_through(objs, solid, path, res=(400, 720), top_res=640):
+    """Gate C32: where a camera sees through the dressed body. Each view is rendered twice over the key colour, as
+    Unity draws it (back faces culled) and with back faces drawn: a pixel the second covers and the first leaves on
+    the key colour looks through a hole (an open hem, an inward-facing hem, a deleted body face) at the back of a
+    face, which Unity does not draw; a key-colour pixel where the whole body (solid: before its covered faces went)
+    stands looks straight through it. Eight level views and five from above (four sides at 50 degrees, one straight
+    down), ortho, no anti-aliasing. A line one pixel thin is left out (the raster's own outline). Returns pixels,
+    views ({name: pixels}), largest (the largest hole in pixels) and its view, ok and the sheet: the culled render over
+    the key colour, the see-through pixels in magenta, level views on top, views from above below."""
+    sc = bpy.context.scene
+    try:
+        sc.render.engine = 'BLENDER_WORKBENCH'
+    except TypeError:
+        pass
+    sh = sc.display.shading
+    sh.light, sh.color_type = 'STUDIO', 'TEXTURE'
+    sh.show_shadows, sh.show_cavity = False, False
+    try:
+        sc.display.render_aa = 'OFF'
+    except TypeError:
+        pass
+    sc.view_settings.view_transform = 'Standard'
+    r = sc.render
+    r.film_transparent = True
+    if hasattr(r.image_settings, 'media_type'):
+        r.image_settings.media_type = 'IMAGE'
+    r.image_settings.file_format = 'PNG'
+    r.image_settings.color_mode = 'RGBA'
+    hidden = {o.name: o.hide_render for o in bpy.data.objects}
+    cam = bpy.data.objects.new('SeeCam', bpy.data.cameras.new('SeeCam'))
+    sc.collection.objects.link(cam)
+    sc.camera = cam
+    cam.data.type = 'ORTHO'
+    bb = np.vstack([np.array([o.matrix_world @ Vector(c) for c in o.bound_box]) for o in objs])
+    c = (bb.min(0) + bb.max(0)) / 2
+    tall = float(bb[:, 2].max() - bb[:, 2].min())
+    wide = float(max(bb[:, 0].max() - bb[:, 0].min(), bb[:, 1].max() - bb[:, 1].min()))
+    tmp = tempfile.mkdtemp()
+    views = [(f'level {a}', a, 0, res, tall * 1.08) for a in SEE_EYE] + \
+            [(f'above {a}/{e}', a, e, (top_res, top_res), max(tall, wide) * 1.08) for a, e in SEE_ABOVE]
+    counts, raw, biggest, tiles = {}, {}, {}, []
+    for k, (name, ang, el, rs, scale) in enumerate(views):
+        r.resolution_x, r.resolution_y, r.resolution_percentage = rs[0], rs[1], 100
+        cam.data.ortho_scale = scale
+        a, e = math.radians(ang), math.radians(el)
+        d = np.array([math.sin(a) * math.cos(e), math.cos(a) * math.cos(e), math.sin(e)])   # 0: in front (the body faces +Y)
+        pos = c + d * 8
+        cam.location = Vector(pos)
+        cam.rotation_euler = (Vector(c) - Vector(pos)).to_track_quat('-Z', 'Y').to_euler()
+        shots = []
+        for cull, keep in ((True, objs), (False, objs), (False, solid)):
+            sh.show_backface_culling = cull
+            for o in bpy.data.objects:
+                if o.type == 'MESH':
+                    o.hide_render = o not in keep
+            r.filepath = os.path.join(tmp, f'v{k}{len(shots)}.png')
+            with cm.silence():
+                bpy.ops.render.render(write_still=True)
+            shots.append(load_image(r.filepath))
+        culled, both = shots[:2]
+        bg = culled[..., 3] < 0.5
+        hole = (both[..., 3] > 0.5) & bg
+        hole |= bg & (shots[2][..., 3] > 0.5)      # straight through: the key colour where the whole body stands
+        # a line one pixel thin is the raster's own silhouette (a back face past the horizon of a curved surface
+        # covers the outline's last pixel): only a hole at least two pixels across in both ways counts
+        core = hole.copy()
+        core[1:] &= hole[:-1]
+        core[:-1] &= hole[1:]
+        core[:, 1:] &= hole[:, :-1]
+        core[:, :-1] &= hole[:, 1:]
+        grown = core.copy()
+        grown[1:] |= core[:-1]
+        grown[:-1] |= core[1:]
+        grown[:, 1:] |= core[:, :-1]
+        grown[:, :-1] |= core[:, 1:]
+        raw[name] = int(hole.sum())
+        hole &= grown
+        counts[name] = int(hole.sum())
+        biggest[name] = largest_region(hole)
+        a_ = culled[..., 3:4]
+        img = culled[..., :3] * a_ + np.array(SEE_KEY) * (1 - a_)
+        img[hole] = (1.0, 0.0, 1.0)
+        tiles.append(np.concatenate([img, np.ones(img.shape[:2] + (1,))], 2))
+    sh.show_backface_culling = False
+    r.film_transparent = False
+    for o in bpy.data.objects:
+        o.hide_render = hidden.get(o.name, o.hide_render)
+    bpy.data.objects.remove(cam, do_unlink=True)
+    level = np.concatenate(tiles[:len(SEE_EYE)], 1)
+    above = np.concatenate(tiles[len(SEE_EYE):], 1)
+    w = max(level.shape[1], above.shape[1])
+    pad_ = lambda t: np.concatenate([t, np.zeros((t.shape[0], w - t.shape[1], 4)) + (0.2, 0.2, 0.2, 1)], 1) if t.shape[1] < w else t
+    sheet = np.concatenate([pad_(above), pad_(level)], 0)     # load_image rows run bottom-up: level views end on top
+    save_png(path, sheet, linear_to_srgb=True)
+    worst = max(biggest, key=biggest.get)
+    return {'pixels': int(sum(counts.values())), 'views': counts, 'raw': int(sum(raw.values())),
+            'largest': biggest[worst], 'largest_view': worst, 'limit': SEE_LIMIT_PX, 'ok': biggest[worst] <= SEE_LIMIT_PX,
+            'mm_per_px': round(tall * 1.08 / res[1] * 1000, 2), 'sheet': path}
+
+
 # ---------------------------------------------------------------------------------------------------------- the look
 LOOK_SHARE = 0.70          # proposal: each look score of a generated outfit at least this share of a pack outfit's (#18)
 LOOK_EDGE = 0.10           # a texel step of the render's luma (0..1) this strong is an edge (a seam, a strap, a fold's shadow)
@@ -3218,6 +3364,11 @@ def _main(argv):
         preview(arm, [body_obj, outfit], a.preview)
         timings['preview'] = round(time.time() - t, 2)
         t = time.time()
+        judged = without_parts(outfit, ('hair',))
+        res['see'] = see_through([body_obj, judged], [ref_obj], os.path.join(a.out, 'seethrough.png'))
+        bpy.data.objects.remove(judged, do_unlink=True)
+        timings['see'] = round(time.time() - t, 2)
+        t = time.time()
         maps = {0: load_image(os.path.join(a.out, f'{stem}_Outfit_N.png'))}
         if gmat is not None:
             maps[1] = load_image(os.path.join(a.out, f'{stem}_Garment_N.png'))
@@ -3237,6 +3388,9 @@ def _main(argv):
     res['seconds'] = round(time.time() - t0, 2)
     print(f'{os.path.basename(a.body)} -> {os.path.basename(fbx)}: {", ".join(d.parts)}; {res["tris_total"]} triangles '
           f'({tris}); skin left {res["skin_left"] * 100:.0f} %; {len(props)} prop(s); {res["seconds"]:.1f} s')
+    if 'see' in res:
+        print(f'  see-through: largest hole {res["see"]["largest"]} px ({res["see"]["largest_view"]}), {res["see"]["pixels"]} '
+              f'pixels ({res["see"]["views"]}; {res["see"]["raw"]} with the outline\'s one-pixel lines); sheet {res["see"]["sheet"]}')
     if 'look' in res:
         print(f'  look: {res["look"]}' + (f'; share of the reference {res["compare"]["share"]}' if 'compare' in res else ''))
     if 'poke' in res:
