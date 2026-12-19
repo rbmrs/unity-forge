@@ -686,9 +686,10 @@ def cmd_cine_blender(a):
     if not sheet.is_file():
         die(f'no {sheet} (the hero sheet: its format is in blender/cine_common.py)', 2)
     script, gates = HERE.parent / 'blender' / 'cine_shot.py', HERE.parent / 'cine_gates.py'
-    for f in (script, gates):
-        if not f.is_file():
-            die(f'no {f} (the kit has tools/{f.relative_to(HERE.parent).as_posix()}; copy it beside {HERE.name})', 2)
+    missing = [f for f in [gates] + [HERE.parent / 'blender' / m for m in HERO_KIT] if not f.is_file()]
+    if missing:
+        die(f'no {", ".join(str(f) for f in missing)} (new-game copies them; for an older game copy the kit\'s '
+            f'tools/blender/{{{",".join(HERO_KIT)}}} into {HERE.parent / "blender"})', 2)
     b = find_blender()
     if b is None:
         die('Blender not found: install it from blender.org (macOS: /Applications/Blender.app), or set BLENDER to its binary', 2)
@@ -913,6 +914,18 @@ def commit_all(path, message):
     return git(path, 'rev-parse', '--short', 'HEAD')[1].strip()
 
 
+# the Blender hero-shot path (cine --blender) a game runs from its own Scripts/blender: cine_shot.py and every module it
+# imports (tools/tests/test_cine_hero.py checks the set is import-closed)
+HERO_KIT = ('cine_shot.py', 'cine_camera.py', 'cine_common.py', 'cine_motion.py', 'char_measure.py', 'rigmap.py')
+
+
+def copy_hero_kit(dst):
+    """Copies HERO_KIT from the kit's tools/blender into dst (a game's Scripts/blender)."""
+    dst.mkdir(parents=True, exist_ok=True)
+    for f in HERO_KIT:
+        (dst / f).write_bytes((HERE.parent / 'blender' / f).read_bytes().replace(b'\r\n', b'\n'))
+
+
 def cmd_new_game(a):
     slug = a.slug
     if not re.match(r'^[a-z0-9][a-z0-9-]*[a-z0-9]$', slug) or '--' in slug:
@@ -976,6 +989,7 @@ def cmd_new_game(a):
     runner.write_bytes(HERE.read_bytes().replace(b'\r\n', b'\n'))
     for tool in ('cine_gates.py', 'cine_beats.py'):
         (runner.parent / tool).write_bytes((HERE.parent / tool).read_bytes().replace(b'\r\n', b'\n'))
+    copy_hero_kit(runner.parent / 'blender')
     if HOST != 'windows':
         runner.chmod(0o755)
 
