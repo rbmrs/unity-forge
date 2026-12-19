@@ -2964,6 +2964,7 @@ def poke_check(arm, body_obj, outfit_obj, clip_files, names, frames=10, ref_obj=
                for src, idx, _f, _n in watched]
     k = cm.REF_H / char.height * 100
     worst, pairs, per_clip, body_worst = {}, {}, {}, {}
+    clip_split = {}      # per clip: [body through cloth, cloth through cloth] (cm), the two halves of gate C28
     flat_pairs = []
     for src, idx, fs, inner in watched:
         cv, cf = [], []
@@ -2976,7 +2977,7 @@ def poke_check(arm, body_obj, outfit_obj, clip_files, names, frames=10, ref_obj=
         S = cm.sample(char, clip)
         mats = S['skin']
         steps = np.unique(np.linspace(0, len(mats) - 1, min(frames, len(mats))).round().astype(int))
-        cw = 0.0
+        cw, cwb, cwl = 0.0, 0.0, 0.0
         for fr in steps:
             pos = char.skin_xyz(mats[fr])
             pb, po = pos[kb], pos[ko]
@@ -3032,6 +3033,7 @@ def poke_check(arm, body_obj, outfit_obj, clip_files, names, frames=10, ref_obj=
                 deform['pen_share'] = max(deform['pen_share'], share)
                 deform['order'] = max(deform['order'], order)
                 deform['skirt'] = max(deform['skirt'], sk_)
+                cwl = max(cwl, sk_)
                 deform['clip_drift'][clip['name']] = round(max(deform['clip_drift'].get(clip['name'], 0), float(drift.max())), 2)
                 deform['clip_pen'][clip['name']] = round(max(deform['clip_pen'].get(clip['name'], 0), share * 100), 2)
             for (src, idx, fs, inner), reg, (cv, cf) in zip(watched, regions, flat_pairs):
@@ -3082,7 +3084,13 @@ def poke_check(arm, body_obj, outfit_obj, clip_files, names, frames=10, ref_obj=
                               f'through {pnames[face_part[hitf[j]]]} f{hitf[j]} (paired f{fs[j]}) {dcm:.1f} cm')
                 if len(bad):
                     cw = max(cw, float(depth[bad].max()) * k)
+                    body_ = inner[bad] == 'body'
+                    if body_.any():
+                        cwb = max(cwb, float(depth[bad][body_].max()) * k)
+                    if (~body_).any():
+                        cwl = max(cwl, float(depth[bad][~body_].max()) * k)
         per_clip[clip['name']] = round(cw, 2)
+        clip_split[clip['name']] = [round(cwb, 2), round(cwl, 2)]
     top = sorted(pairs.items(), key=lambda x: -x[1])[:8]
     layer_worst = max([v for p_, v in pairs.items() if not p_.startswith('body ')] + [deform.get('skirt', 0.0)], default=0.0)
     deform.pop('order', None)      # along the source normal: unreliable where smoothing moved a layer sideways
@@ -3091,7 +3099,7 @@ def poke_check(arm, body_obj, outfit_obj, clip_files, names, frames=10, ref_obj=
             'body_worst': round(max(body_worst.values(), default=0.0), 2), 'layers_worst': round(layer_worst, 2),
             'worst_cm': {r: round(v, 2) for r, v in worst.items()}, 'pairs_cm': {p: round(v, 2) for p, v in top},
             'body_cm': {r: round(v, 2) for r, v in body_worst.items()},
-            'clips': per_clip, 'missing_clips': missing, 'limit_cm': POKE_LIMIT_CM, 'frames_per_clip': frames,
+            'clips': per_clip, 'clip_split': clip_split, 'missing_clips': missing, 'limit_cm': POKE_LIMIT_CM, 'frames_per_clip': frames,
             'deform': {k: (round(v, 3) if isinstance(v, float) else v) for k, v in deform.items()}, 'notes': notes}
 
 
