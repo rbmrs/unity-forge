@@ -43,9 +43,10 @@ def make_log(yaw=None, shots=None):
             'camera': {'position': [i * 2.0 / FPS, 1.6, -4.0], 'rotation': yaw_q(yaw(i)), 'fov': 40.0},
             'subject_bounds': [0.4, 0.2, 0.6, 0.8],
             'feet': feet,
-            'near_clip': False,
+            'near_clip': False, 'limb_clip': False, 'limb_clearance_cm': 6.0, 'subject_visible': 1.0,
         })
-    return {'fps': FPS, 'resolution': [320, 180], 'codec': 'h264',
+    return {'fps': FPS, 'resolution': [320, 180], 'codec': 'h264', 'limb_source': 'humanoid',
+            'occlusion_source': 'colliders',
             'shots': shots or [{'name': 's01', 'frames': [0, N - 1], 'type': 'follow'}],
             'frames': frames}
 
@@ -303,6 +304,10 @@ class Formats(unittest.TestCase):
             self.assertFalse(g['pass_'])                    # no "portrait": true: a crop would look like this
             log['portrait'] = True
             g = cg.gate_output(log, 'vertical', mp4)
+            self.assertFalse(g['pass_'])                    # portrait, but the landscape rigs: not reframed
+            self.assertIn('portrait_reframed', ' '.join(g['problems']))
+            log['portrait_reframed'] = True
+            g = cg.gate_output(log, 'vertical', mp4)
             self.assertTrue(g['pass_'], g)
             self.assertEqual(g['id'], 'spec_vertical')
 
@@ -350,3 +355,177 @@ class Formats(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class NothingMeasuredFails(unittest.TestCase):
+    """A gate with nothing to measure must not pass (issue #15 gaps 2, 4, 6)."""
+
+    def test_feet_logged_but_never_planted_fails(self):
+        log = make_log()
+        for fr in log['frames']:
+            for f in fr['feet'].values():
+                f['contact'] = False
+        _, g = gates(log)
+        self.assertFalse(g['feet']['pass'])
+        self.assertIn('no contact frames', ' '.join(g['feet']['problems']))
+
+    def test_no_feet_in_log_fails_unless_feet_out_of_frame(self):
+        log = make_log()
+        for fr in log['frames']:
+            del fr['feet']
+        r, g = gates(log)
+        self.assertFalse(g['feet']['pass'])
+        self.assertFalse(r['pass'])
+        log['shots'][0]['feet_visible'] = False      # a waist-up shot: no feet to judge
+        r, g = gates(log)
+        self.assertNotIn('feet', g)
+        self.assertIn('feet', [s['id'] for s in r['skipped']])
+        self.assertTrue(r['pass'], r)
+
+    def test_feet_out_of_frame_on_some_shots_still_needs_contacts_on_the_rest(self):
+        log = make_log(shots=[{'name': 's01', 'frames': [0, 44], 'type': 'follow', 'feet_visible': False},
+                              {'name': 's02', 'frames': [45, N - 1], 'type': 'follow', 'continuous': True}])
+        for fr in log['frames']:
+            for f in fr['feet'].values():
+                f['contact'] = False
+        _, g = gates(log)
+        self.assertFalse(g['feet']['pass'])
+        self.assertEqual(g['feet']['frames_feet_shown'], N - 45)
+
+    def test_limb_test_missing_fails(self):
+        log = make_log()
+        for fr in log['frames']:
+            del fr['limb_clip']
+        _, g = gates(log)
+        self.assertFalse(g['clipping']['pass'])
+        self.assertEqual(g['clipping']['limb_untested_frames'], N)
+
+    def test_limb_clip_fails_and_names_the_limb(self):
+        log = make_log()
+        log['frames'][40].update(limb_clip=True, limb_clearance_cm=-2.5, limb_hit='LeftHand in torso')
+        _, g = gates(log)
+        self.assertFalse(g['clipping']['pass'])
+        self.assertEqual(g['clipping']['limb_clip_frames'], [40])
+        self.assertEqual(g['clipping']['limb_min_clearance_cm'], -2.5)
+        self.assertIn('LeftHand in torso', g['clipping']['problems'][0])
+
+    def test_occlusion(self):
+        log = make_log()
+        _, g = gates(log)
+        self.assertTrue(g['occlusion']['pass'], g['occlusion'])
+        for fr in log['frames'][30:40]:
+            fr['subject_visible'] = 0.55                  # the follow ran behind a landmark's base
+        r, g = gates(log)
+        self.assertFalse(g['occlusion']['pass'])
+        self.assertEqual(g['occlusion']['low_count'], 10)
+        self.assertEqual(g['occlusion']['min_visible'], 0.55)
+        log['shots'][0]['occluded'] = True                 # marked: the shot means to hide the subject
+        r, g = gates(log)
+        self.assertNotIn('occlusion', g)
+        log['shots'][0]['occluded'] = False
+        log['shots'][0]['type'] = 'reveal'                 # a reveal starts hidden
+        r, g = gates(log)
+        self.assertNotIn('occlusion', g)
+
+    def test_occlusion_untested_fails(self):
+        log = make_log()
+        for fr in log['frames']:
+            del fr['subject_visible']
+        _, g = gates(log)
+        self.assertFalse(g['occlusion']['pass'])
+        self.assertEqual(g['occlusion']['untested_frames'], N)
+
+
+class Takes(unittest.TestCase):
+    def test_continuous_beats_are_one_take_for_jitter(self):
+        # a camera jump inside one take is jitter, even at a beat boundary; a real cut is excluded
+        yaw = lambda i: 0.2 * i + (5 if i >= 45 else 0)  # noqa: E731
+        beats = [{'name': 'b01', 'frames': [0, 44], 'type': 'follow'},
+                 {'name': 'b02', 'frames': [45, N - 1], 'type': 'follow', 'continuous': True}]
+        _, g = gates(make_log(yaw=yaw, shots=beats))
+        self.assertFalse(g['jitter']['pass'])
+        self.assertEqual(g['jitter']['excluded_samples'], 0)
+        beats[1]['continuous'] = False
+        _, g = gates(make_log(yaw=yaw, shots=beats))
+        self.assertTrue(g['jitter']['pass'])
+        self.assertEqual(g['jitter']['excluded_samples'], 2)
+
+
+def make_trailer(path, seconds, black=None, freeze=None, audio_gain=None, size='1920x1080'):
+    """An H.264 test clip: a moving pattern, optionally a black span (s, e) and a frozen span (s, e) in it, and a
+    440 Hz tone at audio_gain (0..1)."""
+    vf = f'testsrc2=s={size}:r=30:d={seconds},format=yuv420p'
+    if black:
+        vf += f",drawbox=enable='between(t,{black[0]},{black[1]})':c=black:t=fill"
+    if freeze:
+        vf += f',split[x][y];[x][y]freezeframes=first={int(freeze[0] * 30)}:last={int(freeze[1] * 30)}:replace={int(freeze[0] * 30)}'
+    cmd = ['ffmpeg', '-y', '-loglevel', 'error', '-filter_complex', vf + '[v]']
+    maps = ['-map', '[v]']
+    if audio_gain is not None:
+        cmd += ['-f', 'lavfi', '-i', f'sine=f=440:d={seconds}:sample_rate=48000']
+        maps += ['-map', '0:a', '-af', f'volume={audio_gain}', '-c:a', 'aac']
+    cmd += maps + ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '30', '-pix_fmt', 'yuv420p', path]
+    subprocess.run(cmd, check=True)
+
+
+@unittest.skipUnless(HAS_FFMPEG, 'needs ffmpeg')
+class Trailer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.d = tempfile.mkdtemp()
+        cls.bad = os.path.join(cls.d, 'bad.mp4')
+        make_trailer(cls.bad, 32, black=(10, 12), freeze=(20, 22))
+        cls.short = os.path.join(cls.d, 'short.mp4')
+        make_trailer(cls.short, 6, size='1280x720')
+        cls.loud = os.path.join(cls.d, 'loud.mp4')
+        make_trailer(cls.loud, 31, audio_gain=1.0)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.d, ignore_errors=True)
+
+    def test_black_and_frozen_fail_unless_declared(self):
+        g = cg.gate_trailer(self.bad)
+        self.assertFalse(g['pass_'], g)
+        text = ' '.join(g['problems'])
+        self.assertIn('black 10.', text)
+        self.assertIn('frozen 20.', text)
+        self.assertEqual(g['loudness'], 'no audio stream: not measured')
+        g = cg.gate_trailer(self.bad, holds=cg.parse_holds(['9.9-12.1', '19.9-22.1']))
+        self.assertTrue(g['pass_'], g['problems'])      # a black title card and a held logo, declared
+
+    def test_short_and_small_fail(self):
+        g = cg.gate_trailer(self.short)
+        self.assertFalse(g['pass_'])
+        text = ' '.join(g['problems'])
+        self.assertIn('length 6.00 s', text)
+        self.assertIn('resolution 1280x720', text)
+
+    def test_audio_is_measured_when_present(self):
+        g = cg.gate_trailer(self.loud)
+        self.assertTrue(g['audio'])
+        self.assertIsNotNone(g['loudness_lufs'])
+        self.assertLess(g['loudness_lufs'], -18)          # lavfi's sine is 1/8 full scale: about -22 LUFS
+        self.assertFalse(g['pass_'])
+        self.assertIn('loudness', ' '.join(g['problems']))
+
+    def test_cli(self):
+        script = os.path.join(os.path.dirname(cg.__file__), 'cine_gates.py')
+        r = subprocess.run([sys.executable, script, '--trailer', self.bad, '--hold', '9.9-12.1', '--hold', '19.9-22.1'],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = subprocess.run([sys.executable, script, '--trailer', self.bad], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        r = subprocess.run([sys.executable, script, '--trailer', self.bad, '--hold', '5'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+
+    def test_parsers(self):
+        err = ('[blackdetect @ 0x1] black_start:10 black_end:12 black_duration:2\n'
+               'lavfi.freezedetect.freeze_start: 20.0\nlavfi.freezedetect.freeze_duration: 2\n'
+               'lavfi.freezedetect.freeze_end: 22.0\nlavfi.freezedetect.freeze_start: 30.5\n')
+        self.assertEqual(cg.parse_detect(err, 'black'), [(10.0, 12.0)])
+        self.assertEqual(cg.parse_detect(err, 'freeze'), [(20.0, 22.0), (30.5, None)])
+        self.assertEqual(cg._outside((0.0, 0.8), [], 32.0, 1.0), 0.0)     # a fade in
+        self.assertAlmostEqual(cg._outside((10, 12), [(10.5, 11.0)], 32.0), 1.0)
+        summary = 'Summary:\n  Integrated loudness:\n    I:         -14.2 LUFS\n  True peak:\n    Peak:       -1.6 dBFS'
+        self.assertEqual(cg.parse_loudness(summary), (-14.2, -1.6))
