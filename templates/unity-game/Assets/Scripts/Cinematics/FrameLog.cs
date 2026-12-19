@@ -37,7 +37,9 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using UnityEngine;
+#if HAS_URP
 using UnityEngine.Rendering.Universal;
+#endif
 
 namespace __PROJECT__.Cinematics
 {
@@ -333,11 +335,14 @@ namespace __PROJECT__.Cinematics
                 visTex = new Texture2D(w, h, TextureFormat.RGBA32, false);
             }
             var target = cam.targetTexture;
+#if HAS_URP
+            // (the first open compiles this before setup adds URP: without it the passes keep the camera's settings)
             var data = cam.GetUniversalAdditionalCameraData();
             var post = data.renderPostProcessing;
             var aa = data.antialiasing;
             data.renderPostProcessing = false;
             data.antialiasing = AntialiasingMode.None;
+#endif
             cam.targetTexture = visRt;
             if (layers == null || layers.Length != renderers.Length) layers = new int[renderers.Length];
             for (var i = 0; i < renderers.Length; i++)
@@ -354,8 +359,10 @@ namespace __PROJECT__.Cinematics
                 for (var i = 0; i < renderers.Length; i++)
                     if (renderers[i] != null) { renderers[i].gameObject.layer = layers[i]; renderers[i].forceRenderingOff = false; }
                 cam.targetTexture = target;
+#if HAS_URP
                 data.renderPostProcessing = post;
                 data.antialiasing = aa;
+#endif
             }
             var magenta = (Color32)Color.magenta;
             var seen = 0;
