@@ -29,6 +29,7 @@ FLOOR_MM = 0.5             # floor pass: lift (smoothed) where a foot vertex is 
 LOCK = {'min_drift_cm': 0.3, 'ramp': 3, 'tol': 0.022}
 ACTION = 'CINE_hero'
 VEL_SIGMA = 1.5           # frames: root velocity blur across the planted-foot hand-over
+EASE_SPAN = 2.0           # crossfade lengths: the root's re-timed travel through a crossfade (root_travel, #31)
 
 
 # ---------------------------------------------------------------- Blender 5 action helpers (compose_clips.py)
@@ -287,7 +288,8 @@ def root_travel(arm, parts, P, frames, fps, base, fwd, right):
     speed. Crossfades blend the velocities, so a walk slows into an idle. Root-motion clips carry their own travel in
     the hips and add nothing here; an idle (speed 0) adds nothing either. The foot-lock pins what is left.
     (Tried first: the lower ball as the planted one, which let the toe-off foot drag the body back each step; and a
-    constant ground speed, which left 3-5 cm of slide for the IK to pull.)"""
+    constant ground speed, which left 3-5 cm of slide for the IK to pull. And the anchor offset faded in with the
+    clip weight alone, which sped the walk up by 25% before it stopped: ease_travel re-times each crossfade.)"""
     arm.matrix_world = base
     vel = []          # per segment: world velocity per frame (m / frame), from frame i-1 to i
     for p in P:
@@ -352,6 +354,25 @@ def root_travel(arm, parts, P, frames, fps, base, fwd, right):
     for i, f in enumerate(frames):
         w = weights(P, f)
         out.append(travel[i] + sum((offs[k] * w[k] for k in range(len(P))), Vector((0, 0, 0))))
+    # the offset fades in with the weight, so on its own it is a bump of speed in mid-blend (a walk sped up by 25%
+    # just before it stopped, and the hips popped: #31); re-time each crossfade so the speed goes monotonically from
+    # the outgoing clip's to the incoming one's, with the same start, end and total travel
+    index = {f: i for i, f in enumerate(frames)}
+    for k in range(1, len(P)):
+        B = P[k]
+        if not B['blend']:
+            continue
+        a = B['frames'][0] - B['blend'] / 2.0
+        # the root eases over EASE_SPAN blends from the crossfade's start: the anchor offset can be a 15-20 cm
+        # sideways weight shift onto the planted foot, too sharp for the hips in 12 frames; the body finishes it
+        # over the planted feet (the foot-lock holds them), never into the next crossfade or past the take
+        end = a + EASE_SPAN * B['blend']
+        if k + 1 < len(P) and P[k + 1]['blend']:
+            end = min(end, P[k + 1]['frames'][0] - P[k + 1]['blend'] / 2.0)
+        end = min(end, B['frames'][1], frames[-1] - 1)
+        ia, ib = index.get(int(math.floor(a))), index.get(int(math.ceil(max(end, a + B['blend']))))
+        if ia is not None and ib is not None:
+            out = [Vector(p) for p in cc.ease_travel([tuple(v) for v in out], ia, ib)]
     return out
 
 

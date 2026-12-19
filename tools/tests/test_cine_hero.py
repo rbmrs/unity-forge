@@ -177,6 +177,37 @@ class Camera(unittest.TestCase):
         self.assertLess(abs(out[-1][0] - tgt[-1][0]), 1e-3)
         self.assertLess(max(p[0] for p in out) - tgt[-1][0], 1.0 / cc.SPRING_POS[0] ** 2 * 1.2)
 
+    def test_ease_travel_stops_without_a_bump(self):
+        # #31: a 1 m/s walk crossfades into an idle over frames 54..66 while an anchor offset of 16 cm forward and
+        # 17 cm sideways fades in with the weight (root_travel before the fix): the speed rose by a quarter first
+        v0, a, B, n = 0.034, 54, 12, 100
+        off = (-0.17, 0.16, 0.0)
+        path = []
+        y = 0.0
+        for f in range(n):
+            w = cc.smoothstep((f - a) / B)
+            if f:
+                y += v0 * (1 - 0.5 * (cc.smoothstep((f - 1 - a) / B) + w))
+            path.append((off[0] * w, y + off[1] * w, 0.0))
+        speed = lambda p: [math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]) for i in range(len(p) - 1)]
+        self.assertGreater(max(speed(path)[a:a + B]), 1.2 * v0)             # the bug, as it was
+        for end in (a + B, a + 2 * B):
+            out = cc.ease_travel(path, a, end)
+            s = speed(out)
+            self.assertEqual(out[a], path[a])
+            for i in range(3):
+                self.assertAlmostEqual(out[end][i], path[end][i], places=9)  # same start, end and total travel
+            if end == a + 2 * B:   # in one blend, 17 cm sideways is more than a falling speed can carry: EASE_SPAN
+                self.assertTrue(all(s[i + 1] <= s[i] + 1e-9 for i in range(a - 1, end)), s[a - 1:end + 1])
+        # over two blends the acceleration stays under the pops gate's 8x of the hips floor (0.10 cm/frame2)
+        out = cc.ease_travel(path, a, a + 2 * B)
+        acc = max(math.dist(out[i + 1], [2 * x - y for x, y in zip(out[i], out[i - 1])]) for i in range(1, n - 1))
+        self.assertLess(acc * 100, 0.5)
+        # nothing to re-time: no change of velocity, or a window at the take's edge
+        flat = [(0.0, f * v0, 0.0) for f in range(30)]
+        self.assertEqual(cc.ease_travel(flat, 5, 20), flat)
+        self.assertEqual(cc.ease_travel(path, 0, 12), path)
+
     def test_fov_from_lens(self):
         self.assertAlmostEqual(cc.fov_deg(24.0), 53.13, places=2)
 
