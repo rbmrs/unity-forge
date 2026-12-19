@@ -4,7 +4,8 @@ Vendored from blender-animator's references/camera.md (benchmark 2026-12-15): th
 full gait cycle before the camera reads it (a short smoothing left a 1 Hz, ~1 degree yaw wobble a viewer saw), the
 aim leads the smoothed hips by 0.5 m along travel (eased to 0 as the subject stops), the position follows a damped
 spring (omega 4, zeta 0.85) and the aim a faster one (omega 7, zeta 1), both with target-velocity feed-forward so there
-is no steady lag. One key per frame, linear. Handheld noise: none. The camera numbers per frame come from the hero
+is no steady lag. One key per frame, linear. Handheld noise: none. A beat with "transition": "cut" starts a new take:
+the springs start again on its goal (cine_common.camera_cuts), so the camera cuts there. The camera numbers per frame come from the hero
 sheet's beats (cine_common.camera_at: angle, dist, height, lens, aim height, eased per beat).
 
   import cine_camera as ccam
@@ -78,8 +79,13 @@ def build(sheet, hips, fps, facing_deg, cycle_frames, default_aim, name='CineCam
     cam.data.clip_end = 500.0
     P, A, lens = goals(sheet, hips, fps, facing_deg, cycle_frames, default_aim)
     dt = 1.0 / fps
-    Ps = cc.spring(P, dt, *cc.SPRING_POS)
-    As = cc.spring(A, dt, *cc.SPRING_AIM)
+    # one spring run per take: a "cut" beat starts a new take, its camera on the new goal at once (a real cut)
+    Ps, As = [], []
+    edges = [0] + cc.camera_cuts(sheet) + [len(P)]
+    for a, z in zip(edges, edges[1:]):
+        if z > a:
+            Ps += cc.spring(P[a:z], dt, *cc.SPRING_POS)
+            As += cc.spring(A[a:z], dt, *cc.SPRING_AIM)
     bake(cam, Ps, As, lens)
     sc.camera = cam
     return cam
