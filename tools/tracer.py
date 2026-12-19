@@ -1253,6 +1253,12 @@ def go(run, a, path, style, guide, font, seed, title, view, layout, target_shape
                                   or 'no Logs/render-check PNG') + '; Logs/tracer/check-render.log')
     code = run.step('check-shot', 'unity', 'shot (the scene as saved)', runner + ['shot', '--scene', plan['scene']], force=True)
     run.check('scene renders', code == 0 and (game / 'Logs' / 'shots' / 'Tracer.png').is_file(), 'Logs/shots/Tracer.png')
+    # flicker before a build: coplanar meshes and decals, projector depth, depth-precision renders (forge-models)
+    if any((game / 'Assets' / 'Editor' / 'Tools' / 'Decals').glob('*DecalCheck.cs')):
+        code = run.step('check-flicker', 'unity', 'flicker check DecalCheck.Run (z-fighting, decals, jitter renders)',
+                        runner + ['step', '--render', '--method', f'{g.project}.EditorTools.Decals.DecalCheck.Run'], force=True)
+        run.check('no flicker or z-fighting (coplanar meshes, decal boxes and overlaps, near/far and 0.5 mm renders)',
+                  code == 0, 'Logs/decal-check/; Logs/tracer/check-flicker.log')
     # the scripted plays use a development build: the player takes -scenario 2 and 3 and -shots only there
     code = run.step('check-build-dev', 'unity', 'build the development player (scripted plays)',
                     runner + ['build', '--development'], force=True)

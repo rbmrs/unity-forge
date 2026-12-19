@@ -1,6 +1,6 @@
 ---
 name: forge-models
-description: 'Environment models for a unity-forge Unity 6 URP game: props, architecture, foliage, tiling surfaces and skies, and assets with moving parts (doors, chests, vehicles with interiors, houses with doors, trees with wind), downloaded from CC0 libraries (Poly Haven, ambientCG) or built by script in Blender, brought to the game''s art style, gated by numbers and by a contact sheet, and imported as prefabs with LODs, colliders, hinges and wheels (tools/models.py). Use whenever a game needs an environment model or surface: writing the asset list in the design doc, adding or replacing any prop, wall, floor, rock, plant, door, vehicle, tree, ground material or sky, restyling assets after an art-style change, and the art pass of the quality bar. Not for characters (forge-characters).'
+description: 'Environment models for a unity-forge Unity 6 URP game: props, architecture, foliage, tiling surfaces and skies, and assets with moving parts (doors, chests, vehicles with interiors, houses with doors, trees with wind), downloaded from CC0 libraries (Poly Haven, ambientCG) or built by script in Blender, brought to the game''s art style, gated by numbers and by a contact sheet, and imported as prefabs with LODs, colliders, hinges and wheels (tools/models.py). Use whenever a game needs an environment model or surface: writing the asset list in the design doc, adding or replacing any prop, wall, floor, rock, plant, door, vehicle, tree, ground material or sky, blood, gore or decal marks, flickering or z-fighting surfaces, restyling assets after an art-style change, and the art pass of the quality bar. Not for characters (forge-characters).'
 ---
 
 # Environment models (Unity)
@@ -138,7 +138,21 @@ sheet's "every hinge open" tile.
 - Placing: open a door or lid in a scene step with `SetOpen(1)`; paint trees with `TreePrototype` and
   `SetTreeInstances` on the terrain.
 
-## 9. Ask
+## 9. Decals and gore
+
+Blood, gore and marks are URP decals, never hand-placed projectors (`references/decals.md`).
+
+- Once, and after every art-style change: `step --render --method <Project>.EditorTools.Decals.DecalSetup.Apply`. It
+  adds the Decal Renderer Feature (DBuffer on URP Lit, Screen Space on the Forge style surface and on phones),
+  measures the blood colour on screen through the pack (it must stay red: OKLab hue 5 to 50 degrees) and bakes
+  generated textures (mipmapped, clamped, sRGB) into one material per kind, each with its own draw order.
+- Place with `ForgeDecals.Place(point, normal, "splat")` or `ForgeDecals.PlaceOnHit(hit, "spatter")`: the box is sized
+  to the surface, decals on one plane merge or move apart, angle fade keeps them off perpendicular walls.
+- Before a build: `step --render --method <Project>.EditorTools.Decals.DecalCheck.Run`. It fails on thin or deep
+  boxes, a box face on a surface, overlapping projectors with one draw order, coplanar meshes that fight, pixels that
+  change with depth precision, and blood that does not read red. Open `Logs/decal-check/*-unstable.png`.
+
+## 10. Ask
 
 - You can't walk the level; the person can. Show the `shot` PNGs and name the assets you are least sure of.
 - A timeout: check that `api.polyhaven.com` or `ambientcg.com` answers and that the terminal's proxy settings work.

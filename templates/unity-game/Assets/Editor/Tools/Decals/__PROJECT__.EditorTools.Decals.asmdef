@@ -1,0 +1,30 @@
+{
+    "name": "__PROJECT__.EditorTools.Decals",
+    "rootNamespace": "__PROJECT__.EditorTools.Decals",
+    "references": [
+        "__PROJECT__.EditorTools",
+        "__PROJECT__.EditorTools.Render",
+        "__PROJECT__.Decals",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.RenderPipelines.Universal.Runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "HAS_URP"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.render-pipelines.universal",
+            "expression": "1.0.0",
+            "define": "HAS_URP"
+        }
+    ],
+    "noEngineReferences": false
+}

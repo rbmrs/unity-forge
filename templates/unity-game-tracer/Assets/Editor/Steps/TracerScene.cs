@@ -555,14 +555,24 @@ namespace __PROJECT__.EditorSteps
             // top-down has no backdrop ring: the dressing reaches further past the walls instead (the camera sees ground)
             var reach = plan.view == "top-down" ? 14f : 6f;
             var wantPatches = Mathf.RoundToInt((plan.arena + 2f * reach) * (plan.arena + 2f * reach) / 46f);
+            // patches never overlap (two at one height fight for the same depth: DecalCheck's z-fight scan): each keeps a
+            // circle round its corners clear of the others, so all lie flat at one height, 5 mm over the ground
+            var laidAt = new List<(Vector3 pos, float radius)>();
             for (var tries = 0; patches.Length > 0 && laid < wantPatches && tries < 1600; tries++)
             {
-                var pos = new Vector3(Rand(-half - reach, half + reach), 0.005f + 0.002f * (laid % 4), Rand(-half - reach, half + reach));
+                var pos = new Vector3(Rand(-half - reach, half + reach), 0.005f, Rand(-half - reach, half + reach));
+                var prefab = patches[rng.Next(patches.Length)];
+                var sx = Rand(0.8f, 1.3f);
+                var sz = Rand(0.8f, 1.3f);
+                var foot = Size(prefab);
+                var radius = 0.5f * Mathf.Sqrt(foot.x * sx * foot.x * sx + foot.z * sz * foot.z * sz) + 0.05f;
+                if (laidAt.Any(u => (u.pos - pos).magnitude < u.radius + radius)) continue;
                 var inside = Mathf.Abs(pos.x) < half && Mathf.Abs(pos.z) < half;
                 if (inside && (spots.Any(t => (t - pos).magnitude < 1.8f) || (pos - landmarkPos).magnitude < landmarkRadius + 1f)) continue;
                 if (Mathf.Abs(Mathf.Abs(pos.x) - half) < 1.4f || Mathf.Abs(Mathf.Abs(pos.z) - half) < 1.4f) continue;   // not under a wall
-                var go = Place(patches[rng.Next(patches.Length)], level, pos, rng.Next(4) * 90f + Rand(-8f, 8f), $"Patch{laid + 1}");
-                go.transform.localScale = new Vector3(Rand(0.8f, 1.3f), 1f, Rand(0.8f, 1.3f));
+                var go = Place(prefab, level, pos, rng.Next(4) * 90f + Rand(-8f, 8f), $"Patch{laid + 1}");
+                go.transform.localScale = new Vector3(sx, 1f, sz);
+                laidAt.Add((pos, radius));
                 laid++;
             }
             checks["patches"] = laid;

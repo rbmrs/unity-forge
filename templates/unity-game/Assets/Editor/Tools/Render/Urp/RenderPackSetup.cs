@@ -9,7 +9,13 @@
 //      "Scenes with their own Volume" in render-packs.md); HDR, MSAA, render scale, upscaling filter, and the
 //      pipeline's soft shadows: on only when the pack's lighting asks for soft shadows
 //   4. every URP Lit material under Assets/ swapped to the family's surface (RenderPack.ApplyAll)
-//   5. the lighting preset (ambient, fog, sun colour, intensity and shadows; never the sun's direction) and the
+//   5. URP's own Decal Renderer Feature ("Forge Decals"), once the game has decals (DecalSetup.Apply made
+//      Assets/Art/Decals/Resources/ForgeDecals.asset, or the renderer already has a decal feature): DBuffer when the
+//      pack's surface is URP Lit on a desktop (the decal goes into the surface data before lighting, so the surface's
+//      own light, shadow and normal map shade it), Screen Space for the Forge style surface (it does not read the
+//      DBuffer, so a DBuffer decal would not show on it) and on every phone (no depth-normals prepass, the cheap
+//      path on tile GPUs); albedo and normal only, 60 m draw distance. A game without decals pays nothing.
+//   6. the lighting preset (ambient, fog, sun colour, intensity and shadows; never the sun's direction) and the
 //      cameras (post-processing on, anti-aliasing, background) in every enabled build scene, saved
 // A phone game (Platform.json "platform": "mobile", forge-mobile) keeps its budgets whatever the pack says: MSAA 1,
 // no soft shadows (hard instead), HDR only for a pack with Bloom, Bloom's high-quality filtering off, Bokeh depth of
@@ -38,6 +44,8 @@ namespace __PROJECT__.EditorTools.Render
         public const string VolumePath = RenderPack.GeneratedFolder + "/RenderPackVolume.asset";
         public const string FeatureName = "Forge Style Pass";
         public const string SsaoName = "Forge SSAO";
+        public const string DecalName = "Forge Decals";
+        public const string DecalSetPath = "Assets/Art/Decals/Resources/ForgeDecals.asset";
 
         public static void Apply()
         {
@@ -67,6 +75,7 @@ namespace __PROJECT__.EditorTools.Render
             var post = PostMaterial(s, mobile);
             var feature = StylePass(renderer, s, post);
             Ssao(renderer, mobile ? 0f : s.volume.ssao);
+            var decals = Decals(renderer, s, mobile, false);
             var profile = VolumeProfileFor(s, mobile);
             UseProfile(pipeline, profile);
             PipelineSettings(pipeline, s, mobile);
@@ -97,6 +106,7 @@ namespace __PROJECT__.EditorTools.Render
                 ["materials"] = materials, ["scenes"] = sceneCount, ["feature"] = feature.name,
                 ["platform"] = mobile ? "mobile" : "desktop", ["rendering_path"] = renderer.renderingMode.ToString(),
                 ["msaa"] = pipeline.msaaSampleCount, ["hdr"] = pipeline.supportsHDR,
+                ["decals"] = decals == null ? "off" : DecalTechnique(s, mobile),
             };
         }
 
@@ -243,6 +253,31 @@ namespace __PROJECT__.EditorTools.Render
             }
             f.SetActive(intensity > 0f);
             EditorUtility.SetDirty(f);
+        }
+
+        /// <summary>The decal technique for the pack: "DBuffer" (URP Lit surface, desktop) or "ScreenSpace".</summary>
+        public static string DecalTechnique(Settings s, bool mobile) =>
+            !mobile && s != null && s.surface != null && s.surface.shader == "urp-lit" ? "DBuffer" : "ScreenSpace";
+
+        /// <summary>The renderer's decal feature configured for the pack; added when `add` or when the game has a decal
+        /// set, else left out (null). An existing decal feature of any name is the one configured: never two.</summary>
+        public static DecalRendererFeature Decals(UniversalRendererData renderer, Settings s, bool mobile, bool add)
+        {
+            var f = renderer.rendererFeatures.OfType<DecalRendererFeature>().FirstOrDefault();
+            if (f == null && !add && !File.Exists(Path.Combine(ForgeLog.ProjectRoot, DecalSetPath))) return null;
+            if (f == null) f = AddFeature<DecalRendererFeature>(renderer, DecalName);
+            var so = new SerializedObject(f);
+            var settings = so.FindProperty("m_Settings");
+            var dbuffer = DecalTechnique(s, mobile) == "DBuffer";
+            settings.FindPropertyRelative("technique").intValue = dbuffer ? 1 : 2;               // DecalTechniqueOption
+            settings.FindPropertyRelative("maxDrawDistance").floatValue = 60f;
+            settings.FindPropertyRelative("dBufferSettings.surfaceData").intValue = 1;            // AlbedoNormal
+            settings.FindPropertyRelative("screenSpaceSettings.normalBlend").intValue = mobile ? 0 : 1;   // Low, Medium
+            so.ApplyModifiedPropertiesWithoutUndo();
+            f.SetActive(true);
+            EditorUtility.SetDirty(f);
+            EditorUtility.SetDirty(renderer);
+            return f;
         }
 
         /// <summary>A renderer feature as a sub-asset of the renderer, in its list and its map, the way URP's own

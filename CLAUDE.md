@@ -26,6 +26,9 @@ This repo is the kit, not a game. Games are created elsewhere (`$UNITY_FORGE_GAM
   lists `com.unity.modules.vehicles` (WheelCollider). `Assets/Art/Shaders/ForgeTreeWind.shader` is the tree wind shader.
 - The template's `Assets/Editor/Tools/Characters/`, `Assets/Scripts/Characters/` and
   `Assets/Tests/PlayMode/Characters/` each have their own asmdef.
+- The template's `Assets/Scripts/Decals/` (ForgeDecals: blood decals with safe defaults), `Assets/Editor/Tools/Decals/`
+  (DecalSetup, DecalCheck: the flicker and z-fighting check the tracer runs as `check-flicker`) and
+  `Assets/Tests/PlayMode/Decals/` each have their own asmdef, all under `HAS_URP`.
 - The template's `Assets/Scripts/Cinematics/` (forge-cinematics: CinePlayer, FrameLog, CineShots, CineTarget) has its own
   asmdef (Cinemachine, Timeline; both pinned in the template manifest). `forge.py cine` reads the player's frame log
   with `tools/cine_gates.py`: new-game copies it into `Scripts/` beside `forge.py`, so keep it standalone (stdlib).
