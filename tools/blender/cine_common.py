@@ -6,7 +6,7 @@ scripts/metrics.py), ported off Mixamo-only names onto tools/blender/rigmap.py. 
 only: Blender's Python (cine_shot.py, cine_motion.py) and the kit's tests both import it.
 
 Hero sheet: Cinematics/<name>/HERO.json. Its beats use the BEATS.json row fields (id, frames, shot, action, camera
-angle/dist/height/lens, transition, whip, stills, height_pct, note) so a beat reads the same in both paths; the keys
+angle/dist/height/lens, transition, stills, height_pct, note; no whip: the spring camera cannot whip) so a beat reads the same in both paths; the keys
 only a Blender render needs sit beside them:
 {
   "name": "hero",
@@ -36,7 +36,7 @@ frames centred on the beat's first frame. {"blend": N}: the same over N frames. 
 clip on the beat's first frame (no crossfade) and the camera cuts (its spring starts again at the new beat's goal).
 The frame log marks each beat "continuous": true unless a cut starts it (the jitter gate then measures across the beat
 boundary: it is no camera cut), and "clip_blend": N for a crossfade (reported; the framing band is not skipped for it:
-the camera never blends between two rigs here). Optional per beat as in BEATS.json: whip, stills, height_pct,
+the camera never blends between two rigs here). Optional per beat as in BEATS.json: stills, height_pct,
 subject_in_frame, feet_visible (false: the feet are out of frame), occluded (true: the beat means to hide him), note.
 Unknown keys are errors, as in BEATS.json (a typo must not be dropped without a word).
 """
@@ -55,7 +55,7 @@ SPRING_POS = (4.0, 0.85)         # omega rad/s, zeta: camera position (camera.md
 SPRING_AIM = (7.0, 1.0)          # aim point: faster, so the subject never leaves frame
 ACTION_SLOTS = {'idle': ('idle',), 'walk': ('walk',), 'run': ('run', 'jog', 'sprint')}
 TOP_KEYS = {'name', 'fps', 'resolution', 'character', 'sources', 'clips', 'facing', 'keyart', 'look', 'beats', 'note'}
-BEAT_KEYS = {'id', 'frames', 'shot', 'action', 'camera', 'transition', 'whip', 'stills', 'height_pct',
+BEAT_KEYS = {'id', 'frames', 'shot', 'action', 'camera', 'transition', 'stills', 'height_pct',
              'subject_in_frame', 'feet_visible', 'occluded', 'note'}
 KEYART_KEYS = {'frame', 'resolution', 'camera'}
 LOOK_KEYS = {'ground', 'sky', 'sun_elevation', 'sun_azimuth', 'sun_strength', 'sky_strength', 'samples'}
@@ -171,7 +171,10 @@ def check_sheet(sheet):
                               f'has no heading or attack frames)')
         elif not isinstance(act, str):
             errors.append(f'beat {bid}: action {act!r}: a clip or action name')
-        for k in ('whip', 'subject_in_frame', 'feet_visible', 'occluded'):
+        if 'whip' in b:
+            errors.append(f'beat {bid}: whip: the hero camera is one spring-smoothed take and cannot whip (a whip would '
+                          f'only hide frames from the jitter gate); use a BEATS.json cutscene for a whip')
+        for k in ('subject_in_frame', 'feet_visible', 'occluded'):
             if k in b and not isinstance(b[k], bool):
                 errors.append(f'beat {bid}: {k} {b[k]!r}: true or false')
         if bid in seen:
@@ -391,7 +394,7 @@ def log_shots(sheet):
             s['continuous'] = True
         if starts.get(b['frames'][0]):
             s['clip_blend'] = starts[b['frames'][0]]
-        for k_in, k_out in (('whip', 'whip'), ('height_pct', 'height_pct'), ('stills', 'stills'),
+        for k_in, k_out in (('height_pct', 'height_pct'), ('stills', 'stills'),
                             ('subject_in_frame', 'subject'), ('feet_visible', 'feet_visible'),
                             ('occluded', 'occluded')):
             if k_in in b:

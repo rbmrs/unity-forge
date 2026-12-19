@@ -245,6 +245,14 @@ class HeroFixes(unittest.TestCase):
         self.assertIn('transition', ' '.join(cc.check_sheet(sheet(beats=[
             {'id': 'a', 'frames': [0, 9], 'transition': {'blend': 0}}]))))
 
+    def test_whip_is_refused(self):
+        s = sheet()
+        s['beats'][0]['whip'] = True
+        self.assertIn('whip', ' '.join(cc.check_sheet(s)))
+        s['beats'][0]['whip'] = False
+        self.assertIn('whip', ' '.join(cc.check_sheet(s)))     # the key itself: the hero camera has no whip
+        self.assertNotIn('whip', cc.log_shots(sheet())[0])
+
     def test_cut_is_a_real_cut(self):
         s = sheet()
         s['beats'][2]['transition'] = 'cut'
@@ -302,7 +310,8 @@ class HeroFixes(unittest.TestCase):
         kit = set(forge.HERO_KIT)
         local = {f for f in os.listdir(os.path.join(HERE, '..', 'blender')) if f.endswith('.py')}
         for f in kit:
-            tree = ast.parse(open(os.path.join(HERE, '..', 'blender', f)).read())
+            with open(os.path.join(HERE, '..', 'blender', f)) as fh:
+                tree = ast.parse(fh.read())
             for node in ast.walk(tree):
                 names = ([a.name for a in node.names] if isinstance(node, ast.Import) else
                          [node.module] if isinstance(node, ast.ImportFrom) and node.module else [])

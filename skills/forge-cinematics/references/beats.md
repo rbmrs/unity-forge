@@ -142,7 +142,8 @@ The beat fields above (`id`, `frames`, `shot`, `action`, `camera`, `transition`,
 
 The frame log marks each beat `continuous: true` unless a cut starts it, so the jitter gate measures across a beat
 boundary in one take (it is no camera cut), and logs a crossfade as `clip_blend` (reported only: the framing band
-skip of `blend_in` is for a camera blend between two rigs). Unknown keys are errors, as in BEATS.json; `action` is a
+skip of `blend_in` is for a camera blend between two rigs). Unknown keys are errors, as in BEATS.json, and so is `whip` (the spring camera cannot whip; a whip would only hide
+frames from the jitter gate); `action` is a
 name or `{"do": name}` (no `heading`, no `at`). The format's reference is the docstring of
 `tools/blender/cine_common.py`.
 
