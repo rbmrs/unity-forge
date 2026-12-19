@@ -285,6 +285,13 @@ class FrameLog(unittest.TestCase):
         self.assertGreaterEqual(g['value'], 2.0)
         self.assertEqual(g['worst'][0]['frames'][0], 0)
 
+    def test_group_lows(self):
+        # an idle plants 0.9 cm under its walk: a take-wide low (3.6 cm) puts the walk's 4.5-6.0 cm contact edge out
+        z = [0.045, 0.05, 0.06, 0.2, 0.045, 0.036, 0.037, 0.036]
+        self.assertEqual(cc.group_lows(z), [0.036] * 8)
+        self.assertEqual(cc.group_lows(z, [0, 0, 0, 0, 0, 1, 1, 1]), [0.045] * 5 + [0.036] * 3)
+        self.assertEqual(cc.group_lows(z, [0] * 4 + [1] * 4, 0.5), [0.06] * 4 + [0.037] * 4)
+
     def test_log_shots_feed_the_gates(self):
         s = sheet()
         shots = cc.log_shots(s)

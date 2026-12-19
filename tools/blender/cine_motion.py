@@ -422,12 +422,15 @@ def smooth_lift(deficit):
 
 
 # ---------------------------------------------------------------- foot lock (compose_clips.foot_lock, rig map)
-def contact_runs(S, s, tol, lo=None):
-    zs = sorted(p.z for p in S['ball'][s])
-    zref = zs[0] if lo is None else zs[int(lo * len(zs))]
+def contact_runs(S, s, tol, lo=None, groups=None):
+    """Runs (>= 2 frames) of frames where this foot's ball is within tol of its low (cine_common.group_lows: per clip
+    segment when groups is given, else over the whole take) and under CONTACT_MAX (a segment that never plants has
+    a low in the air)."""
+    zs = [p.z for p in S['ball'][s]]
+    zref = cc.group_lows(zs, groups, lo)
     runs, cur = [], []
     for i in list(range(len(S['f']))) + [None]:
-        if i is not None and S['ball'][s][i].z < zref + tol:
+        if i is not None and zs[i] < zref[i] + tol and zs[i] < cc.CONTACT_MAX:
             cur.append(i)
             continue
         if len(cur) >= 2:
@@ -454,14 +457,15 @@ def clear_foot_lock(arm, parts):
                 bpy.data.objects.remove(o, do_unlink=True)
 
 
-def foot_lock(arm, parts, S, log):
-    """IK (shin, chain 2, use_tail) to an ankle empty + world Copy Rotation of the FK foot. Locked contacts hold the
-    median ball XY, with linear ramps in and out. The ankle target lifts wherever a foot vertex would go under 1 mm."""
+def foot_lock(arm, parts, S, log, groups=None):
+    """IK (shin, chain 2, use_tail) to an ankle empty + world Copy Rotation of the FK foot. Locked contacts
+    (contact_runs, a low per clip segment: groups) hold the median ball XY, with linear ramps in and out. The ankle
+    target lifts wherever a foot vertex would go under 1 mm."""
     n, R = len(S['f']), LOCK['ramp']
     for s, (ball, foot, leg) in parts['feet'].items():
         corr = [Vector((0, 0, 0)) for _ in range(n)]
         weight = [0.0] * n
-        runs = contact_runs(S, s, LOCK['tol'], 0.05)
+        runs = contact_runs(S, s, LOCK['tol'], 0.05, groups)
         locked = 0
         for run in runs:
             if drift_cm(S, s, run) < LOCK['min_drift_cm']:
@@ -630,7 +634,8 @@ def build(char, clips, segs, fps, frames, facing_deg=0.0, log=print, foot_lock_o
                          'phase': round(p['phase'], 2)} for p in P],
            'travel_m': round(travel[-1].length, 3)}
     if foot_lock_on:
-        foot_lock(arm, parts, S, log)
+        lead = [max(range(len(P)), key=lambda k: w[k]) for w in (weights(P, f) for f in fr)]
+        foot_lock(arm, parts, S, log, lead)
         S = sample(arm, parts, fr, fv)
     rep.update(checks(S, fps, log))
     return rep, S

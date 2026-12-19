@@ -444,6 +444,19 @@ def contact_flags(heights, fps, band=CONTACT_BAND):
     return out
 
 
+def group_lows(heights, groups=None, q=None):
+    """Per frame, the low its foot-lock contact is measured from: the q quantile (None: the lowest) of the heights
+    of the frames in the same group (groups: per frame, the clip segment that leads the pose; None: the whole take).
+    Clips plant the feet at different heights (an idle 0.9 cm under its walk), so a take-wide low cut the walk's
+    contacts short and let the lock skip the first contact of a take (#32)."""
+    groups = list(groups) if groups else [0] * len(heights)
+    ref = {}
+    for g in set(groups):
+        h = sorted(z for z, gg in zip(heights, groups) if gg == g)
+        ref[g] = h[0] if q is None else h[int(q * len(h))]
+    return [ref[g] for g in groups]
+
+
 def log_shots(sheet):
     """The frame log's "shots": one per beat (its id, frames, shot type and the gates' own keys). A beat no "cut" starts
     is "continuous" (one take with the beat before: no camera cut for the jitter gate); a crossfade into the beat's
