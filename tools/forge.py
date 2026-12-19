@@ -27,6 +27,7 @@ A game (new-game copies this file to <game>/Scripts/forge.py), run from any fold
   python3 Scripts/forge.py apk                        mobile games: the Android APK
   python3 Scripts/forge.py play [--scenario <n>] [--render | --offscreen] [--seconds 60] [--extra "..."]
   python3 Scripts/forge.py shot [--scene <Assets/...unity>] [--width 1920] [--height 1080]
+  python3 Scripts/forge.py cine-build <name>          Cinematics/<name>/BEATS.json -> a Timeline cutscene
   python3 Scripts/forge.py cine <name> [--format store|steam|vertical|gif|stills ...] [--4k] [--gif-start S]
   python3 Scripts/forge.py cine <name> --blender [--preview] [--format store|steam|gif|stills ...]
           [--scenario <n>] [--fps 30] [--width 1920] [--height 1080] [--window] [--sound]
@@ -49,9 +50,13 @@ the newest installed Unity 6 (or --unity, any Unity 6); after that ProjectSettin
 secondary install path, and $UNITY_HUB_EDITORS; $UNITY_EDITOR names one editor binary outright.
 `build` makes this machine's player: Build/macOS/<Project>.app, Build/Windows/<Project>.exe, Build/Linux.
 `shot` renders each build scene (or --scene) from its main camera to Logs/shots/<scene>.png.
-`cine` captures shot list <name> (Assets/Scripts/Cinematics) in the development player, offscreen (batchmode with
-graphics; --window for a window), silent, one PNG a frame at --fps game time (Time.captureFramerate), to Logs/cine/<name>/:
-frames/, framelog.json and gates.json (cine_gates.py, beside this file: jitter, framing, feet, clipping, and each
+`cine-build` checks Cinematics/<name>/BEATS.json (cine_beats.py, beside this file: schema, frames continuous, no
+overlaps; exit 2 on an error), writes STORYBOARD.md beside it and builds the cutscene in the editor (CineBuilder):
+Assets/Cinematics/<name>/<name>.playable and Assets/Resources/Cinematics/<name>.prefab, which the game plays with
+CineCutscene.Play("<name>") and a development player with -cutscene <name> (play --extra "-cutscene <name>").
+`cine` captures cutscene <name> (cine-build; its beats are the log's shots) or a shot list in code (Assets/Scripts/
+Cinematics/CineShots.cs) in the development player, offscreen (batchmode with graphics; --window for a window),
+silent, one PNG a frame at --fps game time (Time.captureFramerate), to Logs/cine/<name>/: frames/, framelog.json and gates.json (cine_gates.py, beside this file: jitter, framing, feet, clipping, and each
 output against its format; exit 1 on a FAIL), plus one file per --format: <name>.mp4 (store, H.264), <name>_steam.mp4
 (the same, gated to 30-60 s), <name>.gif (1280 wide, <= 8 s, palettegen), stills/<frame>_<shot>.png (each shot's middle
 frame and the frames it names); vertical is a second, portrait pass (the presets reframed, not a crop) into vertical/
@@ -572,12 +577,56 @@ def cine_formats(values):
     return out
 
 
-def load_cine_gates():
+def load_cine_gates(name='cine_gates'):
     import importlib.util
-    spec = importlib.util.spec_from_file_location('cine_gates', HERE.parent / 'cine_gates.py')
+    spec = importlib.util.spec_from_file_location(name, HERE.parent / f'{name}.py')
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def beats_sheet(g, name):
+    """(cine_beats module, BEATS.json path, the sheet) of cutscene name; dies on a missing file or a sheet error."""
+    if not (HERE.parent / 'cine_beats.py').is_file():
+        die(f'no cine_beats.py beside {HERE.name} (the kit has tools/cine_beats.py; copy it into Scripts/)', 2)
+    cb = load_cine_gates('cine_beats')
+    path = g.root / 'Cinematics' / name / 'BEATS.json'
+    if not path.is_file():
+        die(f'no {path.relative_to(g.root)} (forge-cinematics references/beats.md has the format)', 2)
+    sheet = cb.load(path)
+    errors, warnings = cb.check(sheet, name)
+    for w in warnings:
+        print(f'WARNING {w}')
+    for e in errors:
+        print(f'ERROR {e}')
+    if errors:
+        die(f'{path.relative_to(g.root)}: {len(errors)} error(s); fix the numbers and run again', 2)
+    return cb, path, sheet
+
+
+def cmd_cine_build(a):
+    """Cinematics/<name>/BEATS.json -> STORYBOARD.md and a Timeline cutscene (CineBuilder in the editor)."""
+    g = find_game(a.game)
+    if not re.match(r'^[A-Za-z0-9][A-Za-z0-9_-]*$', a.name):
+        die(f"cinematic name '{a.name}': letters, digits, - and _ only", 2)
+    cb, path, sheet = beats_sheet(g, a.name)
+    board = path.parent / 'STORYBOARD.md'
+    board.write_text(cb.storyboard(sheet, a.name), encoding='utf-8')
+    print(f'storyboard: {board.relative_to(g.root)}')
+    rows = g.root / 'Logs' / 'cine' / a.name / 'beats.build.json'
+    rows.parent.mkdir(parents=True, exist_ok=True)
+    norm = cb.normalise(sheet, a.name)
+    rows.write_text(json.dumps(norm, indent=1) + '\n', encoding='utf-8')
+    print(f'{len(norm["beats"])} beats, {norm["frames"]} frames at {norm["fps"]} fps ({norm["frames"] / norm["fps"]:.2f} s)')
+    g.ready()
+    log = g.logs / 'cine_build.log'
+    code = g.run(log, ['-executeMethod', g.method('Cinematics.CineBuilder.Build'), '-cineBeats', str(rows)])
+    show_errors(log, code)
+    if log.is_file():
+        for x in log.read_text(encoding='utf-8', errors='replace').splitlines():
+            if x.startswith('[forge] cine-build'):
+                print(x.strip())
+    g.done(code)
 
 
 def gif_command(frames, fps, start, length, size, gif_fps, out):
@@ -727,6 +776,14 @@ def cmd_cine(a):
     if not re.match(r'^[A-Za-z0-9][A-Za-z0-9_-]*$', a.name):
         die(f"cinematic name '{a.name}': letters, digits, - and _ only", 2)
     cg = load_cine_gates()
+    if (g.root / 'Cinematics' / a.name / 'BEATS.json').is_file():
+        _, path, _ = beats_sheet(g, a.name)
+        prefab = g.root / 'Assets' / 'Resources' / 'Cinematics' / f'{a.name}.prefab'
+        if not prefab.is_file() or prefab.stat().st_mtime < path.stat().st_mtime:
+            die(f'{path.relative_to(g.root)} is newer than its cutscene: run {PY} Scripts/forge.py cine-build {a.name}, '
+                f'then build --development', 2)
+        if exe.stat().st_mtime < prefab.stat().st_mtime:
+            print(f'WARNING the player is older than the {a.name} cutscene: run {PY} Scripts/forge.py build --development')
     fmts = cine_formats(a.format)
     bad = [f for f in fmts if f not in cg.FORMATS]
     if bad:
@@ -917,7 +974,8 @@ def cmd_new_game(a):
     runner = path / 'Scripts' / 'forge.py'
     runner.parent.mkdir(parents=True, exist_ok=True)
     runner.write_bytes(HERE.read_bytes().replace(b'\r\n', b'\n'))
-    (runner.parent / 'cine_gates.py').write_bytes((HERE.parent / 'cine_gates.py').read_bytes().replace(b'\r\n', b'\n'))
+    for tool in ('cine_gates.py', 'cine_beats.py'):
+        (runner.parent / tool).write_bytes((HERE.parent / tool).read_bytes().replace(b'\r\n', b'\n'))
     if HOST != 'windows':
         runner.chmod(0o755)
 
@@ -1321,8 +1379,10 @@ def main():
     c.add_argument(*flag('sound'), action='store_true', help='play with sound (default: the player gets -mute)')
     c.add_argument(*flag('no-review-window'), action='store_true',
                    help='--render: leave the window where macOS puts it (default: -review-window, on the built-in screen)')
+    c = command('cine-build', cmd_cine_build, help='Cinematics/<name>/BEATS.json -> STORYBOARD.md + a Timeline cutscene (forge-cinematics)')
+    c.add_argument('name', help='the cutscene: Cinematics/<name>/BEATS.json')
     c = command('cine', cmd_cine, help='capture a cinematic to PNG frames + an H.264 video, then gate it (forge-cinematics)')
-    c.add_argument('name', help='the shot list (Assets/Scripts/Cinematics/CineShots.cs names it), e.g. test')
+    c.add_argument('name', help='a cutscene (cine-build) or a shot list in Assets/Scripts/Cinematics/CineShots.cs, e.g. test')
     c.add_argument(*flag('scenario'), type=int, default=0, help='the scenario the player starts in (the tracer: 2, the autopilot plays)')
     c.add_argument(*flag('fps'), type=int, default=30)
     c.add_argument(*flag('width'), type=int, default=1920)

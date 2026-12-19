@@ -13,7 +13,8 @@
 //   set      the setting's set pieces beside the play path (the autopilot's nearest-first route from the start through
 //            the targets), never on it; ground dressing patches over the arena and past the walls; a ring of
 //            backdrop silhouettes outside the walls, scaled up, casting no shadow, so the arena never ends in a void
-//   player   CharacterController + TracerInput + TracerMotor + TracerAutopilot (off), the character prefab as a child
+//   player   CharacterController + TracerInput + TracerMotor + TracerAutopilot (off) + TracerCineActor, the character
+//            prefab as a child
 //   camera   Main Camera with a CinemachineBrain; a CinemachineCamera with OrbitalFollow (third person, turned by
 //            TracerOrbit) or Follow (top-down), and a RotationComposer
 //   light    one sun, a fill under the camera (look.fill of the sun), trilight ambient, the sky (the json's sky material, else a procedural sky in the palette), fog
@@ -298,6 +299,7 @@ namespace __PROJECT__.EditorSteps
             var motor = player.AddComponent<TracerMotor>();
             var autopilot = player.AddComponent<TracerAutopilot>();
             autopilot.enabled = false;
+            player.AddComponent<TracerCineActor>();   // a BEATS.json cutscene drives the player through it (forge-cinematics)
             var height = 1.8f;
             if (character != null)
             {

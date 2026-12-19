@@ -29,9 +29,12 @@ This repo is the kit, not a game. Games are created elsewhere (`$UNITY_FORGE_GAM
 - The template's `Assets/Scripts/Decals/` (ForgeDecals: blood decals with safe defaults), `Assets/Editor/Tools/Decals/`
   (DecalSetup, DecalCheck: the flicker and z-fighting check the tracer runs as `check-flicker`) and
   `Assets/Tests/PlayMode/Decals/` each have their own asmdef, all under `HAS_URP`.
-- The template's `Assets/Scripts/Cinematics/` (forge-cinematics: CinePlayer, FrameLog, CineShots, CineTarget) has its own
-  asmdef (Cinemachine, Timeline; both pinned in the template manifest). `forge.py cine` reads the player's frame log
-  with `tools/cine_gates.py`: new-game copies it into `Scripts/` beside `forge.py`, so keep it standalone (stdlib).
+- The template's `Assets/Scripts/Cinematics/` (forge-cinematics: CinePlayer, FrameLog, CineShots, CineTarget, and the
+  BEATS.json cutscene runtime CineCutscene, CineRig, the CineRig/CineActor tracks, ICineActor) has its own asmdef
+  (Cinemachine, Timeline; both pinned in the template manifest); `Assets/Editor/Tools/Cinematics/` (CineBuilder) has
+  its own editor asmdef. Timeline clip and track classes are ScriptableObjects: one class per file, named as the file.
+  `forge.py cine` reads the player's frame log with `tools/cine_gates.py`, `forge.py cine-build` checks BEATS.json with
+  `tools/cine_beats.py`: new-game copies both into `Scripts/` beside `forge.py`, so keep them standalone (stdlib).
 - `forge.py cine <name> --blender` is the hero-shot path: `tools/blender/cine_shot.py` (with `cine_motion.py`,
   `cine_camera.py`, vendored from the blender-animator skill onto `rigmap.py`) renders `Cinematics/<name>/HERO.json`
   and writes the same frame log as Unity, so `cine_gates.py` gates both. `cine_common.py` is stdlib (tests import it).

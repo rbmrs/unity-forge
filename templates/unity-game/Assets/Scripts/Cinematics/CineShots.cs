@@ -10,8 +10,8 @@
 // leaves it in a turn, so the follow frames it at 45% (band 40-50%, written to the log), nearer straight behind, with a
 // wider lens and a quicker aim; the orbit closes in and drops lower, so the subject still reads.
 // A shot may name store stills (Stills: local frames); forge.py cine --format stills also takes each shot's middle frame.
-// A shot list is code for now ("test": a follow shot, then an establishing orbit). The BEATS.json -> Timeline builder
-// (CineBuilder) replaces it.
+// A shot list in code ("test": a follow shot, then an establishing orbit) is the quick way to try a framing; a cutscene
+// from Cinematics/<name>/BEATS.json (forge.py cine-build, CineBuilder -> CineCutscene) is the way to ship one.
 using System;
 using System.Collections.Generic;
 using Unity.Cinemachine;

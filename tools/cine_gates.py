@@ -15,6 +15,8 @@ Gates (limits are constants below):
   framing   subject bounds inside the safe area on 100% of the frames of every shot with a subject,
             and subject height (y1 - y0) inside the shot type's band: follow 55-65% of frame height.
             A shot may set "height_pct": [lo, hi] for its own band; other shot types have no band by default.
+            A shot's first "blend_in" frames (the picture still blends from the shot before) skip the band, not the
+            safe area: the band belongs to the shot, and a blend from a wide shot passes through other sizes.
   feet      every contact (a run of consecutive frames with the foot's contact flag on): largest
             horizontal drift (Unity x/z) from the first contact frame, cm  < 2
             The release counts too: for 0.1 s after a contact ends, while the foot stays on the ground (under
@@ -45,6 +47,7 @@ Frame-log format (written by FrameLog.cs; Unity units: metres, Y up, left-handed
      "whip": false,                           # optional, true = the whole shot is a whip (jitter skips it)
      "whips": [[40, 48]],                     # optional, whip frame ranges (inclusive) inside the shot
      "height_pct": [55, 65],                  # optional, overrides the shot type's height band
+     "blend_in": 12,                          # optional, frames the shot blends in from the one before (0: a cut)
      "stills": [30]}                          # optional, frames (capture-wide) to keep as store stills
   ],
   "frames": [
@@ -226,7 +229,7 @@ def gate_jitter(log):
 def gate_framing(log):
     shots = shot_of(log)
     x0s, y0s, x1s, y1s = log.get('safe_area', SAFE_AREA)
-    checked, outside, height_bad = 0, [], []
+    checked, outside, height_bad, blending = 0, [], [], []
     for fr in log['frames']:
         s = shots.get(fr['index'])
         if s is None or s.get('subject') is False:
@@ -240,6 +243,9 @@ def gate_framing(log):
         if x0 < x0s or y0 < y0s or x1 > x1s or y1 > y1s:
             outside.append(fr['index'])
         band = s.get('height_pct') or HEIGHT_BANDS.get(s.get('type'))
+        if band and fr['index'] < s['frames'][0] + int(s.get('blend_in', 0) or 0):
+            blending.append(fr['index'])   # still blending in from the shot before: its band starts after
+            band = None
         if band:
             h = (y1 - y0) * 100
             if not (band[0] <= h <= band[1]):
@@ -249,7 +255,8 @@ def gate_framing(log):
     pct = round(100.0 * (checked - len(bad)) / checked, 2) if checked else 100.0
     return gate('framing', 'Framing (safe area + height band)', pct, 100.0, '% frames ok',
                 len(bad) == 0, checked=checked, outside_safe=outside[:20], outside_safe_count=len(outside),
-                height_out_of_band=height_bad[:20], height_out_of_band_count=len(height_bad))
+                height_out_of_band=height_bad[:20], height_out_of_band_count=len(height_bad),
+                band_skipped_blend_frames=len(blending))
 
 
 def _foot_height(f):

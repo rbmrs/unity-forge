@@ -148,6 +148,21 @@ class CineGates(unittest.TestCase):
         self.assertFalse(g['framing']['pass'])
         self.assertEqual(g['framing']['height_out_of_band'][0]['frame'], 10)
 
+    def test_blend_in_frames_skip_the_band_not_the_safe_area(self):
+        log = make_log()
+        s = log['shots'][0]
+        s['blend_in'] = 12
+        log['frames'][s['frames'][0] + 3]['subject_bounds'] = [0.4, 0.2, 0.6, 0.45]   # 25%: still blending
+        _, g = gates(log)
+        self.assertTrue(g['framing']['pass'], g['framing'])
+        self.assertEqual(g['framing']['band_skipped_blend_frames'], 12)
+        log['frames'][s['frames'][0] + 12]['subject_bounds'] = [0.4, 0.2, 0.6, 0.45]  # the blend is over
+        log['frames'][s['frames'][0] + 4]['subject_bounds'] = [0.4, 0.01, 0.6, 0.45]  # out of the safe area
+        _, g = gates(log)
+        self.assertFalse(g['framing']['pass'])
+        self.assertEqual(g['framing']['outside_safe'], [s['frames'][0] + 4])
+        self.assertEqual([h['frame'] for h in g['framing']['height_out_of_band']], [s['frames'][0] + 12])
+
     def test_clipping_fails(self):
         log = make_log()
         log['frames'][5]['near_clip'] = True

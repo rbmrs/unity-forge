@@ -35,6 +35,8 @@ namespace __PROJECT__.Cinematics
             public bool Subject;
             public int[] Stills;      // frames (capture-wide indices) the shot list names as store stills
             public Vector2? HeightBand;   // the subject's height band, % of frame height (null: the shot type's)
+            public bool Whip;             // the whole shot is a whip pan (the jitter gate skips it)
+            public int Blend;             // frames the shot blends in from the one before (0: a cut)
         }
 
         struct Foot
@@ -268,6 +270,8 @@ namespace __PROJECT__.Cinematics
                  .Append(sh.Subject ? "true" : "false");
                 if (sh.Stills != null && sh.Stills.Length > 0)
                     s.Append(", \"stills\": [").Append(string.Join(", ", sh.Stills)).Append(']');
+                if (sh.Whip) s.Append(", \"whip\": true");
+                if (sh.Blend > 0) s.Append(", \"blend_in\": ").Append(sh.Blend);
                 if (sh.HeightBand.HasValue)
                     s.Append(", \"height_pct\": [").Append(N(sh.HeightBand.Value.x, 2)).Append(", ")
                      .Append(N(sh.HeightBand.Value.y, 2)).Append(']');
