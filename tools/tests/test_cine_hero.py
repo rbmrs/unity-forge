@@ -1,0 +1,231 @@
+"""Tests for the Blender hero-shot path's Blender-free parts (tools/blender/cine_common.py): the rig-map port of
+blender-animator's Mixamo-only bone names, the hero sheet, the camera spring and the frame log it hands to
+tools/cine_gates.py. The Blender side (cine_shot.py, cine_motion.py, cine_camera.py) runs in `blender -b`.
+
+  python3 -m unittest discover -s tools/tests
+"""
+import math
+import os
+import sys
+import unittest
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', 'blender'))
+sys.path.insert(0, os.path.join(HERE, '..'))
+import cine_common as cc  # noqa: E402
+import cine_gates  # noqa: E402
+import rigmap  # noqa: E402
+
+SIDES = {'L': 'Left', 'R': 'Right'}
+
+
+def chain(names):
+    """parents for a list of (bone, parent) pairs."""
+    return dict(names)
+
+
+def mixamo():
+    p = [('mixamorig:Hips', None), ('mixamorig:Spine', 'mixamorig:Hips'), ('mixamorig:Spine1', 'mixamorig:Spine'),
+         ('mixamorig:Spine2', 'mixamorig:Spine1'), ('mixamorig:Neck', 'mixamorig:Spine2'),
+         ('mixamorig:Head', 'mixamorig:Neck')]
+    for side in ('Left', 'Right'):
+        p += [(f'mixamorig:{side}Shoulder', 'mixamorig:Spine2'), (f'mixamorig:{side}Arm', f'mixamorig:{side}Shoulder'),
+              (f'mixamorig:{side}ForeArm', f'mixamorig:{side}Arm'), (f'mixamorig:{side}Hand', f'mixamorig:{side}ForeArm'),
+              (f'mixamorig:{side}UpLeg', 'mixamorig:Hips'), (f'mixamorig:{side}Leg', f'mixamorig:{side}UpLeg'),
+              (f'mixamorig:{side}Foot', f'mixamorig:{side}Leg'), (f'mixamorig:{side}ToeBase', f'mixamorig:{side}Foot')]
+    return chain(p)
+
+
+def ual(toes=True):
+    p = [('root', None), ('pelvis', 'root'), ('spine_01', 'pelvis'), ('spine_02', 'spine_01'), ('spine_03', 'spine_02'),
+         ('neck_01', 'spine_03'), ('Head', 'neck_01')]
+    for s in ('l', 'r'):
+        p += [(f'clavicle_{s}', 'spine_03'), (f'upperarm_{s}', f'clavicle_{s}'), (f'lowerarm_{s}', f'upperarm_{s}'),
+              (f'hand_{s}', f'lowerarm_{s}'), (f'thigh_{s}', 'pelvis'), (f'calf_{s}', f'thigh_{s}'),
+              (f'foot_{s}', f'calf_{s}')]
+        if toes:
+            p.append((f'ball_{s}', f'foot_{s}'))
+    return chain(p)
+
+
+class RigPorts(unittest.TestCase):
+    """compose_clips.py hard-coded mixamorig:Hips and (LeftToeBase, LeftFoot, LeftLeg); the port reads the rig map."""
+
+    def parts(self, parents):
+        rig = rigmap.detect(list(parents), parents)
+        self.assertTrue(rig.humanoid, rig.note)
+        return cc.rig_parts(rig.bones)
+
+    def test_mixamo_matches_the_old_constants(self):
+        p = self.parts(mixamo())
+        self.assertEqual(p['hips'], 'mixamorig:Hips')
+        for s, side in SIDES.items():
+            self.assertEqual(p['feet'][s], (f'mixamorig:{side}ToeBase', f'mixamorig:{side}Foot', f'mixamorig:{side}Leg'))
+        self.assertEqual(p['joints'], {'Head': 'mixamorig:Head', 'LeftHand': 'mixamorig:LeftHand',
+                                       'RightHand': 'mixamorig:RightHand'})
+
+    def test_ual_rig(self):
+        # the dressed Quaternius body and its UAL clips (the rig of the test game)
+        p = self.parts(ual())
+        self.assertEqual(p['hips'], 'pelvis')
+        self.assertEqual(p['root'], 'root')
+        self.assertEqual(p['feet']['L'], ('ball_l', 'foot_l', 'calf_l'))
+        self.assertEqual(p['feet']['R'], ('ball_r', 'foot_r', 'calf_r'))
+
+    def test_no_toes_falls_back_to_the_ankle(self):
+        p = self.parts(ual(toes=False))
+        self.assertEqual(p['feet']['L'], ('foot_l', 'foot_l', 'calf_l'))
+
+    def test_missing_leg_is_an_error(self):
+        bones = rigmap.detect(list(ual()), ual()).bones
+        del bones['lower_leg.R']
+        with self.assertRaises(ValueError):
+            cc.rig_parts(bones)
+
+
+def sheet(**kw):
+    s = {'fps': 30, 'resolution': [1920, 1080], 'beats': [
+        {'id': 'b01', 'frames': [0, 59], 'shot': 'follow', 'action': 'walk',
+         'camera': {'angle': [150, 160], 'dist': [6, 5], 'height': 1.4, 'lens': [35, 40]}},
+        {'id': 'b02', 'frames': [60, 89], 'shot': 'follow', 'action': 'walk', 'camera': {'dist': 4}},
+        {'id': 'b03', 'frames': [90, 119], 'shot': 'follow', 'action': 'idle', 'transition': {'blend': 16},
+         'stills': [110], 'height_pct': [30, 85]}]}
+    s.update(kw)
+    return s
+
+
+class Sheet(unittest.TestCase):
+    def test_good_sheet(self):
+        self.assertEqual(cc.check_sheet(sheet()), [])
+        self.assertEqual(cc.frame_count(sheet()), 120)
+
+    def test_gaps_and_bad_numbers(self):
+        s = sheet()
+        s['beats'][1]['frames'] = [61, 89]
+        s['beats'][0]['camera']['lens'] = 4
+        s['beats'][2]['camera'] = {'zoom': 2}
+        errs = ' | '.join(cc.check_sheet(s))
+        self.assertIn('starts at 61', errs)
+        self.assertIn('lens', errs)
+        self.assertIn('camera.zoom unknown', errs)
+        self.assertTrue(cc.check_sheet(sheet(keyart={'frame': 500})))
+
+    def test_segments_merge_same_action(self):
+        segs = cc.segments(sheet())
+        self.assertEqual(segs, [{'action': 'walk', 'frames': [0, 89], 'blend': 0},
+                                {'action': 'idle', 'frames': [90, 119], 'blend': 16}])
+
+    def test_clip_for_reads_the_character_slots(self):
+        slots = [{'id': 'idle', 'clip': 'Idle_Loop'}, {'id': 'walk', 'clip': 'Walk_Loop'}, {'id': 'run', 'clip': 'Jog_Fwd_Loop'}]
+        self.assertEqual(cc.clip_for('walk', slots), 'Walk_Loop')
+        self.assertEqual(cc.clip_for('run', slots), 'Jog_Fwd_Loop')
+        self.assertEqual(cc.clip_for('walk', slots, {'walk': 'Walk_Formal_Loop'}), 'Walk_Formal_Loop')
+        self.assertEqual(cc.clip_for('Punch_Jab', slots), 'Punch_Jab')
+
+    def test_camera_eases_and_holds(self):
+        s = sheet()
+        a = cc.camera_at(s, 0, 0.9)
+        self.assertEqual((a['angle'], a['dist'], a['lens'], a['aim_height']), (150, 6, 35, 0.9))
+        b = cc.camera_at(s, 59, 0.9)
+        self.assertAlmostEqual(b['dist'], 5)
+        mid = cc.camera_at(s, 30, 0.9)
+        self.assertTrue(5 < mid['dist'] < 6)
+        c = cc.camera_at(s, 75, 0.9)        # beat 2 sets dist only: the rest holds beat 1's end values
+        self.assertEqual((c['dist'], c['angle'], c['lens']), (4, 160, 40))
+        d = cc.camera_at(s, 119, 0.9)
+        self.assertEqual(d['dist'], 4)
+
+    def test_angle_goes_round_to_the_subjects_right(self):
+        cam = {'angle': 0, 'dist': 2, 'height': 1.5, 'aim_height': 1.0}
+        pos, aim = cc.camera_goal((0, 0, 1), 0, cam)            # facing +Y: behind is -Y
+        self.assertAlmostEqual(pos[1], -2)
+        pos, _ = cc.camera_goal((0, 0, 1), 0, dict(cam, angle=90))
+        self.assertAlmostEqual(pos[0], 2)                       # his right is +X
+        pos, _ = cc.camera_goal((0, 0, 1), 0, dict(cam, angle=180))
+        self.assertAlmostEqual(pos[1], 2)                       # in front, facing him
+        pos, _ = cc.camera_goal((0, 0, 1), 90, cam)             # facing +X: behind is -X
+        self.assertAlmostEqual(pos[0], -2)
+        self.assertEqual(aim, (0, 0, 1.0))
+
+
+class Camera(unittest.TestCase):
+    def test_cycle_average_removes_the_stride_sway(self):
+        n = 40
+        xs = [(0.04 * math.sin(2 * math.pi * f / n), f * 0.033, 0.9) for f in range(200)]
+        sm = cc.cycle_average(xs, n)
+        inner = sm[n:-n]
+        self.assertLess(max(abs(p[0]) for p in inner), 1e-3)
+        for p, q in zip(inner, xs[n:-n]):
+            # a straight walk keeps its path; an even cycle centres half a frame early (camera.md's padding)
+            self.assertLessEqual(abs(p[1] - q[1]), 0.5 * 0.033 + 1e-9)
+
+    def test_spring_has_no_steady_lag(self):
+        dt = 1 / 30
+        tgt = [(f * 0.033, 0.0, 1.5) for f in range(120)]
+        out = cc.spring(tgt, dt, *cc.SPRING_POS)
+        self.assertLess(abs(out[-1][0] - tgt[-1][0]), 1e-3)     # feed-forward: it moves with the target
+
+    def test_spring_settles_on_a_stop(self):
+        # 1 m/s eased to a stop over 1 s (about 1 m/s2): velocity feed-forward leaves an error of about a / omega^2
+        # (6 cm) while the target slows, the "operator reacts late" of camera.md, then it settles
+        dt, x, tgt = 1 / 30, 0.0, []
+        for f in range(150):
+            x += 0.033 * (1 - cc.smoothstep((f - 50) / 30))
+            tgt.append((x, 0.0, 1.5))
+        out = cc.spring(tgt, dt, *cc.SPRING_POS)
+        self.assertLess(abs(out[-1][0] - tgt[-1][0]), 1e-3)
+        self.assertLess(max(p[0] for p in out) - tgt[-1][0], 1.0 / cc.SPRING_POS[0] ** 2 * 1.2)
+
+    def test_fov_from_lens(self):
+        self.assertAlmostEqual(cc.fov_deg(24.0), 53.13, places=2)
+
+
+class FrameLog(unittest.TestCase):
+    def test_blender_to_unity_axes(self):
+        self.assertEqual(cc.to_unity((1.0, 2.0, 3.0)), (1.0, 3.0, 2.0))
+        # a Blender camera looking down +Y (forward), up +Z: Unity's identity (looks down +Z, up +Y)
+        q = cc.unity_camera_rotation((1, 0, 0), (0, 0, 1), (0, -1, 0))
+        for a, b in zip(q, (0, 0, 0, 1)):
+            self.assertAlmostEqual(abs(a), abs(b), places=6)
+        # turned to look down Blender +X (to the right): Unity yaw +90 about Y
+        q = cc.unity_camera_rotation((0, -1, 0), (0, 0, 1), (-1, 0, 0))
+        fwd = cine_gates.q_rotate(q, (0.0, 0.0, 1.0))
+        for a, b in zip(fwd, (1, 0, 0)):
+            self.assertAlmostEqual(a, b, places=6)
+        up = cine_gates.q_rotate(q, (0.0, 1.0, 0.0))
+        for a, b in zip(up, (0, 1, 0)):
+            self.assertAlmostEqual(a, b, places=6)
+
+    def test_contact_flags(self):
+        h = [0.03] * 10 + [0.03 + 0.01 * k for k in range(1, 10)] + [0.03] * 10
+        flags = cc.contact_flags(h, 30)
+        self.assertTrue(all(flags[:10]))
+        self.assertFalse(any(flags[12:18]))
+        self.assertTrue(all(flags[-10:]))
+        self.assertFalse(any(cc.contact_flags([0.2] * 5, 30)))  # never planted above 10 cm
+
+    def test_log_shots_feed_the_gates(self):
+        s = sheet()
+        shots = cc.log_shots(s)
+        self.assertEqual([x['name'] for x in shots], ['b01', 'b02', 'b03'])
+        self.assertEqual(shots[2]['stills'], [110])
+        self.assertEqual(shots[2]['height_pct'], [30, 85])
+        frames = []
+        for f in range(cc.frame_count(s)):
+            frames.append({'index': f, 'time': f / 30,
+                           'camera': {'position': [0, 1.4, -5 + f * 0.01],
+                                      'rotation': list(cc.unity_camera_rotation((1, 0, 0), (0, 0, 1), (0, -1, 0))),
+                                      'fov': 30},
+                           'subject_bounds': [0.45, 0.2, 0.55, 0.8],
+                           'feet': {'LeftFoot': {'position': [-0.1, 0.03, 0], 'contact': True, 'height': 0.03},
+                                    'RightFoot': {'position': [0.1, 0.03, 0], 'contact': True, 'height': 0.03}},
+                           'near_clip': False, 'limb_clip': False})
+        log = {'fps': 30, 'resolution': [1920, 1080], 'shots': shots, 'frames': frames}
+        rep = cine_gates.run(log)
+        self.assertTrue(rep['pass'], rep)
+        self.assertEqual(cine_gates.still_frames(log), [(29, 'b01'), (74, 'b02'), (104, 'b03'), (110, 'b03')])
+
+
+if __name__ == '__main__':
+    unittest.main()
