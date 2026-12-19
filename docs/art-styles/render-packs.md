@@ -184,10 +184,20 @@ game, writing only files that differ):
 | `Assets/Editor/Tools/Render/RenderPack.cs` | `<Project>.EditorTools` (no URP types) | reads `Docs/RenderPack.json`; `RenderPack.Apply(Material)`, `RenderPack.ApplyAll()` |
 | `Assets/Editor/Tools/Render/Urp/RenderPackSetup.cs` | `<Project>.EditorTools.Render` | renderer features, Volume profile, pipeline asset, lighting and cameras of the build scenes |
 | `Assets/Editor/Tools/Render/Urp/RenderPackCheck.cs` | `<Project>.EditorTools.Render` | the test scene, the measures and the gates |
+| `Assets/Editor/Tools/Decals/DecalSetup.cs`, `DecalCheck.cs`, `DecalTextures.cs` | `<Project>.EditorTools.Decals` | blood decals measured through the pack; the flicker and z-fighting check (forge-models `references/decals.md`) |
+| `Assets/Scripts/Decals/ForgeDecals.cs`, `ForgeDecal.cs`, `ForgeDecalSet.cs` | `<Project>.Decals` (runtime) | placing decals with safe defaults |
 
 Generated per game (rewritten by every apply): `Assets/Art/Render/Generated/ForgeStylePost.mat` and
 `RenderPackVolume.asset` (the pipeline asset's own Volume profile, so no scene needs a Volume); the check's own base
 maps in `Generated/Check/`.
+
+### Decals
+
+Once a game has decals (`DecalSetup.Apply` made `Assets/Art/Decals/Resources/ForgeDecals.asset`, or the renderer
+already has a decal feature), `RenderPackSetup.Apply` configures URP's Decal Renderer Feature for the pack: DBuffer
+when `surface.shader` is `urp-lit` on a desktop (lit with the surface), Screen Space for `forge` (`Forge/Style Lit`
+does not sample the DBuffer) and on phones. Its row says `decals=DBuffer|ScreenSpace|off`. After an art-style change
+run `DecalSetup.Apply` again: the blood colour is measured through the new grade.
 
 ### Rendering paths
 
