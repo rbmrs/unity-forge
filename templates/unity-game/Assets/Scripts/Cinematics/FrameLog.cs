@@ -231,40 +231,46 @@ namespace __PROJECT__.Cinematics
         }
 
         /// <summary>Hands and forearms against the torso and thigh capsules (cine_common.limb_test).</summary>
+        static readonly string[] CapsuleNames = { "torso", "left thigh", "right thigh" };
+        static readonly string[] SideNames = { "Left", "Right" };
+        readonly Vector3[] capA = new Vector3[3], capB = new Vector3[3];
+        readonly float[] capR = new float[3];
+        readonly Vector3[] armE = new Vector3[2], armW = new Vector3[2];
+
+        static string PointName(float u) => u > 1f ? "palm" : u == 1f ? "wrist" : "forearm";
+
         void Limbs(out bool clip, out float clearance, out string hit)
         {
             clip = false;
             clearance = float.MaxValue;
             hit = null;
-            var caps = new[]
-            {
-                ("torso", hips.position, neck.position, TorsoRadius * height),
-                ("left thigh", upperLegL.position, lowerLegL.position, ThighRadius * height),
-                ("right thigh", upperLegR.position, lowerLegR.position, ThighRadius * height),
-            };
-            var arms = new[] { ("Left", lowerArmL.position, handL.position), ("Right", lowerArmR.position, handR.position) };
-            foreach (var (side, elbow, wrist) in arms)
+            // filled in place: no allocation per frame
+            capA[0] = hips.position; capB[0] = neck.position; capR[0] = TorsoRadius * height;
+            capA[1] = upperLegL.position; capB[1] = lowerLegL.position; capR[1] = ThighRadius * height;
+            capA[2] = upperLegR.position; capB[2] = lowerLegR.position; capR[2] = ThighRadius * height;
+            armE[0] = lowerArmL.position; armW[0] = handL.position;
+            armE[1] = lowerArmR.position; armW[1] = handR.position;
+            int bestSide = 0, bestCap = 0;
+            var bestU = 0f;
+            for (var s = 0; s < 2; s++)
                 foreach (var u in ForearmPoints)
                 {
-                    var p = elbow + (wrist - elbow) * u;
-                    foreach (var (name, a, b, radius) in caps)
+                    var p = armE[s] + (armW[s] - armE[s]) * u;
+                    for (var k = 0; k < 3; k++)
                     {
-                        var c = SegmentDistance(p, a, b) - radius;
-                        if (c < clearance)
-                        {
-                            clearance = c;
-                            hit = $"{side} {(u > 1f ? "palm" : u == 1f ? "wrist" : "forearm")} in {name}";
-                        }
+                        var c = SegmentDistance(p, capA[k], capB[k]) - capR[k];
+                        if (c < clearance) { clearance = c; bestSide = s; bestCap = k; bestU = u; }
                         if (c < 0f) clip = true;
                     }
                 }
-            if (!clip) hit = null;
+            if (clip) hit = $"{SideNames[bestSide]} {PointName(bestU)} in {CapsuleNames[bestCap]}";   // once, on a hit
         }
 
         RenderTexture visRt;
         Texture2D visTex;
         Color32[] pxA, pxB, pxC;
         int visLayer = -2;
+        int[] layers;   // the subject renderers' own layers, kept while the subject-alone pass runs
 
         /// <summary>A layer no object uses, for the subject-alone pass (-1: none free).</summary>
         static int FreeLayer()
@@ -297,9 +303,9 @@ namespace __PROJECT__.Cinematics
             RenderTexture.active = visRt;
             visTex.ReadPixels(new Rect(0, 0, visRt.width, visRt.height), 0, 0, false);
             RenderTexture.active = was;
-            var px = visTex.GetPixels32();
+            var px = visTex.GetPixelData<Color32>(0);   // a view of the texture's memory: no managed array per call
             if (buf == null || buf.Length != px.Length) buf = new Color32[px.Length];
-            System.Array.Copy(px, buf, px.Length);
+            px.CopyTo(buf);
             return buf;
         }
 
@@ -333,7 +339,7 @@ namespace __PROJECT__.Cinematics
             data.renderPostProcessing = false;
             data.antialiasing = AntialiasingMode.None;
             cam.targetTexture = visRt;
-            var layers = new int[renderers.Length];
+            if (layers == null || layers.Length != renderers.Length) layers = new int[renderers.Length];
             for (var i = 0; i < renderers.Length; i++)
                 if (renderers[i] != null) { layers[i] = renderers[i].gameObject.layer; renderers[i].gameObject.layer = visLayer; }
             try
