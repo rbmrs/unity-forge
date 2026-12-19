@@ -44,6 +44,17 @@ python3 "$C" add <game> --genre <g> --tier m [--outfit auto|<theme>|none] [--wea
   Generated parts sit over them: a hat, goggles, a bag or kneepads. Their generated shells scored 22 to 35 % of a
   pack outfit on detail and 59 to 60 % on relief (gate C31); the pack parts score 83 to 128 %. Other themes
   (street, noir, hero, casual, soldier, martial) still wear generated shells only.
+- **Painted detail on shells (#18).** Each shell paints the texels its own cut faces cover, inner layers first, so a
+  colour edge follows the smooth cut line, not the body's faces. On top, from the body point under each texel:
+  ribbed or turned bands at the open edges (wider than the tape), seams with top-stitching, twill, knit or leather
+  grain and folds (elbows, backs of knees, a stacked hem, a loose hem) in the normal map (less grain in toon, flat
+  and retro styles); jeans (side seam, front and back pockets, fly, fade) or track pants (two stripes); a jacket's
+  zip, slanted welt pockets and, on street and casual heroes, a yoke and upper sleeves in a colour apart, a band under
+  it, ribbing in that colour; a tee's chest print; a tucked shirt's placket, buttons and breast pocket. Trainers
+  (plastic boots) get a 2.6 cm sole apart from the upper and laces across the instep; ankle and mid boots get laces.
+  Street heroes: 72 to 139 % of the pack outfit on detail, 83 to 98 % on relief (were 23 to 66 % and 49 to 52 %).
+  A beard on dark skin takes a dark hair colour. Still skin-tight: a drape over the hollows of the chest and seat
+  moved the cloth-through-cloth check up to 2.1 cm, so it is not in.
 - **No two heroes alike.** Each hero is a set of features: body, skin tint, hair, held prop, each part with its cut,
   each part's colour quantised to 4 levels a channel. While another spec under the games folder shares 80 % of them,
   the seed is drawn again (the report says how many times).
