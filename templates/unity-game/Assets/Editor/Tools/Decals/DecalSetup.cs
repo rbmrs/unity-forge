@@ -5,7 +5,7 @@
 //   2. the colour: blood starts from the guide's palette red (else #6b0f0c) and is measured on screen through the
 //      pack: a 1 m test decal on a floor in the palette's middle tone, under the pack's lighting (sun, ambient and the
 //      camera fill a forge scene has), Volume and style pass, rendered at 960x540. Its mean on-screen OKLab hue must lie in the red band (RedLow to RedHigh degrees,
-//      red is 29), its chroma at least MinChroma, its lightness at least MinLightness. When it does not, the albedo
+//      red is 29), its chroma at least MinChroma (ChromaFloor: less on a darker screen), its lightness at least MinLightness. When it does not, the albedo
 //      is turned against the hue drift, saturated and lifted, and measured again (at most 8 renders); the step fails
 //      when no albedo in sRGB gets there. A grade cannot turn the blood navy without this step failing.
 //   3. the textures (DecalTextures, generated: CC0 by construction), baked with that colour, 512 px, into
@@ -170,7 +170,7 @@ namespace __PROJECT__.EditorTools.Decals
                     var lab = DecalCheck.MeanLab(on, off, CalW, CalH, Centre(cam), 20);
                     var hue = Hue(lab);
                     var chroma = new Vector2(lab.y, lab.z).magnitude;
-                    var pass = InRed(hue) && chroma >= MinChroma && lab.x >= MinLightness;
+                    var pass = InRed(hue) && chroma >= ChromaFloor(lab.x) && lab.x >= MinLightness;
                     renders.Add($"#{ColorUtility.ToHtmlStringRGB(c)} -> hue {hue:0.0} chroma {chroma:0.000} L {lab.x:0.000}{(pass ? " pass" : "")}");
                     if (pass) { albedo = c; Save(on); return true; }
                     c = Adjust(c, hue, chroma, lab.x);
@@ -210,6 +210,10 @@ namespace __PROJECT__.EditorTools.Decals
 
         public static bool InRed(float hue) => hue >= RedLow && hue <= RedHigh;
 
+        /// <summary>The chroma a red needs on screen at lightness L: MinChroma from L 0.18 up, less below it (a dark red
+        /// cannot carry more chroma: sRGB red at L 0.1 reaches about 0.04), never under a third of MinChroma.</summary>
+        public static float ChromaFloor(float L) => MinChroma * Mathf.Clamp(L / 0.18f, 0.35f, 1f);
+
         /// <summary>OKLab hue in degrees, -180..180 (red about 29, navy about -96 = 264).</summary>
         public static float Hue(Vector3 lab) => Mathf.Atan2(lab.z, lab.y) * Mathf.Rad2Deg;
 
@@ -221,7 +225,7 @@ namespace __PROJECT__.EditorTools.Decals
             var ch = new Vector2(lab.y, lab.z).magnitude;
             var l = lab.x;
             h -= Mathf.Clamp(Mathf.DeltaAngle(RedTarget, hue), -60f, 60f) * 0.8f;
-            if (chroma < MinChroma * 1.3f) ch *= 1.3f;
+            if (chroma < ChromaFloor(L) * 1.3f) ch *= 1.3f;
             if (L < MinLightness * 1.15f) l = Mathf.Min(l + 0.06f, 0.8f);
             return FromLch(l, ch, h);
         }

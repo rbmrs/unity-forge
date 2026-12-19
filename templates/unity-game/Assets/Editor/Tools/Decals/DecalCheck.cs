@@ -11,7 +11,8 @@
 //                 with the same draw order: which one draws on top is not fixed
 //     material    no material, not a decal shader, or its base map not mipmapped, not clamped or not sRGB
 //     feature     decals in the scene and no active Decal Renderer Feature on the pipeline's renderer (nothing draws)
-//   scan, every opaque MeshRenderer (LOD 0 only; skinned meshes skipped):
+//   scan, every opaque MeshRenderer (LOD 0 only; skinned meshes skipped), through a 2 m world grid and the triangles'
+//   bounds (the row's zfight_ms is its time):
 //     zfight      two renderers with facing triangles on one plane (normals within 1.8 degrees, planes within ZFightGap,
 //                 1 mm) that overlap by more than 4 cm2 with different materials: they fight for the same depth. Two
 //                 faces that both look down (bases on the ground: seen only from below) or share one material (the
@@ -23,7 +24,7 @@
 //   255 there and not between the two A frames is unstable:
 //     unstable    more than UnstableShare (0.01 %) of a view's pixels unstable
 //   and the colour, with the pack's post-processing on: the decal's pixels (decals on against off) of each blood decal
-//   (a material under Assets/Art/Decals) must keep an OKLab hue in DecalSetup's red band with chroma at least MinChroma:
+//   (a material under Assets/Art/Decals) must keep an OKLab hue in DecalSetup's red band with chroma at least ChromaFloor(L) (MinChroma, less on a dark screen):
 //     hue         a blood decal that does not read red on screen
 // Output: Logs/decal-check/<scene>-<view>.png (the view as played), -unstable.png (unstable pixels in red over the
 // view), one [forge] row per scene.
@@ -85,7 +86,9 @@ namespace __PROJECT__.EditorTools.Decals
             row["triangles"] = tris.Count;
 
             ScanDecals(projectors, tris, fails);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
             var fights = ZFights(tris, out var undersides);
+            row["zfight_ms"] = watch.ElapsedMilliseconds;
             foreach (var f in fights.Take(6)) fails.Add($"zfight {f}");
             row["zfight_pairs"] = fights.Count;
             row["zfight_warnings"] = undersides.Count;
@@ -212,7 +215,7 @@ namespace __PROJECT__.EditorTools.Decals
 
         public struct Tri
         {
-            public Vector3 a, b, c, n;
+            public Vector3 a, b, c, n, min, max;
             public float d;
             public int owner, lodGroup;
             public bool twoSided;
@@ -261,6 +264,7 @@ namespace __PROJECT__.EditorTools.Decals
                         if (area < MinTriangle) continue;
                         var n = flip * cr / (2f * area);
                         list.Add(new Tri { a = a, b = b, c = c, n = n, d = Vector3.Dot(n, a), owner = owner,
+                                           min = Vector3.Min(a, Vector3.Min(b, c)), max = Vector3.Max(a, Vector3.Max(b, c)),
                                            lodGroup = lg == null ? 0 : groups.TryGetValue(lg, out var gi) ? gi : (groups[lg] = groups.Count + 1), twoSided = two, name = Name(mr), material = mat });
                     }
                 }
@@ -268,56 +272,113 @@ namespace __PROJECT__.EditorTools.Decals
             return list;
         }
 
+        /// <summary>The broad phase's cell, metres: a triangle goes into every cell its bounds touch (CellCap at most;
+        /// a bigger one goes into its bounds' centre cell and is tested against everything near through its bounds).</summary>
+        const float Cell = 2f;
+        const int CellCap = 64;
+
         /// <summary>Pairs of renderers with overlapping triangles on one plane (within ZFightGap), facing the same way (or
-        /// either two-sided): "a and b: N cm2 at (x, y, z)".</summary>
+        /// either two-sided): "a and b: N cm2 at (x, y, z)". Broad phase: a world grid of Cell-metre cells and the
+        /// triangles' bounds (no normal buckets, so near-equal normals on a bucket edge are never missed); narrow phase:
+        /// parallel normals, plane distance, then the overlap area (an allocation-free 2D clip).</summary>
         public static List<string> ZFights(List<Tri> tris, out List<string> undersides)
         {
             var found = new Dictionary<(int, int), string>();
             var under = new Dictionary<(int, int), string>();
-            var buckets = new Dictionary<(int, int, int), List<int>>();
+            var grid = new Dictionary<(int, int, int), List<int>>();
+            var big = new List<int>();
             for (var i = 0; i < tris.Count; i++)
             {
-                var n = tris[i].n;
-                if (n.x < 0f || (n.x == 0f && (n.y < 0f || (n.y == 0f && n.z < 0f)))) n = -n;   // facing pairs and back-to-back share a key
-                var key = (Mathf.RoundToInt(n.x * 30f), Mathf.RoundToInt(n.y * 30f), Mathf.RoundToInt(n.z * 30f));
-                if (!buckets.TryGetValue(key, out var l)) buckets[key] = l = new List<int>();
-                l.Add(i);
-            }
-            foreach (var l in buckets.Values)
-            {
-                var axis = tris[l[0]].n;
-                l.Sort((x, y) => Signed(tris[x], axis).CompareTo(Signed(tris[y], axis)));
-                for (var i = 0; i < l.Count; i++)
+                var t = tris[i];
+                int x0 = Mathf.FloorToInt(t.min.x / Cell), x1 = Mathf.FloorToInt(t.max.x / Cell);
+                int y0 = Mathf.FloorToInt(t.min.y / Cell), y1 = Mathf.FloorToInt(t.max.y / Cell);
+                int z0 = Mathf.FloorToInt(t.min.z / Cell), z1 = Mathf.FloorToInt(t.max.z / Cell);
+                if ((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > CellCap) { big.Add(i); continue; }
+                for (var x = x0; x <= x1; x++)
+                for (var y = y0; y <= y1; y++)
+                for (var z = z0; z <= z1; z++)
                 {
-                    var A = tris[l[i]];
-                    for (var j = i + 1; j < l.Count; j++)
-                    {
-                        var B = tris[l[j]];
-                        if (Signed(B, axis) - Signed(A, axis) > ZFightGap) break;
-                        if (A.owner == B.owner || (A.lodGroup != 0 && A.lodGroup == B.lodGroup)) continue;
-                        var dot = Vector3.Dot(A.n, B.n);
-                        if (Mathf.Abs(dot) < 0.9995f) continue;
-                        if (dot < 0f && !A.twoSided && !B.twoSided) continue;      // back to back, both culled: no fight
-                        var key = A.owner < B.owner ? (A.owner, B.owner) : (B.owner, A.owner);
-                        // two faces that both look down (a slab's and a building's bases on the ground) are seen only
-                        // from below: listed as a warning, not failed (a ceiling that fights shows in the render test)
-                        // one material on both (a kit's walls meeting at a corner, their caps overlapping): both draw the
-                        // same colour, so the fight does not show (listed as a warning; a different colour fails)
-                        var down = A.n.y < -0.5f && (dot > 0f || B.n.y < -0.5f) || A.material == B.material;
-                        if (found.ContainsKey(key) || down && under.ContainsKey(key)) continue;
-                        var area = PolyArea(Clip(new[] { A.a, A.b, A.c }, new[] { B.a, B.b, B.c }, A.n));
-                        if (area < ZFightArea) continue;
-                        var at = (A.a + A.b + A.c) / 3f;
-                        (down ? under : found)[key] = $"{A.name} and {B.name}: {area * 1e4f:0} cm2 at ({at.x:0.0}, {at.y:0.00}, {at.z:0.0}) " +
-                            $"normal ({A.n.x:0.00}, {A.n.y:0.00}, {A.n.z:0.00}) {(dot < 0f ? "back to back, two-sided" : "facing")}";
-                    }
+                    if (!grid.TryGetValue((x, y, z), out var l)) grid[(x, y, z)] = l = new List<int>();
+                    l.Add(i);
                 }
             }
+            var tested = new HashSet<long>();
+            void Test(int ia, int ib)
+            {
+                if (ia == ib) return;
+                var A = tris[ia]; var B = tris[ib];
+                if (A.owner == B.owner || (A.lodGroup != 0 && A.lodGroup == B.lodGroup)) return;
+                var dot = Vector3.Dot(A.n, B.n);
+                if (dot > -0.9995f && dot < 0.9995f) return;
+                if (dot < 0f && !A.twoSided && !B.twoSided) return;              // back to back, both culled: no fight
+                const float e = ZFightGap;
+                if (A.max.x + e < B.min.x || B.max.x + e < A.min.x || A.max.y + e < B.min.y || B.max.y + e < A.min.y ||
+                    A.max.z + e < B.min.z || B.max.z + e < A.min.z) return;
+                if (Mathf.Abs(Vector3.Dot(A.n, B.a) - A.d) > e || Mathf.Abs(Vector3.Dot(A.n, B.b) - A.d) > e ||
+                    Mathf.Abs(Vector3.Dot(A.n, B.c) - A.d) > e) return;
+                var pair = ia < ib ? ((long)ia << 32) | (uint)ib : ((long)ib << 32) | (uint)ia;
+                if (!tested.Add(pair)) return;
+                var key = A.owner < B.owner ? (A.owner, B.owner) : (B.owner, A.owner);
+                // two faces that both look down (a slab's and a building's bases on the ground) are seen only from
+                // below; one material on both (a kit's walls meeting at a corner, their caps overlapping) draws the same
+                // colour either way: both listed as warnings, not failed (a ceiling that fights shows in the render test)
+                var down = A.n.y < -0.5f && (dot > 0f || B.n.y < -0.5f) || A.material == B.material;
+                if (found.ContainsKey(key) || down && under.ContainsKey(key)) return;
+                var area = TriangleOverlap(A, B);
+                if (area < ZFightArea) return;
+                var at = (A.a + A.b + A.c) / 3f;
+                (down ? under : found)[key] = $"{A.name} and {B.name}: {area * 1e4f:0} cm2 at ({at.x:0.0}, {at.y:0.00}, {at.z:0.0}) " +
+                    $"normal ({A.n.x:0.00}, {A.n.y:0.00}, {A.n.z:0.00}) {(dot < 0f ? "back to back, two-sided" : "facing")}";
+            }
+            foreach (var l in grid.Values)
+                for (var i = 0; i < l.Count; i++)
+                for (var j = i + 1; j < l.Count; j++)
+                    Test(l[i], l[j]);
+            foreach (var b in big)                                                // huge triangles: against all, bounds first
+                for (var j = 0; j < tris.Count; j++)
+                    Test(b, j);
             undersides = under.Values.ToList();
             return found.Values.ToList();
         }
 
-        static float Signed(Tri t, Vector3 axis) => Vector3.Dot(axis, t.a);
+        static readonly Vector2[] bufA = new Vector2[16], bufB = new Vector2[16];
+
+        /// <summary>The area two triangles share on A's plane: Sutherland-Hodgman in fixed buffers (no allocation).</summary>
+        static float TriangleOverlap(Tri A, Tri B)
+        {
+            var n = A.n;
+            var t = Vector3.Cross(n, Mathf.Abs(n.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
+            var bt = Vector3.Cross(n, t);
+            Vector2 P(Vector3 v) => new Vector2(Vector3.Dot(v, t), Vector3.Dot(v, bt));
+            Vector2 c0 = P(B.a), c1 = P(B.b), c2 = P(B.c);
+            if (Cross2(c1 - c0, c2 - c0) < 0f) { var tmp = c1; c1 = c2; c2 = tmp; }   // counter-clockwise
+            var src = bufA; var dst = bufB;
+            src[0] = P(A.a); src[1] = P(A.b); src[2] = P(A.c);
+            var count = 3;
+            for (var e = 0; e < 3 && count > 0; e++)
+            {
+                var e0 = e == 0 ? c0 : e == 1 ? c1 : c2;
+                var e1 = e == 0 ? c1 : e == 1 ? c2 : c0;
+                var outN = 0;
+                for (var k = 0; k < count; k++)
+                {
+                    var cur = src[k]; var prev = src[(k + count - 1) % count];
+                    var inCur = Cross2(e1 - e0, cur - e0) >= 0f;
+                    var inPrev = Cross2(e1 - e0, prev - e0) >= 0f;
+                    if (inCur)
+                    {
+                        if (!inPrev && outN < 16) dst[outN++] = Intersect(prev, cur, e0, e1);
+                        if (outN < 16) dst[outN++] = cur;
+                    }
+                    else if (inPrev && outN < 16) dst[outN++] = Intersect(prev, cur, e0, e1);
+                }
+                var sw = src; src = dst; dst = sw;
+                count = outN;
+            }
+            var area = 0f;
+            for (var k = 0; k < count; k++) area += Cross2(src[k], src[(k + 1) % count]);
+            return Mathf.Abs(area) * 0.5f;
+        }
 
         // --- 2D polygon maths on a plane --------------------------------------------------------------------------------
 
@@ -451,8 +512,9 @@ namespace __PROJECT__.EditorTools.Decals
                         var hue = DecalSetup.Hue(lab);
                         var chroma = new Vector2(lab.y, lab.z).magnitude;
                         hueRows.Add($"{name} hue {hue:0.0} chroma {chroma:0.000} L {lab.x:0.000}");
-                        if (!DecalSetup.InRed(hue) || chroma < DecalSetup.MinChroma)
-                            fails.Add($"hue {name}: on screen hue {hue:0.0} (red band {DecalSetup.RedLow:0} to {DecalSetup.RedHigh:0}), chroma {chroma:0.000} (at least {DecalSetup.MinChroma:0.000})");
+                        var floor = DecalSetup.ChromaFloor(lab.x);
+                        if (!DecalSetup.InRed(hue) || chroma < floor)
+                            fails.Add($"hue {name}: on screen hue {hue:0.0} (red band {DecalSetup.RedLow:0} to {DecalSetup.RedHigh:0}), chroma {chroma:0.000} (at least {floor:0.000} at L {lab.x:0.000})");
                     }
                 }
             }
