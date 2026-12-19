@@ -6,7 +6,7 @@ scripts/metrics.py), ported off Mixamo-only names onto tools/blender/rigmap.py. 
 only: Blender's Python (cine_shot.py, cine_motion.py) and the kit's tests both import it.
 
 Hero sheet: Cinematics/<name>/HERO.json. Its beats use the BEATS.json row fields (id, frames, shot, action, camera
-angle/dist/height/lens, transition, whip, stills, height_pct, note) so a beat reads the same in both paths; the keys
+angle/dist/height/lens, transition, stills, height_pct, note; no whip: the spring camera cannot whip) so a beat reads the same in both paths; the keys
 only a Blender render needs sit beside them:
 {
   "name": "hero",
@@ -30,9 +30,15 @@ camera.dist: metres from the aim point along the ground; camera.height: metres a
 camera.lens: full-frame focal length, mm (vertical field of view from a 24 mm sensor height, as BEATS.json);
 camera.aim_height: metres above the ground the camera aims at (default: half the character's height).
 Each is one number (held) or [start, end] (eased over the beat with a smoothstep).
-action: idle | walk | run, or the name of any clip of the character's sources.
-transition: "cut" or {"blend": N}: the clip crossfades over N frames centred on the beat's first frame (the
-camera never cuts in a hero shot: one continuous take).
+action: idle | walk | run, or the name of any clip of the character's sources (or {"do": <that>}).
+transition: into this beat. Left out: one continuous take, and a change of clip crossfades over DEFAULT_BLEND (12)
+frames centred on the beat's first frame. {"blend": N}: the same over N frames. "cut": a real cut: the pose switches
+clip on the beat's first frame (no crossfade) and the camera cuts (its spring starts again at the new beat's goal).
+The frame log marks each beat "continuous": true unless a cut starts it (the jitter gate then measures across the beat
+boundary: it is no camera cut), and "clip_blend": N for a crossfade (reported; the framing band is not skipped for it:
+the camera never blends between two rigs here). Optional per beat as in BEATS.json: stills, height_pct,
+subject_in_frame, feet_visible (false: the feet are out of frame), occluded (true: the beat means to hide him), note.
+Unknown keys are errors, as in BEATS.json (a typo must not be dropped without a word).
 """
 import math
 
@@ -48,6 +54,19 @@ AHEAD_M = 0.5                    # aim ahead of the smoothed hips along travel a
 SPRING_POS = (4.0, 0.85)         # omega rad/s, zeta: camera position (camera.md)
 SPRING_AIM = (7.0, 1.0)          # aim point: faster, so the subject never leaves frame
 ACTION_SLOTS = {'idle': ('idle',), 'walk': ('walk',), 'run': ('run', 'jog', 'sprint')}
+TOP_KEYS = {'name', 'fps', 'resolution', 'character', 'sources', 'clips', 'facing', 'keyart', 'look', 'beats', 'note'}
+BEAT_KEYS = {'id', 'frames', 'shot', 'action', 'camera', 'transition', 'stills', 'height_pct',
+             'subject_in_frame', 'feet_visible', 'occluded', 'note'}
+KEYART_KEYS = {'frame', 'resolution', 'camera'}
+LOOK_KEYS = {'ground', 'sky', 'sun_elevation', 'sun_azimuth', 'sun_strength', 'sky_strength', 'samples'}
+# limb test (FrameLog.cs uses the same numbers): body capsules as a share of the character's height, and the points on
+# each forearm tested against them (0: the elbow, 1: the wrist, 1.3: the palm). A core, smaller than a real body: a
+# hand on a hip or a forearm across the chest stays clear, so a hit is a limb through the body.
+LIMB_TORSO_R = 0.05
+LIMB_THIGH_R = 0.03
+LIMB_POINTS = (0.5, 0.75, 1.0, 1.3)
+LIMB_BONES = ('hips', 'neck', 'upper_leg.L', 'lower_leg.L', 'upper_leg.R', 'lower_leg.R', 'lower_arm.L', 'hand.L',
+              'lower_arm.R', 'hand.R')
 
 
 # ---------------------------------------------------------------- rig map
@@ -65,7 +84,40 @@ def rig_parts(bones):
             raise ValueError(f'rig map has no foot.{s} / lower_leg.{s}: cannot plant that foot')
         feet[s] = (get(f'toes.{s}') or ankle, ankle, shin)
     joints = {k: get(c) for k, c in (('Head', 'head'), ('LeftHand', 'hand.L'), ('RightHand', 'hand.R')) if get(c)}
-    return {'hips': get('hips'), 'root': get('root'), 'feet': feet, 'joints': joints}
+    limbs = {c: get(c) or (get('upper_chest') or get('chest') if c == 'neck' else None) for c in LIMB_BONES}
+    return {'hips': get('hips'), 'root': get('root'), 'feet': feet, 'joints': joints,
+            'limbs': limbs if all(limbs.values()) else None}
+
+
+# ---------------------------------------------------------------- limb through body
+def _seg_dist(p, a, b):
+    ab = [b[i] - a[i] for i in range(3)]
+    ap = [p[i] - a[i] for i in range(3)]
+    den = sum(x * x for x in ab) or 1e-18
+    t = min(1.0, max(0.0, sum(ap[i] * ab[i] for i in range(3)) / den))
+    return math.sqrt(sum((p[i] - (a[i] + t * ab[i])) ** 2 for i in range(3)))
+
+
+def limb_test(pos, height):
+    """A hand or forearm through the body, from joint positions pos {LIMB_BONES canonical: (x, y, z)} (metres, any
+    axes) of a character height metres tall. Returns {clip, clearance_cm, hit}: clearance is the smallest distance of a
+    forearm point outside the torso (hips to neck) and thigh (upper to lower leg) capsules, negative inside; hit names
+    the point when it is inside (else None)."""
+    caps = (('torso', pos['hips'], pos['neck'], LIMB_TORSO_R * height),
+            ('left thigh', pos['upper_leg.L'], pos['lower_leg.L'], LIMB_THIGH_R * height),
+            ('right thigh', pos['upper_leg.R'], pos['lower_leg.R'], LIMB_THIGH_R * height))
+    best, hit, clip = float('inf'), None, False
+    for side, s in (('Left', 'L'), ('Right', 'R')):
+        e, w = pos[f'lower_arm.{s}'], pos[f'hand.{s}']
+        for u in LIMB_POINTS:
+            p = [e[i] + (w[i] - e[i]) * u for i in range(3)]
+            for name, a, b, rad in caps:
+                c = _seg_dist(p, a, b) - rad
+                if c < best:
+                    best = c
+                    hit = f"{side} {'palm' if u > 1 else 'wrist' if u == 1 else 'forearm'} in {name}"
+                clip = clip or c < 0
+    return {'clip': clip, 'clearance_cm': round(best * 100, 2), 'hit': hit if clip else None}
 
 
 # ---------------------------------------------------------------- the hero sheet
@@ -92,11 +144,39 @@ def check_sheet(sheet):
     res = sheet.get('resolution', [1920, 1080])
     if not (isinstance(res, list) and len(res) == 2 and all(isinstance(x, int) and x > 0 for x in res)):
         errors.append(f'resolution {res!r}: [width, height]')
+    for k in sorted(set(sheet) - TOP_KEYS):
+        errors.append(f'unknown top-level key "{k}" (known: {", ".join(sorted(TOP_KEYS))})')
+    for key, known in (('keyart', KEYART_KEYS), ('look', LOOK_KEYS)):
+        if key in sheet and not isinstance(sheet[key], dict):
+            errors.append(f'{key}: an object')
+        for k in sorted(set(sheet.get(key) or {}) - known if isinstance(sheet.get(key), dict) else ()):
+            errors.append(f'{key}: unknown key "{k}" (known: {", ".join(sorted(known))})')
+    for k in sorted(set((sheet.get('keyart') or {}).get('camera') or {}) - set(CAMERA_KEYS)
+                    if isinstance(sheet.get('keyart'), dict) else ()):
+        errors.append(f'keyart.camera: unknown key "{k}" (known: {", ".join(CAMERA_KEYS)})')
     if not isinstance(beats, list) or not beats:
         return errors + ['no beats']
     nxt, seen = 0, set()
     for i, b in enumerate(beats):
+        if not isinstance(b, dict):
+            errors.append(f'beat #{i}: an object')
+            continue
         bid = b.get('id', f'#{i}')
+        for k in sorted(set(b) - BEAT_KEYS):
+            errors.append(f'beat {bid}: unknown key "{k}" (known: {", ".join(sorted(BEAT_KEYS))})')
+        act = b.get('action', 'idle')
+        if isinstance(act, dict):
+            if set(act) - {'do'} or not isinstance(act.get('do'), str):
+                errors.append(f'beat {bid}: action {act!r}: a clip or action name, or {{"do": name}} (the hero path '
+                              f'has no heading or attack frames)')
+        elif not isinstance(act, str):
+            errors.append(f'beat {bid}: action {act!r}: a clip or action name')
+        if 'whip' in b:
+            errors.append(f'beat {bid}: whip: the hero camera is one spring-smoothed take and cannot whip (a whip would '
+                          f'only hide frames from the jitter gate); use a BEATS.json cutscene for a whip')
+        for k in ('subject_in_frame', 'feet_visible', 'occluded'):
+            if k in b and not isinstance(b[k], bool):
+                errors.append(f'beat {bid}: {k} {b[k]!r}: true or false')
         if bid in seen:
             errors.append(f'beat {bid}: id used twice')
         seen.add(bid)
@@ -120,9 +200,11 @@ def check_sheet(sheet):
                 errors.append(f'beat {bid}: lens {v!r} outside 8-300 mm')
             elif k == 'dist' and not all(x > 0 for x in vals):
                 errors.append(f'beat {bid}: dist {v!r} must be > 0')
-        t = b.get('transition', 'cut')
-        if not (t == 'cut' or isinstance(t, dict) and set(t) <= {'blend'}):
-            errors.append(f'beat {bid}: transition {t!r} is "cut" or {{"blend": frames}}')
+        t = b.get('transition')
+        if not (t is None or t == 'cut' or isinstance(t, dict) and set(t) == {'blend'}
+                and isinstance(t['blend'], int) and not isinstance(t['blend'], bool) and t['blend'] > 0):
+            errors.append(f'beat {bid}: transition {t!r} is "cut" or {{"blend": frames > 0}} (left out: a crossfade '
+                          f'of {DEFAULT_BLEND} frames in one take)')
     kf = (sheet.get('keyart') or {}).get('frame')
     if kf is not None and not (isinstance(kf, int) and 0 <= kf < nxt):
         errors.append(f'keyart.frame {kf!r} is outside the beats (0-{nxt - 1})')
@@ -162,20 +244,26 @@ def camera_at(sheet, f, default_aim):
 
 def segments(sheet):
     """Clip segments for cine_motion: [{action, frames, blend}] with neighbouring beats of the same action merged.
-    blend: crossfade frames into this segment (0 for the first and for a cut between two different actions)."""
+    blend: crossfade frames into this segment: 0 for the first and for a "cut" (the pose switches on the frame),
+    {"blend": N} N, a change of clip with no transition DEFAULT_BLEND."""
     out = []
     for b in sheet['beats']:
         act = b.get('action', 'idle')
         act = act.get('do', 'idle') if isinstance(act, dict) else act
-        t = b.get('transition', 'cut')
+        t = b.get('transition')
         if out and out[-1]['action'] == act:
             out[-1]['frames'][1] = b['frames'][1]
             continue
         blend = 0
-        if out:
-            blend = int(t['blend']) if isinstance(t, dict) and t.get('blend') not in (None, True) else DEFAULT_BLEND
+        if out and t != 'cut':
+            blend = int(t['blend']) if isinstance(t, dict) else DEFAULT_BLEND
         out.append({'action': act, 'frames': list(b['frames']), 'blend': blend})
     return out
+
+
+def camera_cuts(sheet):
+    """First frames of the beats a "cut" starts: the camera cuts there (a new take)."""
+    return [b['frames'][0] for k, b in enumerate(sheet['beats']) if k and b.get('transition') == 'cut']
 
 
 def clip_for(action, slots, overrides=None):
@@ -294,12 +382,21 @@ def contact_flags(heights, fps):
 
 
 def log_shots(sheet):
-    """The frame log's "shots": one per beat (its id, frames, shot type and the gates' own keys)."""
+    """The frame log's "shots": one per beat (its id, frames, shot type and the gates' own keys). A beat no "cut" starts
+    is "continuous" (one take with the beat before: no camera cut for the jitter gate); a crossfade into the beat's
+    clip is "clip_blend" frames (no "blend_in": that key means a camera blend between two rigs, which skips the
+    framing band, and a hero shot's camera never blends)."""
     out = []
-    for b in sheet['beats']:
+    starts = {s['frames'][0]: s['blend'] for s in segments(sheet)}
+    for k, b in enumerate(sheet['beats']):
         s = {'name': b.get('id', f'b{len(out):02d}'), 'frames': list(b['frames']), 'type': b.get('shot', 'follow')}
-        for k_in, k_out in (('whip', 'whip'), ('height_pct', 'height_pct'), ('stills', 'stills'),
-                            ('subject_in_frame', 'subject')):
+        if k and b.get('transition') != 'cut':
+            s['continuous'] = True
+        if starts.get(b['frames'][0]):
+            s['clip_blend'] = starts[b['frames'][0]]
+        for k_in, k_out in (('height_pct', 'height_pct'), ('stills', 'stills'),
+                            ('subject_in_frame', 'subject'), ('feet_visible', 'feet_visible'),
+                            ('occluded', 'occluded')):
             if k_in in b:
                 s[k_out] = b[k_in]
         out.append(s)

@@ -145,6 +145,21 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(any('a whip in a follow shot' in w for w in warnings))
 
 
+class GateMarksTests(unittest.TestCase):
+    """feet_visible and occluded (issue #15 gaps 4 and 6): booleans, passed through to CineBuilder."""
+
+    def test_feet_visible_and_occluded(self):
+        s = copy.deepcopy(GOOD)
+        s['beats'][0]['feet_visible'] = False
+        s['beats'][1]['occluded'] = True
+        self.assertEqual(errors_of(s), [])
+        n = cb.normalise(s)
+        self.assertEqual([b['feetVisible'] for b in n['beats']], [False, True, True, True])
+        self.assertEqual([b['occluded'] for b in n['beats']], [False, True, False, False])
+        s['beats'][0]['feet_visible'] = 'no'
+        self.assertIn('feet_visible', ' '.join(errors_of(s)))
+
+
 class NormaliseTests(unittest.TestCase):
     def test_rows(self):
         n = cb.normalise(GOOD)

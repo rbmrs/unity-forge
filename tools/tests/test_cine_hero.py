@@ -220,11 +220,115 @@ class FrameLog(unittest.TestCase):
                            'subject_bounds': [0.45, 0.2, 0.55, 0.8],
                            'feet': {'LeftFoot': {'position': [-0.1, 0.03, 0], 'contact': True, 'height': 0.03},
                                     'RightFoot': {'position': [0.1, 0.03, 0], 'contact': True, 'height': 0.03}},
-                           'near_clip': False, 'limb_clip': False})
+                           'near_clip': False, 'limb_clip': False, 'limb_clearance_cm': 5.0, 'subject_visible': 1.0})
         log = {'fps': 30, 'resolution': [1920, 1080], 'shots': shots, 'frames': frames}
         rep = cine_gates.run(log)
         self.assertTrue(rep['pass'], rep)
+        self.assertEqual([x.get('continuous') for x in shots], [None, True, True])   # one take: no camera cut
+        self.assertEqual(shots[2]['clip_blend'], 16)
+        self.assertNotIn('blend_in', shots[2])
         self.assertEqual(cine_gates.still_frames(log), [(29, 'b01'), (74, 'b02'), (104, 'b03'), (110, 'b03')])
+
+
+
+class HeroFixes(unittest.TestCase):
+    """Issue #15 gap 5 (HERO.json) and gap 2 (limb test), gap 1 (the kit a game copies)."""
+
+    def test_unknown_keys_are_errors(self):
+        s = sheet(charcter='x.fbx', keyart={'frame': 10, 'res': [1, 1]}, look={'sun': 3})
+        s['beats'][0]['tranzition'] = 'cut'
+        s['beats'][1]['action'] = {'do': 'walk', 'heading': 30}
+        errs = ' | '.join(cc.check_sheet(s))
+        for word in ('"charcter"', 'keyart: unknown key "res"', 'look: unknown key "sun"', '"tranzition"',
+                     'no heading'):
+            self.assertIn(word, errs)
+        self.assertIn('transition', ' '.join(cc.check_sheet(sheet(beats=[
+            {'id': 'a', 'frames': [0, 9], 'transition': {'blend': 0}}]))))
+
+    def test_whip_is_refused(self):
+        s = sheet()
+        s['beats'][0]['whip'] = True
+        self.assertIn('whip', ' '.join(cc.check_sheet(s)))
+        s['beats'][0]['whip'] = False
+        self.assertIn('whip', ' '.join(cc.check_sheet(s)))     # the key itself: the hero camera has no whip
+        self.assertNotIn('whip', cc.log_shots(sheet())[0])
+
+    def test_cut_is_a_real_cut(self):
+        s = sheet()
+        s['beats'][2]['transition'] = 'cut'
+        self.assertEqual(cc.segments(s)[1]['blend'], 0)          # the pose switches on the frame
+        self.assertEqual(cc.camera_cuts(s), [90])                # and the camera cuts there
+        shots = cc.log_shots(s)
+        self.assertNotIn('continuous', shots[2])
+        self.assertNotIn('clip_blend', shots[2])
+        del s['beats'][2]['transition']                          # left out: a 12-frame crossfade in one take
+        self.assertEqual(cc.segments(s)[1]['blend'], cc.DEFAULT_BLEND)
+        self.assertEqual(cc.camera_cuts(s), [])
+        self.assertEqual(cc.log_shots(s)[2]['clip_blend'], cc.DEFAULT_BLEND)
+
+    def rest_pose(self):
+        """A 1.8 m figure standing, arms down at its sides (metres, Z up)."""
+        p = {'hips': (0, 0, 1.0), 'neck': (0, 0, 1.5)}
+        for s, x in (('L', 1), ('R', -1)):
+            p.update({f'upper_leg.{s}': (0.09 * x, 0, 0.95), f'lower_leg.{s}': (0.10 * x, 0, 0.5),
+                      f'lower_arm.{s}': (0.22 * x, 0, 1.1), f'hand.{s}': (0.24 * x, 0, 0.85)})
+        return p
+
+    def test_limb_test(self):
+        r = cc.limb_test(self.rest_pose(), 1.8)
+        self.assertFalse(r['clip'], r)
+        self.assertGreater(r['clearance_cm'], 2)
+        p = self.rest_pose()
+        p['hand.R'] = (0.02, 0.03, 1.2)          # the right hand pushed into the belly
+        r = cc.limb_test(p, 1.8)
+        self.assertTrue(r['clip'])
+        self.assertLess(r['clearance_cm'], 0)
+        self.assertIn('Right', r['hit'])
+        self.assertIn('torso', r['hit'])
+        p = self.rest_pose()
+        p['hand.L'] = (0.10, 0.0, 0.75)          # the left hand inside the left thigh
+        self.assertIn('left thigh', cc.limb_test(p, 1.8)['hit'])
+        p = self.rest_pose()                     # a hand resting on the front of the hip stays clear
+        p['hand.L'] = (0.12, 0.10, 0.98)
+        p['lower_arm.L'] = (0.22, 0.05, 1.15)
+        self.assertFalse(cc.limb_test(p, 1.8)['clip'])
+
+    def test_rig_parts_has_the_limb_bones(self):
+        rig = rigmap.detect(list(mixamo()), mixamo())
+        limbs = cc.rig_parts(rig.bones)['limbs']
+        self.assertEqual(limbs['hand.L'], 'mixamorig:LeftHand')
+        self.assertEqual(limbs['neck'], 'mixamorig:Neck')
+
+    def test_hero_kit_is_import_closed(self):
+        """forge.py new-game copies HERO_KIT into a game's Scripts/blender: every kit module those files import must be
+        in it, or cine --blender breaks in the game only."""
+        import ast
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('forge_main', os.path.join(HERE, '..', 'forge.py'))
+        forge = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(forge)
+        kit = set(forge.HERO_KIT)
+        local = {f for f in os.listdir(os.path.join(HERE, '..', 'blender')) if f.endswith('.py')}
+        for f in kit:
+            with open(os.path.join(HERE, '..', 'blender', f)) as fh:
+                tree = ast.parse(fh.read())
+            for node in ast.walk(tree):
+                names = ([a.name for a in node.names] if isinstance(node, ast.Import) else
+                         [node.module] if isinstance(node, ast.ImportFrom) and node.module else [])
+                for n in names:
+                    if n + '.py' in local:
+                        self.assertIn(n + '.py', kit, f'{f} imports {n}')
+
+    def test_new_game_copies_the_hero_kit(self):
+        import importlib.util
+        import tempfile
+        spec = importlib.util.spec_from_file_location('forge_main2', os.path.join(HERE, '..', 'forge.py'))
+        forge = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(forge)
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            forge.copy_hero_kit(Path(d) / 'blender')
+            self.assertEqual(sorted(os.listdir(os.path.join(d, 'blender'))), sorted(forge.HERO_KIT))
 
 
 if __name__ == '__main__':

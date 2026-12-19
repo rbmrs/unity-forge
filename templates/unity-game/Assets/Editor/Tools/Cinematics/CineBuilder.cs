@@ -36,7 +36,7 @@ namespace __PROJECT__.EditorTools.Cinematics
             public float heading;
             public int[] attackFrames = new int[0];
             public float angle0, angle1, dist0, dist1, height0, height1, lens0, lens1;
-            public bool whip, subjectInFrame = true, worldBinding;
+            public bool whip, subjectInFrame = true, worldBinding, feetVisible = true, occluded;
             public int[] stills = new int[0];
             public float heightLo, heightHi, damping, aimDamping, screenX, screenY;
         }
@@ -202,7 +202,7 @@ namespace __PROJECT__.EditorTools.Cinematics
                 {
                     Id = b.id, Shot = b.shot, Action = b.action, First = b.first, Last = b.last, BlendIn = b.blendIn,
                     SubjectInFrame = b.subjectInFrame, Whip = b.whip, Stills = b.stills ?? new int[0],
-                    HeightLo = b.heightLo, HeightHi = b.heightHi,
+                    HeightLo = b.heightLo, HeightHi = b.heightHi, FeetVisible = b.feetVisible, Occluded = b.occluded,
                 });
             }
             cut.Beats = beats.ToArray();

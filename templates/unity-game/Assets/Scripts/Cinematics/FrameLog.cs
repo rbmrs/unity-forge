@@ -17,12 +17,27 @@
 //                   lifted. The raycast's "gap" is logged too, not used. Flags are worked out in Save.
 //   near_clip       the camera's near plane touches a collider (a sphere round the camera through the near-plane
 //                   corners; triggers ignored)
+//   limb_clip       a hand or forearm passes through the body: sample points on each forearm (half and three quarters
+//                   down it, the wrist, the palm) inside the torso capsule (Hips to Neck, radius 5% of the subject's
+//                   height) or a thigh capsule (UpperLeg to LowerLeg, radius 3%). The radii are a core, smaller than a
+//                   real body, so a hand resting on a hip or a forearm across the chest is clear and a hit is a real
+//                   pass-through. "limb_clearance_cm" is the smallest distance outside a capsule (negative: inside),
+//                   "limb_hit" which point went in. The same capsules as the Blender path (cine_common.limb_test).
+//                   Humanoid rigs only: a Generic rig logs no limb test, and the clipping gate fails it.
+//   subject_visible the share of the subject's pixels the scene does not hide, from a subject-only ID render at a
+//                   quarter size (VisHeight rows), post-processing off: (A) the subject alone on magenta, its pixels the
+//                   mask; (B) the scene with the subject hidden; (C) the scene with it. A mask pixel where C differs from
+//                   B shows the subject; where they match, something in front hides it. 0 when the subject is wholly
+//                   out of the view. Pixels, not colliders: a first version cast rays at colliders, and a landmark's
+//                   convex collider (its hull spans the air round a mast) read the subject as hidden while the picture
+//                   showed him whole. The occlusion gate wants 80% on every frame but a reveal's or an "occluded" beat's.
 // Unity units: metres, Y up, left-handed. Numbers are written with the invariant culture.
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 
 namespace __PROJECT__.Cinematics
 {
@@ -37,6 +52,8 @@ namespace __PROJECT__.Cinematics
             public Vector2? HeightBand;   // the subject's height band, % of frame height (null: the shot type's)
             public bool Whip;             // the whole shot is a whip pan (the jitter gate skips it)
             public int Blend;             // frames the shot blends in from the one before (0: a cut)
+            public bool FeetHidden;       // the subject's feet are out of frame (feet_visible: false)
+            public bool Occluded;         // the shot means to hide the subject (the occlusion gate skips it)
         }
 
         struct Foot
@@ -57,11 +74,21 @@ namespace __PROJECT__.Cinematics
             public Rect Bounds;
             public Foot Left, Right;
             public bool HasFeet, NearClip;
+            public bool HasLimbs, LimbClip;
+            public float LimbClearance;   // metres outside the nearest body capsule (negative: inside)
+            public string LimbHit;
+            public float Visible;          // 0..1, NaN: no sample point in the view
+            public int VisibleSamples;
         }
 
         const float ContactBand = 0.015f;   // metres above the foot's lowest height: planted
         const float ContactMax = 0.10f;     // a foot never this low is never planted (airborne all along)
         const float ContactWindow = 0.7f;   // seconds each side of a frame for the foot's lowest height
+        // limb test (cine_common.py LIMB_*): body capsule radii as a share of the subject's height, points on a forearm
+        const float TorsoRadius = 0.05f, ThighRadius = 0.03f;
+        static readonly float[] ForearmPoints = { 0.5f, 0.75f, 1.0f, 1.3f };   // lower arm (0) to hand (1); 1.3: palm
+        const int VisHeight = 270;          // rows of the visibility render (a quarter of 1080)
+        const int VisDiff = 9;              // summed RGB difference that counts as a different pixel
 
         readonly Camera cam;
         readonly Transform subject;
@@ -71,6 +98,9 @@ namespace __PROJECT__.Cinematics
         public string BoundsSource { get; private set; } = "mesh";
         readonly Collider[] own;
         readonly Transform leftFoot, rightFoot;
+        readonly Transform hips, neck, upperLegL, lowerLegL, upperLegR, lowerLegR, lowerArmL, handL, lowerArmR, handR;
+        readonly float height;
+        public string LimbSource { get; } = "none";
         readonly List<Frame> frames = new List<Frame>();
         readonly RaycastHit[] hits = new RaycastHit[16];
         readonly Collider[] overlaps = new Collider[8];
@@ -105,7 +135,21 @@ namespace __PROJECT__.Cinematics
                 leftFoot = Bone(anim, HumanBodyBones.LeftToes, HumanBodyBones.LeftFoot);
                 rightFoot = Bone(anim, HumanBodyBones.RightToes, HumanBodyBones.RightFoot);
                 FeetSource = "humanoid";
+                hips = anim.GetBoneTransform(HumanBodyBones.Hips);
+                neck = Bone(anim, HumanBodyBones.Neck, HumanBodyBones.UpperChest);
+                if (neck == null) neck = anim.GetBoneTransform(HumanBodyBones.Chest);
+                upperLegL = anim.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+                lowerLegL = anim.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+                upperLegR = anim.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+                lowerLegR = anim.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+                lowerArmL = anim.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+                handL = anim.GetBoneTransform(HumanBodyBones.LeftHand);
+                lowerArmR = anim.GetBoneTransform(HumanBodyBones.RightLowerArm);
+                handR = anim.GetBoneTransform(HumanBodyBones.RightHand);
+                if (hips && neck && upperLegL && lowerLegL && upperLegR && lowerLegR && lowerArmL && handL && lowerArmR && handR)
+                    LimbSource = "humanoid";
             }
+            height = CineCutscene.HeightOf(subject);
             if (leftFoot == null || rightFoot == null)
             {
                 leftFoot = FindBone(subject, true);
@@ -146,6 +190,12 @@ namespace __PROJECT__.Cinematics
                 NearClip = NearClip(),
             };
             var b = ScreenBounds();
+            f.Visible = Visibility(out f.VisibleSamples);
+            if (LimbSource != "none")
+            {
+                f.HasLimbs = true;
+                Limbs(out f.LimbClip, out f.LimbClearance, out f.LimbHit);
+            }
             if (b.HasValue)
             {
                 f.HasBounds = true;
@@ -171,6 +221,161 @@ namespace __PROJECT__.Cinematics
                 if (hits[i].distance < best) best = hits[i].distance;
             }
             return new Foot { Position = p, Height = p.y - subject.position.y, Gap = best == float.MaxValue ? float.NaN : best - 0.5f };
+        }
+
+        static float SegmentDistance(Vector3 p, Vector3 a, Vector3 b)
+        {
+            var ab = b - a;
+            var t = Mathf.Clamp01(Vector3.Dot(p - a, ab) / Mathf.Max(1e-9f, ab.sqrMagnitude));
+            return Vector3.Distance(p, a + t * ab);
+        }
+
+        /// <summary>Hands and forearms against the torso and thigh capsules (cine_common.limb_test).</summary>
+        static readonly string[] CapsuleNames = { "torso", "left thigh", "right thigh" };
+        static readonly string[] SideNames = { "Left", "Right" };
+        readonly Vector3[] capA = new Vector3[3], capB = new Vector3[3];
+        readonly float[] capR = new float[3];
+        readonly Vector3[] armE = new Vector3[2], armW = new Vector3[2];
+
+        static string PointName(float u) => u > 1f ? "palm" : u == 1f ? "wrist" : "forearm";
+
+        void Limbs(out bool clip, out float clearance, out string hit)
+        {
+            clip = false;
+            clearance = float.MaxValue;
+            hit = null;
+            // filled in place: no allocation per frame
+            capA[0] = hips.position; capB[0] = neck.position; capR[0] = TorsoRadius * height;
+            capA[1] = upperLegL.position; capB[1] = lowerLegL.position; capR[1] = ThighRadius * height;
+            capA[2] = upperLegR.position; capB[2] = lowerLegR.position; capR[2] = ThighRadius * height;
+            armE[0] = lowerArmL.position; armW[0] = handL.position;
+            armE[1] = lowerArmR.position; armW[1] = handR.position;
+            int bestSide = 0, bestCap = 0;
+            var bestU = 0f;
+            for (var s = 0; s < 2; s++)
+                foreach (var u in ForearmPoints)
+                {
+                    var p = armE[s] + (armW[s] - armE[s]) * u;
+                    for (var k = 0; k < 3; k++)
+                    {
+                        var c = SegmentDistance(p, capA[k], capB[k]) - capR[k];
+                        if (c < clearance) { clearance = c; bestSide = s; bestCap = k; bestU = u; }
+                        if (c < 0f) clip = true;
+                    }
+                }
+            if (clip) hit = $"{SideNames[bestSide]} {PointName(bestU)} in {CapsuleNames[bestCap]}";   // once, on a hit
+        }
+
+        RenderTexture visRt;
+        Texture2D visTex;
+        Color32[] pxA, pxB, pxC;
+        int visLayer = -2;
+        int[] layers;   // the subject renderers' own layers, kept while the subject-alone pass runs
+
+        /// <summary>A layer no object uses, for the subject-alone pass (-1: none free).</summary>
+        static int FreeLayer()
+        {
+            var used = new bool[32];
+            foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                used[t.gameObject.layer] = true;
+            for (var i = 31; i >= 8; i--)
+                if (!used[i] && string.IsNullOrEmpty(LayerMask.LayerToName(i))) return i;
+            return -1;
+        }
+
+        Color32[] Pass(int mask, bool subjectOn, bool magenta, Color32[] buf)
+        {
+            foreach (var r in renderers) if (r != null) r.forceRenderingOff = !subjectOn;
+            var flags = cam.clearFlags;
+            var bg = cam.backgroundColor;
+            var oldMask = cam.cullingMask;
+            if (magenta)
+            {
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = Color.magenta;
+            }
+            cam.cullingMask = mask;
+            cam.Render();
+            cam.cullingMask = oldMask;
+            cam.clearFlags = flags;
+            cam.backgroundColor = bg;
+            var was = RenderTexture.active;
+            RenderTexture.active = visRt;
+            visTex.ReadPixels(new Rect(0, 0, visRt.width, visRt.height), 0, 0, false);
+            RenderTexture.active = was;
+            var px = visTex.GetPixelData<Color32>(0);   // a view of the texture's memory: no managed array per call
+            if (buf == null || buf.Length != px.Length) buf = new Color32[px.Length];
+            px.CopyTo(buf);
+            return buf;
+        }
+
+        static int Diff(Color32 a, Color32 b) => Mathf.Abs(a.r - b.r) + Mathf.Abs(a.g - b.g) + Mathf.Abs(a.b - b.b);
+
+        /// <summary>The share of the subject's pixels the scene does not hide (subject-only ID render, see the header);
+        /// n: the subject's pixels in the view. NaN when it cannot be measured (no renderers, no free layer).</summary>
+        float Visibility(out int n)
+        {
+            n = 0;
+            if (renderers.Length == 0) return float.NaN;
+            if (visLayer == -2) visLayer = FreeLayer();
+            if (visLayer < 0)
+            {
+                if (VisibilitySource == "render") Debug.LogWarning("[cine] no free layer for the visibility render: subject_visible not logged");
+                VisibilitySource = "none (no free layer)";
+                return float.NaN;
+            }
+            if (visRt == null)
+            {
+                var h = VisHeight;
+                var w = Mathf.Max(2, Mathf.RoundToInt(h * cam.aspect));
+                visRt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { name = "CineVisibility" };
+                visRt.Create();
+                visTex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            }
+            var target = cam.targetTexture;
+            var data = cam.GetUniversalAdditionalCameraData();
+            var post = data.renderPostProcessing;
+            var aa = data.antialiasing;
+            data.renderPostProcessing = false;
+            data.antialiasing = AntialiasingMode.None;
+            cam.targetTexture = visRt;
+            if (layers == null || layers.Length != renderers.Length) layers = new int[renderers.Length];
+            for (var i = 0; i < renderers.Length; i++)
+                if (renderers[i] != null) { layers[i] = renderers[i].gameObject.layer; renderers[i].gameObject.layer = visLayer; }
+            try
+            {
+                pxA = Pass(1 << visLayer, true, true, pxA);
+                for (var i = 0; i < renderers.Length; i++) if (renderers[i] != null) renderers[i].gameObject.layer = layers[i];
+                pxB = Pass(cam.cullingMask, false, false, pxB);
+                pxC = Pass(cam.cullingMask, true, false, pxC);
+            }
+            finally
+            {
+                for (var i = 0; i < renderers.Length; i++)
+                    if (renderers[i] != null) { renderers[i].gameObject.layer = layers[i]; renderers[i].forceRenderingOff = false; }
+                cam.targetTexture = target;
+                data.renderPostProcessing = post;
+                data.antialiasing = aa;
+            }
+            var magenta = (Color32)Color.magenta;
+            var seen = 0;
+            for (var i = 0; i < pxA.Length; i++)
+            {
+                if (Diff(pxA[i], magenta) <= VisDiff) continue;
+                n++;
+                if (Diff(pxB[i], pxC[i]) > VisDiff) seen++;
+            }
+            return n > 0 ? seen / (float)n : 0f;   // no subject pixel in the view: nothing of him is seen
+        }
+
+        /// <summary>How subject_visible is measured ("render"), or why it is not.</summary>
+        public string VisibilitySource { get; private set; } = "render";
+
+        /// <summary>Frees the visibility render's textures.</summary>
+        public void Release()
+        {
+            if (visRt != null) { visRt.Release(); Object.Destroy(visRt); visRt = null; }
+            if (visTex != null) { Object.Destroy(visTex); visTex = null; }
         }
 
         bool NearClip()
@@ -260,6 +465,8 @@ namespace __PROJECT__.Cinematics
             s.Append("  \"subject\": ").Append(subject != null ? Str(subject.name) : "null").Append(",\n");
             s.Append("  \"feet_source\": ").Append(Str(FeetSource)).Append(",\n");
             s.Append("  \"bounds_source\": ").Append(Str(BoundsSource)).Append(",\n");
+            s.Append("  \"limb_source\": ").Append(Str(LimbSource)).Append(",\n");
+            s.Append("  \"occlusion_source\": ").Append(Str(VisibilitySource == "render" ? "render (subject alone; scene with and without it)" : VisibilitySource)).Append(",\n");
             if (!string.IsNullOrEmpty(extraJson)) s.Append(extraJson).Append(",\n");
             s.Append("  \"shots\": [\n");
             for (var i = 0; i < shots.Count; i++)
@@ -272,6 +479,8 @@ namespace __PROJECT__.Cinematics
                     s.Append(", \"stills\": [").Append(string.Join(", ", sh.Stills)).Append(']');
                 if (sh.Whip) s.Append(", \"whip\": true");
                 if (sh.Blend > 0) s.Append(", \"blend_in\": ").Append(sh.Blend);
+                if (sh.FeetHidden) s.Append(", \"feet_visible\": false");
+                if (sh.Occluded) s.Append(", \"occluded\": true");
                 if (sh.HeightBand.HasValue)
                     s.Append(", \"height_pct\": [").Append(N(sh.HeightBand.Value.x, 2)).Append(", ")
                      .Append(N(sh.HeightBand.Value.y, 2)).Append(']');
@@ -300,6 +509,16 @@ namespace __PROJECT__.Cinematics
                     s.Append('}');
                 }
                 s.Append(", \"near_clip\": ").Append(f.NearClip ? "true" : "false");
+                if (f.HasLimbs)
+                {
+                    s.Append(", \"limb_clip\": ").Append(f.LimbClip ? "true" : "false");
+                    s.Append(", \"limb_clearance_cm\": ").Append(N(f.LimbClearance * 100f, 2));
+                    if (f.LimbHit != null) s.Append(", \"limb_hit\": ").Append(Str(f.LimbHit));
+                }
+                if (!float.IsNaN(f.Visible))
+                {
+                    s.Append(", \"subject_visible\": ").Append(N(f.Visible, 4)).Append(", \"visibility_pixels\": ").Append(f.VisibleSamples);
+                }
                 s.Append('}').Append(i + 1 < frames.Count ? ",\n" : "\n");
             }
             s.Append("  ]\n}\n");

@@ -53,6 +53,8 @@ python3 Scripts/forge.py cine <name> --scenario 1 --format store stills         
 | `camera.lens` | Full-frame focal length, 8-300 mm: 24 wide, 35-50 normal, 85 tight. |
 | camera numbers | One number holds. `[start, end]` eases over the beat (smoothstep). Omitted: the preset's value. |
 | `transition` | Into this beat: `"cut"`, or `{"blend": N}`. A blend takes the first N frames of this beat. The first beat must cut. A blend may not be longer than either beat. |
+| `feet_visible` | Optional, default true. `false`: the subject's feet are out of frame (a waist-up shot); the feet gate does not ask this beat for planted feet. |
+| `occluded` | Optional. `true`: the beat means to hide the subject (behind a wall, in a crowd); the occlusion gate skips it. A `reveal` beat is skipped anyway. |
 | `whip` | `true`: the jitter gate skips the beat. Use it for an action shot's whip pan only (other shots: a warning). |
 | `stills` | Frames (capture-wide, inside the beat) kept as store stills. Each one is also a Timeline signal. The beat's middle frame is always a still too. |
 | `subject_in_frame` | `false`: no subject to frame. The framing gate skips the beat. |
@@ -97,7 +99,7 @@ the scene before you choose `heading` and the frame span. A body that runs into 
 
 `forge.py cine <name>` steps the Timeline by hand (frame k at k / fps). The log reports
 "Timeline frame drift: at most 0.000 frames". Each beat becomes a shot in the frame log, with its type, its height
-band, `whip` and `blend_in`. `cine` refuses a BEATS.json newer than its built prefab, and warns when the player is
+band, `whip`, `blend_in`, `feet_visible` and `occluded`. `cine` refuses a BEATS.json newer than its built prefab, and warns when the player is
 older than the prefab: run `cine-build` and `build --development` first.
 
 ## HERO.json (Blender hero shot)
@@ -135,10 +137,15 @@ The beat fields above (`id`, `frames`, `shot`, `action`, `camera`, `transition`,
 | `action` | `idle`, `walk`, `run`, or the name of any clip in the character's sources. No `heading`, no `at`. |
 | `camera.height` | Metres above the ground (the feet). |
 | `camera.aim_height` | Metres above the ground the camera aims at. Default: half the character's height. |
-| `transition` | A change of clip always crossfades, centred on the beat's first frame: `{"blend": N}` frames, else 12 (also for `"cut"`). The camera never cuts: a hero shot is one continuous take. |
+| `transition` | Left out: one take; a change of clip crossfades 12 frames centred on the beat's first frame. `{"blend": N}`: the same over N frames. `"cut"`: a real cut: the pose switches clip on the frame and the camera cuts (its spring starts again on the new beat). |
+| `feet_visible`, `occluded`, `subject_in_frame` | As in BEATS.json: the feet gate skips beats with the feet out of frame; the occlusion gate skips `occluded` and reveal beats. |
 
-Unlike BEATS.json, the HERO.json check does not reject unknown keys: read the sheet twice. The format's reference is
-the docstring of `tools/blender/cine_common.py`.
+The frame log marks each beat `continuous: true` unless a cut starts it, so the jitter gate measures across a beat
+boundary in one take (it is no camera cut), and logs a crossfade as `clip_blend` (reported only: the framing band
+skip of `blend_in` is for a camera blend between two rigs). Unknown keys are errors, as in BEATS.json, and so is `whip` (the spring camera cannot whip; a whip would only hide
+frames from the jitter gate); `action` is a
+name or `{"do": name}` (no `heading`, no `at`). The format's reference is the docstring of
+`tools/blender/cine_common.py`.
 
 ## The fix loop: number edits only
 
@@ -156,4 +163,7 @@ the docstring of `tools/blender/cine_common.py`.
 | feet: slide in a run | shorten the run's frames or change `heading` so it ends before a collider |
 | feet: slide in a turn in place | give the turn more frames before the run starts |
 | clipping: camera inside a prop | `angle`, `dist` or `height` away from the prop |
+| clipping: limb (`limb_hit` names it) | a different clip or `action` for the beat; if the pose is meant (a hand on the chest), check the frame: the capsules are a core, a hit is a real pass-through |
+| occlusion: subject hidden by a prop | `angle` or `height` so the line of sight clears it; if the beat means to hide him, `occluded: true` |
+| feet: "no contact frames" on a waist-up shot | `feet_visible: false` on that beat |
 | steam: too short or too long | add or cut frames (30-60 s) |

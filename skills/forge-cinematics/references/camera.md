@@ -29,7 +29,7 @@ A beat gets the preset's value for each camera number it leaves out (`tools/cine
 | Shot | Subject height in frame | Checked by |
 |---|---|---|
 | follow | 55-65 % | the framing gate |
-| follow, portrait pass of a code shot list | 40-50 % (`CineShots` writes the band to the log) | the framing gate |
+| follow, portrait pass (a code shot list or a cutscene) | 40-50 % (`CineShots` and `CinePlayer` write the band to the log; a beat's own `height_pct` keeps its width round 0.75 x its centre) | the framing gate |
 | any shot with `height_pct: [lo, hi]` | that band | the framing gate |
 | establishing, over_shoulder, action, reveal | no band | the safe area only (5 % action safe) |
 

@@ -32,6 +32,7 @@ import char_measure as cm  # noqa: E402
 GROUND_MIN_CM = -0.5         # lowest character vertex against the ground (metrics.py)
 POP_MAX_X = 8.0              # largest joint acceleration spike, x its median (metrics.py; raw mocap ~4x)
 NEAR_M = 0.10                # camera nearer than this to the character, or under the ground + this: near_clip
+VIS_SAMPLES = 256            # occlusion: character vertices ray cast from the camera per frame
 LOOK = {'ground': [0.20, 0.19, 0.17], 'sky': [0.50, 0.60, 0.75], 'sun_elevation': 30.0, 'sun_azimuth': 140.0,
         'sun_strength': 4.5, 'sky_strength': 0.45, 'samples': 64}
 
@@ -194,10 +195,51 @@ def project(sc, cam, pts):
     return x, y, depth
 
 
+def set_bvh(char, dg):
+    """One BVH tree of every mesh in the scene that is not the character (the set is static in a hero shot), for the
+    visibility rays; None when there is no such mesh."""
+    from mathutils.bvhtree import BVHTree
+    own = {o.name for o in char.meshes}
+    verts, polys = [], []
+    for o in bpy.context.scene.objects:
+        if o.type != 'MESH' or o.name in own or o.hide_render:
+            continue
+        oe = o.evaluated_get(dg)
+        me = oe.to_mesh()
+        m = oe.matrix_world
+        base = len(verts)
+        verts += [tuple(m @ v.co) for v in me.vertices]
+        polys += [tuple(base + i for i in p.vertices) for p in me.polygons]
+        oe.to_mesh_clear()
+    return BVHTree.FromPolygons(verts, polys) if polys else None
+
+
+def visibility(bvh, cpos, pts, x, y, d):
+    """Share of up to VIS_SAMPLES character points in the view that no set mesh hides from the camera (0 when none is
+    in the view)."""
+    from mathutils import Vector
+    inview = np.nonzero((d > 0) & (x >= 0) & (x <= 1) & (y >= 0) & (y <= 1))[0]
+    if not len(inview):
+        return 0.0, 0
+    pick = inview[::max(1, len(inview) // VIS_SAMPLES)]
+    if bvh is None:
+        return 1.0, len(pick)
+    o = Vector(cpos)
+    seen = 0
+    for i in pick:
+        v = Vector(pts[i]) - o
+        dist = v.length
+        hit = bvh.ray_cast(o, v.normalized(), max(0.0, dist - 0.02)) if dist > 1e-4 else (None,)
+        seen += hit[0] is None
+    return seen / len(pick), len(pick)
+
+
 def frame_log(sc, char, cam, parts, sheet, frames, fps, res):
     rows, lows = [], []
     heights = {'L': [], 'R': []}
     arm = char.arm
+    bvh = set_bvh(char, bpy.context.evaluated_depsgraph_get())
+    limbs = parts.get('limbs')
     for f in range(frames):
         sc.frame_set(f)
         dg = bpy.context.evaluated_depsgraph_get()
@@ -213,6 +255,11 @@ def frame_log(sc, char, cam, parts, sheet, frames, fps, res):
             bounds = [round(float(v), 5) for v in (x[vis].min(), y[vis].min(), x[vis].max(), y[vis].max())]
         cpos = np.array(m.translation)
         near = bool(len(pts) and np.sqrt(((pts - cpos) ** 2).sum(1)).min() < NEAR_M) or m.translation.z < NEAR_M
+        vis, nvis = visibility(bvh, tuple(m.translation), pts, x, y, d)
+        limb = None
+        if limbs:
+            limb = cc.limb_test({c: tuple(arm.matrix_world @ arm.pose.bones[b].head) for c, b in limbs.items()},
+                                char.height)
         feet = {}
         for s, key in (('L', 'LeftFoot'), ('R', 'RightFoot')):
             p = arm.matrix_world @ arm.pose.bones[parts['feet'][s][0]].head
@@ -222,11 +269,17 @@ def frame_log(sc, char, cam, parts, sheet, frames, fps, res):
                      'camera': {'position': [round(c, 5) for c in cc.to_unity(tuple(m.translation))],
                                 'rotation': [round(c, 7) for c in cc.unity_camera_rotation(right, up, back)],
                                 'fov': round(cc.fov_deg(cam.data.lens), 4)},
-                     'subject_bounds': bounds, 'feet': feet, 'near_clip': near, 'limb_clip': False})
+                     'subject_bounds': bounds, 'feet': feet, 'near_clip': near,
+                     'subject_visible': round(vis, 4), 'visibility_pixels': nvis})
+        if limb:
+            rows[-1].update(limb_clip=limb['clip'], limb_clearance_cm=limb['clearance_cm'])
+            if limb['hit']:
+                rows[-1]['limb_hit'] = limb['hit']
     for s, key in (('L', 'LeftFoot'), ('R', 'RightFoot')):
         for row, on in zip(rows, cc.contact_flags(heights[s], fps)):
             row['feet'][key]['contact'] = on
     log_ = {'fps': fps, 'resolution': list(res), 'codec': 'h264', 'source': 'blender',
+            'limb_source': 'rig map' if limbs else 'none', 'occlusion_source': 'blender bvh (set meshes)',
             'shots': cc.log_shots(sheet), 'frames': rows}
     return log_, lows
 

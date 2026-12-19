@@ -9,7 +9,7 @@ default `store`). Everything goes to `Logs/cine/<name>/`. Each output is gated a
 |---|---|---|---|---|
 | `store` | `<name>.mp4` | 1920x1080 (`--width`, `--height`; `--4k`: 3840x2160), H.264 yuv420p, CRF 18 (`--crf`) | fps, size, codec, length | the master: store page, press, the trailer's source shots |
 | `steam` | `<name>_steam.mp4` | the same encode as store | as store, and 30-60 s | Steam's trailer range. A shorter list fails the gate (a warning prints first) |
-| `vertical` | `<name>_vertical.mp4`, frames in `vertical/` | 1080x1920 | as store, and `portrait: true` in its log | a second capture with the cameras reframed for a tall frame, never a crop. Its own `vertical/gates.json` |
+| `vertical` | `<name>_vertical.mp4`, frames in `vertical/` | 1080x1920 | as store, and `portrait: true` and `portrait_reframed: true` in its log | a second capture with the cameras reframed for a tall frame, never a crop. Its own `vertical/gates.json` |
 | `gif` | `<name>.gif` | 1280 px wide (720p for 16:9), 15 fps, palettegen + paletteuse | codec, width, <= 8 s | the clip starts at `--gif-start` seconds; it runs 8 s or to the end of the list |
 | `stills` | `stills/<frame>_<beat>.png` | the capture's size | one PNG per key frame, at the log's size | each beat's middle frame plus the frames it names in `stills`: store screenshots |
 
@@ -17,8 +17,10 @@ default `store`). Everything goes to `Logs/cine/<name>/`. Each output is gated a
   frame-exact at any render speed. Use 30 for store and Steam; use 60 only when the person asks for it.
 - **4K:** `--4k` captures the landscape pass at 3840x2160 (store, steam, stills); the GIF stays 720p and vertical stays
   1080x1920. It has not been run on a real game yet: check the spec rows and the capture time.
-- **Vertical of a cutscene:** a BEATS.json cutscene has no portrait framing yet. The vertical pass uses the landscape
-  rigs and the player log warns. Expect framing to fail there. The code shot lists (`CineShots.cs`) do reframe.
+- **Vertical of a cutscene:** the portrait pass reframes every beat (`CineRig.Portrait`), as `CineShots.cs` does its
+  presets: the subject at 75 % of its landscape size (an `"auto"` follow at 45 %, band 40-50 %; a set `dist` and
+  `height` pulled back by 1/0.75 along the same line), a follow nearer straight behind (side angle x 0.4) with a 0.15 s
+  aim. The log then says `portrait_reframed: true` and carries the portrait bands; `spec_vertical` fails without it.
 - **Sound:** every format is silent. `--sound` captures with the game's audio on only when the person asks; music and
   effects for a trailer come through **forge-sound**.
 - **Blender hero shots** (`--blender`): store, steam, gif and stills, at HERO.json's `resolution`; plus `keyart.png`
@@ -79,7 +81,7 @@ A logo is a PNG the person gives, or the game's title set in its font. Over a bl
 ```
 ffmpeg -y -f lavfi -i color=c=black:s=1920x1080:r=30:d=3 -loop 1 -i <logo.png> \
   -filter_complex "[1:v]format=rgba,fade=in:st=0:d=0.5:alpha=1[l];[0:v][l]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p" \
-  -c:v libx264 -r 30 -t 3 Logs/cine/<trailer>/logo.mp4
+  -c:v libx264 -pix_fmt yuv420p -r 30 -t 3 Logs/cine/<trailer>/logo.mp4
 ```
 
 Cut a piece from a capture by frames (`in` / 30 = seconds at 30 fps), re-encoded so it starts on its exact frame:
@@ -108,9 +110,15 @@ Use fades sparingly: into and out of cards, and once before the logo. Game shot 
 
 ### 5. Check and hand over
 
-- Spec: `ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,r_frame_rate:format=duration -of csv=p=0 <trailer>.mp4`
-  must read h264, 1920, 1080, 30/1, and a length of 30-60 s. The trailer has no frame log, so `cine_gates.py` cannot
-  gate it: each piece was gated before the cut.
+- Gate: `python3 Scripts/cine_gates.py --trailer Logs/cine/<trailer>/<trailer>.mp4 --hold 0-2.5 --hold 27-30 --json
+  Logs/cine/<trailer>/trailer_gates.json`, one `--hold start-end` (seconds) per title card and logo from CUT.md. It
+  fails on: not H.264 yuv420p; not 1920x1080 or 3840x2160; not 30 or 60 fps; outside 30-60 s; a black run of 0.5 s
+  or more outside the holds and the 1 s fade at each end; a frozen run of 0.5 s or more outside the holds (a stalled
+  capture, a held frame); and, only when the file has audio, integrated loudness outside -18 to -12 LUFS or a true
+  peak over -1 dBTP. It also decodes frames at 12 points across the file (each must be yuv420p at the header's size)
+  and checks every frame's time step is 1/fps, so a piece encoded differently inside a `-c copy` concat fails. A hold
+  is at most 5 s, and all holds together at most 25 % of the length; the result reports `held_s`. Each piece was
+  gated before the cut; this gates the assembly.
 - Contact sheet of the cut: one tile a second (`qa-loop.md`, the same command on the `.mp4` with
   `select='not(mod(n\,30))'`). Read it: card text readable, no black frames, cut order as in CUT.md.
 - Give the person the trailer, its contact sheet and CUT.md. Name the shots you are least sure of. Their notes become
@@ -119,8 +127,8 @@ Use fades sparingly: into and out of cards, and once before the logo. Game shot 
 ### Not automated yet
 
 - No `forge.py` command builds the trailer: the cut is CUT.md plus the ffmpeg commands above, run by hand.
-- No gate on the assembled trailer (only ffprobe by hand); no gate on card text size or readability.
+- No gate on card text size or readability (the trailer gate checks spec, length, black, frozen and loudness).
 - No music or sound design: captures are silent. A trailer with music needs the person's ask and forge-sound; mixing
   it in is not scripted.
 - No logo is made: the person gives one, or the game's title in its font stands in.
-- No vertical cut of a trailer: cutscenes have no portrait framing yet.
+- No vertical cut of a trailer is scripted: capture each sequence with `--format vertical` and cut those the same way.
