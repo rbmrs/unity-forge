@@ -3,6 +3,7 @@
     "rootNamespace": "__PROJECT__.Tracer",
     "references": [
         "__PROJECT__.Characters",
+        "__PROJECT__.Cinematics",
         "Unity.InputSystem",
         "Unity.Cinemachine",
         "Unity.TextMeshPro"
