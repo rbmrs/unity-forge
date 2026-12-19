@@ -85,7 +85,11 @@ soldier's), not in the hand: the default pack has no two-handed clips.
   ends at the hip, as a jacket does (a skirt below it failed C28 whatever its weights: on the pelvis the thighs
   swung through it, on the thighs the calves did in a squat, at the sides the arms); a belt under a coat is left out.
   The skirt code stays for a `length` of `thigh` or `knee`. A boot's foot is lofted from the heel to the toe. Collars stop at a plane under the skin the head carries.
-  An inner layer stays 3.5 cm in under a front opening, so what shows there is its own smooth region.
+  An inner layer stays 3.5 cm in under a front opening, so what shows there is its own smooth region. Gate C32
+  renders the dressed body over a key colour with back faces culled and fails a hole over about 1 cm
+  (`Logs/characters/<Name>_seethrough.png`). It fails today's outfits (#26): smoothing pulls an open edge (a hood's
+  yoke, a collar) in by a few cm along its loop, and the body and inner layers under that strip are deleted with
+  nothing over them; some hems end on deleted faces or face inward. The file is written in triangles (C32a).
 - **Bands** (belt, straps, sash, scarf, goggle strap): rays onto the outer surface around an axis, weights from the
   body faces of their own zones. **Solids** (buckles, pouches, pockets, bags, hats, helmets, goggles, a gun on the
   back): small meshes, rigid on one bone or one blend of weights.
@@ -106,7 +110,7 @@ soldier's), not in the hand: the default pack has no two-handed clips.
   socket and leaves the importer's axis conversion off.
 
 The build is cached per recipe (`<cache>/characters/ubc-dressed/<hash>/`, with `preview.png`, the Blender picture
-copied to `Logs/characters/<Name>_dress.png`), about 5 s the first time. A phone game gets the dressed body through
+copied to `Logs/characters/<Name>_dress.png`, and `seethrough.png`, gate C32's sheet), about 8 s the first time. A phone game gets the dressed body through
 `char_lite.py` (fingers merged, decimated to 80 % of the class budget).
 
 ## Modelled parts (an outfit pack: `mcof`)

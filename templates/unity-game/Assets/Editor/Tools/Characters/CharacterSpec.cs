@@ -379,6 +379,11 @@ namespace __PROJECT__.EditorTools.Characters
         public float insideShare = -1f;
         public float thickMm = -1f;
         public float pokeLayersCm = -1f;
+        /// <summary>char_dress.py's see-through render (gate C32): the largest hole in any view (pixels; -1: not run),
+        /// that view, and the holes' pixels in all 13 views.</summary>
+        public int seeThroughPx = -1;
+        public string seeThroughView = "";
+        public int seeThroughPixels = -1;
         /// <summary>What makes the hero look like itself (characters.py compares heroes by them).</summary>
         public string[] features = Array.Empty<string>();
         public string[] pokeClips = Array.Empty<string>();

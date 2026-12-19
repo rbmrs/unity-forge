@@ -1989,6 +1989,14 @@ def look_row(got):
             'lookLimit': c.get('limit', 0.7), 'lookOk': bool(c.get('ok', False))} if c else {}
 
 
+def see_row(got):
+    """The spec's record of gate C32: the largest see-through hole in any view (pixels), its view, all holes' pixels.
+    -1 when the dress step did not render it (Unity's gate then fails it as not checked)."""
+    see = got.get('see') or {}
+    return {'seeThroughPx': int(see.get('largest', -1)), 'seeThroughView': see.get('largest_view', ''),
+            'seeThroughPixels': int(see.get('pixels', -1))}
+
+
 def look_check(game, name):
     """Gate C31 from the spec's outfit record: each look score (outline, detail, relief) at least 70 % of the pack
     outfit's on the same body and pose. None when the character has no generated outfit compared."""
@@ -2116,6 +2124,11 @@ def cmd_dress(a):
         print('  ' + p['part'] + ': ' + ', '.join(f'{k} {v}' for k, v in p.items() if k not in ('part', 'order')))
     print(f'  hair: {recipe["hair"]["name"] or "none"}' + (f' + {recipe["hair"]["beard"]}' if recipe['hair']['beard'] else '')
           + f', {recipe["hair"]["color"]}; held: {recipe["weapon"]}')
+    if got.get('see') and (Path(got['folder']) / 'seethrough.png').is_file():
+        see = got['see']      # its 'sheet' names the work folder the cache was renamed from
+        shutil.copyfile(str(Path(got['folder']) / 'seethrough.png'), str(_logs(game) / f'{a.name}_seethrough.png'))
+        print(f'  see-through (gate C32): largest hole {see["largest"]} px ({see["largest_view"]}), limit {see.get("limit", 12)} px: '
+              f'{"ok" if see.get("ok", see["largest"] <= 12) else "HOLES"}; sheet {_logs(game) / (a.name + "_seethrough.png")}')
     print(f'  {got["tris_total"]} triangles, bare skin {got["skin_left"] * 100:.0f} %; picture: {out}')
     steps.table()
 
@@ -2394,7 +2407,10 @@ def cmd_add(a):
                       'pokeClips': sorted(poke.get('clips', {})), 'pokeRegions': [f'{k} {v}' for k, v in sorted(poke.get('body_cm', {}).items())],
                       'triangles': got.get('tris_total', 0)}
             outfit.update(look_row(got))
+            outfit.update(see_row(got))
             shutil.copyfile(str(Path(got['folder']) / 'preview.png'), str(_logs(game) / f'{a.name}_dress.png'))
+            if (Path(got['folder']) / 'seethrough.png').is_file():
+                shutil.copyfile(str(Path(got['folder']) / 'seethrough.png'), str(_logs(game) / f'{a.name}_seethrough.png'))
             if (Path(got['folder']) / 'compare.png').is_file():
                 shutil.copyfile(str(Path(got['folder']) / 'compare.png'), str(_logs(game) / f'{a.name}_compare.png'))
             print(f'  dressed: {got["tris_total"]} triangles, bare skin {got.get("skin_left", 0) * 100:.0f} % of the body; '

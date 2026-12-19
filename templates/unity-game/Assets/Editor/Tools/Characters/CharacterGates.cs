@@ -73,6 +73,10 @@ namespace __PROJECT__.EditorTools.Characters
         /// carry it, at most InsideShare of the layers' vertices go inside the body (creases), no layer is thinner than
         /// ThickMm at rest, and cloth comes through cloth by at most LayersCm.</summary>
         public const float PokeCm = 1.0f, FollowCm = 1.5f, InsideShare = 0.03f, ThickMm = 1.0f, LayersCm = 2.0f;
+        /// <summary>C32 ([P], measured by char_dress.py at dress time): the largest see-through hole in any of 13 views
+        /// of the dressed body at rest (8 level, 5 from above; about 2.9 mm a pixel on a 1.80 m body), in pixels: about
+        /// 1 cm across.</summary>
+        public const int SeeThroughPx = 12;
         /// <summary>C29: each finger tip of a hand that holds a prop stays within this of the grip axis (a hand 11 cm from
         /// wrist to middle knuckle; scaled with the hand), and the prop goes into the body by at most PropInsideCm.</summary>
         public const float GripReachCm = 4.5f, PropInsideCm = 2.0f;
@@ -294,7 +298,7 @@ namespace __PROJECT__.EditorTools.Characters
             var ctl = AssetDatabase.LoadAssetAtPath<AnimatorController>(spec.ControllerPath);
             if (prefab == null || ctl == null)
             {
-                foreach (var id in new[] { "C2", "C3", "C4", "C19a", "C19b", "C22", "C23", "C24", "C27", "C28", "C29", "C30" }) report.Skip(id, "-", $"no {(prefab == null ? spec.PrefabPath : spec.ControllerPath)}");
+                foreach (var id in new[] { "C2", "C3", "C4", "C19a", "C19b", "C22", "C23", "C24", "C27", "C28", "C29", "C30", "C32", "C32a" }) report.Skip(id, "-", $"no {(prefab == null ? spec.PrefabPath : spec.ControllerPath)}");
                 stepped.Clear();
                 if (ctl != null) Lint(ctl, 1f, report);
                 return;
@@ -304,6 +308,7 @@ namespace __PROJECT__.EditorTools.Characters
             phase?.Invoke("gates: import settings, budgets, receivers");
             Coverage(spec, prefab, report);
             Deformation(spec, report);
+            SeeThrough(spec, report);
             Held(spec, imported, prefab, report);
             phase?.Invoke("gates: outfit coverage, outfit deformation, held props");
             using (var body = new Body(spec, prefab, report))
@@ -611,6 +616,38 @@ namespace __PROJECT__.EditorTools.Characters
                 missing.Count > 0 ? $"not checked on {string.Join(", ", missing)} (a slot's clip changed after the dress step). Fix: characters.py add <game> --force"
                 : ok ? "char_dress.py: the whole body posed beside the outfit in every clip played"
                 : $"{string.Join("; ", bad)}. Fix: another cut (characters.py add --outfit <theme>), or the layer's weights and offset in char_dress.py");
+        }
+
+        /// <summary>C32: no camera sees through the dressed body. char_dress.py rendered it at rest over a key colour from
+        /// 8 level views and 5 from above, back faces culled as Unity draws them, and recorded the largest hole (an open
+        /// hem, an inward hem, a deleted body face under a gap). C32a (fixed): Unity discarded no polygon of the model
+        /// on import (a bent quad it finds self-intersecting leaves a hole).</summary>
+        static void SeeThrough(CharacterSpec spec, CharacterReport report)
+        {
+            var o = spec.outfit;
+            if (o == null || o.preset == "none") { report.Skip("C32", "see-through", o == null ? "no outfit record" : "no outfit"); }
+            else if (o.seeThroughPx < 0)
+                report.Gate("C32", "see-through", false, "not checked", "char_dress.py's see-through render",
+                    "the dress step did not run it (an outfit dressed before it existed). Fix: characters.py add <game> --force with Blender installed");
+            else
+                report.Gate("C32", "see-through", o.seeThroughPx <= SeeThroughPx,
+                    $"largest hole {o.seeThroughPx} px ({o.seeThroughView}), {o.seeThroughPixels} px in all 13 views",
+                    $"<= {SeeThroughPx} px in every view (about 1 cm)",
+                    (o.seeThroughPx <= SeeThroughPx ? "" : "a camera sees the background through the outfit: an open or inward hem, or a body face deleted under a gap. ")
+                    + $"Sheet (holes in magenta): Logs/characters/{spec.name}_seethrough.png");
+            // C32a: a polygon Unity discards on import is a hole in every view
+            var log = AssetImporter.GetImportLog(spec.model);
+            var dropped = new List<string>();
+            if (log != null && log.logEntries != null)
+                foreach (var e in log.logEntries)
+                {
+                    var m = e.message.Split('\n')[0];
+                    if (m.IndexOf("discarded", StringComparison.OrdinalIgnoreCase) >= 0 || m.IndexOf("self-intersecting", StringComparison.OrdinalIgnoreCase) >= 0)
+                        dropped.Add(m);
+                }
+            report.Fixed("C32a", "no polygon discarded", dropped.Count == 0, dropped.Count == 0 ? "none" : $"{dropped.Count} discarded",
+                "0 polygons Unity discards on import", dropped.Count == 0 ? $"{Path.GetFileName(spec.model)}: Unity kept every polygon"
+                : $"{string.Join(" | ", dropped.Take(3))}. Fix: write the mesh in triangles (char_dress.py does), or mend the polygon");
         }
 
         /// <summary>C29: each held prop sits on its socket (a hand, or its holster) under the right bone (fixed). Through
