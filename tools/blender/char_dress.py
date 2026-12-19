@@ -64,7 +64,7 @@ FINGERS = ('thumb', 'index', 'middle', 'ring', 'pinky')
 SLEEVE_MAX = 0.88
 BODY_GAP = 0.003    # every layer at least this far off the body at rest (C28 asks 1 mm)
 SOLIDS = ('pouch', 'buckle', 'backpack', 'satchel', 'hat', 'helmet', 'goggle', 'lens', 'cargo', 'chest', 'back', 'cap',
-          'holster', 'hair', 'Eye', 'eye')
+          'holster', 'hair', 'Eye', 'eye', 'lace')
 KEEP_UNDER = 0.022          # metres: an inner layer stays this far in under the front opening of the layer over it
 KEEP_UNDER_GARMENT = 0.04     # metres: a pack's part stays this far in under the open edges of a layer over it
 JOINTS = {'knee': ('thigh', 'calf'), 'elbow': ('upperarm', 'lowerarm'), 'hip': ('pelvis', 'thigh'),
@@ -593,6 +593,39 @@ def raster_faces(face_uvs, size):
     return out
 
 
+def raster_bary(face_uvs, face_verts, size):
+    """As raster_faces, and per texel the three vertices of the triangle (a fan of the face) it lies in and its
+    barycentric weights: any per-vertex value (a position, a normal) can be read at each texel."""
+    fid = np.full((size, size), -1, np.int32)
+    vid = np.zeros((size, size, 3), np.int64)
+    lam = np.zeros((size, size, 3), np.float32)
+    for fi, (uv, fv) in enumerate(zip(face_uvs, face_verts)):
+        P = np.asarray(uv) * size - 0.5
+        for k in range(1, len(P) - 1):
+            tri = np.array([P[0], P[k], P[k + 1]])
+            x0, y0 = np.floor(tri.min(0)).astype(int)
+            x1, y1 = np.ceil(tri.max(0)).astype(int)
+            x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, size - 1), min(y1, size - 1)
+            if x1 < x0 or y1 < y0:
+                continue
+            xs, ys = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
+            px, py = xs.ravel(), ys.ravel()
+            (ax, ay), (bx, by), (cx, cy) = tri
+            d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+            if abs(d) < 1e-12:
+                continue
+            l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / d
+            l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / d
+            l3 = 1 - l1 - l2
+            m = (l1 >= -0.02) & (l2 >= -0.02) & (l3 >= -0.02)
+            L = np.clip(np.stack([l1, l2, l3], 1)[m], 0, None)
+            L /= np.maximum(L.sum(1, keepdims=True), 1e-9)
+            fid[py[m], px[m]] = fi
+            vid[py[m], px[m]] = (fv[0], fv[k], fv[k + 1])
+            lam[py[m], px[m]] = L
+    return fid, vid, lam
+
+
 def dilate(img, filled, steps):
     """Spreads filled texels into empty neighbours, steps times (UV seams stay clean when mipmapped)."""
     img, filled = img.copy(), filled.copy()
@@ -795,7 +828,7 @@ class Dresser:
         order = len(self.shells) if order is None else order
         s = {'name': name, 'order': order, 'piece': piece, 'occludes': occludes, 'colour': colour, 'trim': trim,
              'pattern': pattern, 'kind': kind, 'metal': metal, 'smooth': smoothness, 'faces': set(int(x) for x in bfs),
-             'camo': camo}
+             'camo': camo, 'cuts': list(cuts)}
         self.shells.append(s)
         return s
 
@@ -1293,6 +1326,8 @@ def build_parts(d, recipe):
                 d.shell('greaves', zone == 'leg', 0.022, smooth=16, gap=0.016, tape=0.008, cuts=[
                     ('a', lambda q: q['z'] - (L['ankle'] + 0.12)), ('b', lambda q: (L['knee'] + 0.06) - q['z']),
                     ('c', lambda q: q['front'] + 0.02)], **dict(pc, stiff=False))
+        for s_ in d.shells:       # the part's recipe, for its painted detail (pockets, a zip, panels)
+            s_.setdefault('spec', p)
         if kind not in ('belt', 'bag', 'scarf', 'hat', 'goggles', 'back'):
             d.parts.append(kind)
     # bands and solids after the shells: they sit on the outermost surface
@@ -1415,8 +1450,30 @@ def foot_loft(d, s, p):
         rows[:, 0] *= 0.55 + 0.45 * np.sqrt(np.clip(np.minimum(t, 1 - t) / 0.18, 0, 1))
         rows[:, 2] *= 0.6 + 0.4 * np.sqrt(np.clip((1 - t) / 0.2, 0, 1))
         M = 18
-        for name, rr, col_k in (('boot_foot', rows, None), ('sole', rows * [1.06, 1.0, 0.0] + [0.002, 0, 0.016], 'sole')):
+        sneaker = p.get('kind') == 'plastic'      # a trainer: a deeper sole in a colour apart from the upper, laces
+        sole_h = 0.026 if sneaker else 0.016
+        for name, rr, col_k in (('boot_foot', rows, None), ('sole', rows * [1.06, 1.0, 0.0] + [0.002, 0, sole_h], 'sole')):
             loft(d, side, name, foot, ax, lat_ax, stations, rr, M, p, col_k)
+        if p.get('height', 'mid') in ('ankle', 'mid') and p.get('kind') in ('plastic', 'leather'):
+            # laces across the instep: bars lying on the top of the foot, 3 to 5 of them, following its slope
+            light = sum(rgb(p.get('color', '#1e1e1c')) * LUMA) > 0.45
+            lace = '#2a2826' if light else '#ece8e0'
+            n_l = 4 if sneaker else 5
+            for j in range(n_l):
+                st = lo + (hi - lo) * (0.42 + 0.22 * j / (n_l - 1))
+                hz = np.interp(st, stations, rows[:, 2])
+                slope = (np.interp(st + 0.01, stations, rows[:, 2]) - np.interp(st - 0.01, stations, rows[:, 2])) / 0.02
+                c = np.interp(st, stations, rows[:, 1])
+                w = np.interp(st, stations, rows[:, 0])
+                o = foot + ax * st + lat_ax * c
+                o[2] = b.ground + hz + 0.0025
+                y = ax + b.up * slope
+                y /= np.linalg.norm(y)
+                zz = np.cross(lat_ax, y)
+                if zz @ b.up < 0:
+                    zz = -zz
+                d.solid(f'lace_{side}{j}', box(min(0.6 * w, 0.03), 0.006, 0.004, 0.001),
+                        frame_matrix(o - zz * 0.001, lat_ax, y, zz), lace, 'cloth', bone=f'foot_{side}')
     s['drop_zone'] = (('foot', 'leg'), L['ankle'] + 0.025)
 
 
@@ -1455,7 +1512,9 @@ def loft(d, side, name, foot, ax, lat_ax, stations, rows, M, p, col_k):
         axis_pt[2] = mid[2] - (mid - axis_pt) @ b.up * 0 + rows[0][2] / 2
         if nn @ (mid - axis_pt) < 0:
             faces = [tuple(reversed(f)) for f in faces]
-        colour = p.get('sole', '#141210') if col_k else p.get('color', '#1e1e1c')
+        light = sum(rgb(p.get('color', '#1e1e1c')) * LUMA) > 0.45
+        sole = ('#2e2a26' if light else '#e6e2da') if p.get('kind') == 'plastic' else '#141210'
+        colour = p.get('sole', sole) if col_k else p.get('color', '#1e1e1c')
         cell = d.atlas.cell(colour, p.get('kind', 'leather'), p.get('metal', 0.0), 0.2 if col_k else p.get('smooth', 0.4))
         uvs = d.atlas.project(V, faces, cell)
         W = d.wt.at(V, ('foot', 'leg'))
@@ -1887,6 +1946,231 @@ class EyeWindow:
         return tex[iy][:, ix]
 
 
+# ---------------------------------------------------------------------------------------------------------- cloth detail
+FLAT_FAMILIES = ('toon/cel', 'anime', 'graphic/flat', 'craft/material', 'retro-hardware')
+LUMA = np.array([0.2126, 0.7152, 0.0722])
+
+
+def _band(v, a, w, soft=0.0012):
+    """1 where a <= v < a + w, soft over one texel (about 1.7 mm on the body): a colour edge with no stair."""
+    return smoothstep(a - soft, a + soft, v) * (1 - smoothstep(a + w - soft, a + w + soft, v))
+
+
+def _apart(c):
+    """A colour (as the atlas stores it, sRGB) that reads apart from c: darker under a light colour, lighter over a
+    dark one."""
+    return c * 0.42 if float(c @ LUMA) > 0.45 else 1 - (1 - c) * 0.35
+
+
+def cloth_detail(d, s, tex, sel, C, flat, k):
+    """The painted detail of one layer (#18 step 4), at its texels (sel): ribbed bands at its edges in the trim colour,
+    seams and top-stitching, pockets, a zip or a placket, a print or colour-blocked panels (street and casual), and the
+    height for the normal map: the fabric's grain (twill, knit, leather) and folds where the cloth bunches (elbows, the
+    backs of the knees, a hem stacked on the shoe, a loose hem). Positions come from the body point under each texel
+    (height, lateral, ahead of the spine, the arm parameter), so a pocket sits where it would on the garment. flat: a
+    toon, flat or retro style: less grain, the same shapes. Returns the colours and the height."""
+    b, L = d.b, d.b.L
+    name, kind, spec = s['name'], s['kind'], s.get('spec') or {}
+    theme = d.r.get('theme', '')
+    q = {key: (v[sel] if isinstance(v, np.ndarray) and len(v) == len(sel) else v) for key, v in tex['q'].items()}
+    P, N, zone = tex['P'][sel], tex['N'][sel], tex['zone'][sel]
+    iy, ix = tex['iy'][sel].astype(float), tex['ix'][sel].astype(float)
+    z, lat, front = q['z'], q['lat'], q['front']
+    alat = np.abs(lat)
+    n = len(z)
+    h = np.zeros(n)
+    C = C.copy()
+    if kind not in ('cloth', 'leather') or not n:
+        return C, h
+    rng = np.random.default_rng((int(d.r.get('seed', 0)) + 7919 * (k + 1) + sum(map(ord, name))) & 0xffffffff)
+    street = theme in ('street', 'casual')
+    base = srgb_to_linear(rgb(s['colour']))
+    trim = srgb_to_linear(rgb(s['trim'])) if s.get('trim') else srgb_to_linear(rgb(s['colour'])) * 0.62     # the tape's
+    other = _apart(base)
+    dark = base * 0.35
+    thread = np.clip(base * 1.6 + 0.12, 0, 1) if float(base @ LUMA) < 0.45 else base * 0.5
+    armlen = float(np.mean([np.linalg.norm(b.arm_axis[x][1] - b.arm_axis[x][0]) for x in 'lr']))
+    scale = {'sleeve': armlen, 'cuff': armlen, 'side': armlen, 'a': armlen, 'b': armlen, 'face': 0.09}
+    dist = {c: fn(q) * scale.get(c, 1.0) for c, fn in s.get('cuts', [])}
+    wob = np.sin(31 * P[:, 0] + 17 * P[:, 2]) * np.sin(23 * P[:, 1] - 29 * P[:, 2])     # a smooth 3D wobble
+
+    def paint_(mask, colour):
+        nonlocal C
+        C = C * (1 - mask[:, None]) + np.asarray(colour) * mask[:, None]
+
+    def seam(v, at, groove=0.7, stitch=True):
+        """A seam along v == at: a groove, and a row of top-stitching 4 mm to one side."""
+        nonlocal h
+        h -= groove * _band(v, at - 0.0012, 0.0024)
+        if stitch:
+            st = _band(v, at + 0.0035, 0.0012, 0.0006)
+            h += 0.35 * st
+            paint_(st * (0.55 if flat else 0.8), thread)
+
+    # the fabric: twill on trousers, jackets and coats; a knit on shirts and hoods; pebbled leather
+    if kind == 'leather':
+        h += 0.25 * np.sin(2 * math.pi * (ix * 0.9 + iy * 0.35) / 9 + 2.5 * wob) * np.sin(2 * math.pi * (iy - ix * 0.3) / 11)
+    elif name in ('trousers', 'jacket', 'coat', 'vest'):
+        h += (0.16 if flat else 0.3) * np.sin(2 * math.pi * (ix + iy) / 6.0)
+    else:
+        h += (0.1 if flat else 0.18) * np.sin(2 * math.pi * ix / 5.0) * (0.6 + 0.4 * np.sin(2 * math.pi * iy / 9.0))
+    # folds where cloth bunches
+    t = q['t']
+    arm = zone == 'arm'
+    leg = zone == 'leg'
+    fold = np.zeros(n)
+    fold += arm * np.exp(-((t - 0.5) / 0.09) ** 2) * np.sin(2 * math.pi * t * armlen / 0.03 + 3 * wob + 8 * front)
+    fold += leg * np.exp(-((z - L['knee']) / 0.07) ** 2) * (1 + 0.6 * (front < 0)) * \
+        np.sin(2 * math.pi * z / 0.028 + 2.5 * wob + 12 * lat)
+    if name == 'trousers':
+        crotch = (front > 0) * np.exp(-((z - (L['hip'] - 0.05)) / 0.06) ** 2) * (alat < 0.13)
+        fold += 0.8 * crotch * np.sin(2 * math.pi * (z + 0.9 * alat) / 0.04 + wob)
+        if 'hem' in dist:
+            fold += (0.6 + spec.get('baggy', 0.3)) * np.exp(-(dist['hem'] / 0.08) ** 2) * np.sin(2 * math.pi * z / 0.03 + 3 * wob)
+    if 'hem' in dist and (name == 'jacket' or (name in ('shirt', 'hood') and not spec.get('tucked', True))):
+        fold += 0.7 * np.exp(-((dist['hem'] - 0.06) / 0.05) ** 2) * np.sin(2 * math.pi * z / 0.035 + 25 * lat + 2 * wob)
+    h += (1.3 if flat else 1.0) * fold
+    track = name == 'trousers' and street and rng.random() < 0.45     # track pants: striped, ribbed cuffs
+    # ribbed bands and turned hems at the open edges, wider than the tape over the edge, in the tape's colour
+    bands = {'shirt': {'collar': 0.02, 'sleeve': 0.03, 'hem': 0.0 if spec.get('tucked', True) else 0.03, 'vneck': 0.02},
+             'trousers': {'hem': 0.04, 'top': 0.04},
+             'jacket': {'hem': 0.055, 'sleeve': 0.06, 'collar': 0.04},
+             'coat': {'sleeve': 0.05, 'collar': 0.04},
+             'vest': {'hem': 0.025, 'armhole': 0.02},
+             'hood': {'face': 0.035},
+             'boots': {'top': 0.035},
+             'gloves': {'cuff': 0.03}}.get(name, {})
+    D2 = np.full((int(tex['iy'].max()) + 2, int(tex['ix'].max()) + 2), np.nan)
+    for c, bw in bands.items():
+        if c not in dist or bw <= 0:
+            continue
+        v = dist[c]
+        m = _band(v, -0.01, bw + 0.01)
+        if not m.any():
+            continue
+        # ribs across the edge: a coordinate along the edge, from the direction the distance grows in the atlas
+        D2[:] = np.nan
+        D2[iy.astype(int), ix.astype(int)] = v
+        gy, gx = np.gradient(D2)
+        gy = np.nan_to_num(gy[iy.astype(int), ix.astype(int)])
+        gx = np.nan_to_num(gx[iy.astype(int), ix.astype(int)])
+        gn = np.maximum(np.hypot(gx, gy), 1e-9)
+        along = (ix * -gy + iy * gx) / gn
+        rib = name in ('shirt', 'jacket', 'hood', 'gloves') or (track and c == 'hem')
+        # a street jacket's ribbing stands apart from its body, as on a bomber or a track top
+        paint_(m * (1.0 if name != 'shirt' else 0.0), other if street and name == 'jacket' else trim)
+        h += m * (0.45 * np.sin(2 * math.pi * along / 5.0) if rib else 0.0)
+        seam(v, bw, 0.8)
+    # part by part
+    if name == 'shirt' and street and not spec.get('tucked', True) and rng.random() < 0.8:
+        # a print on the chest of a tee
+        zc = L['chest'] - 0.01
+        r = np.hypot(lat, z - zc)
+        dz = z - zc
+        on = front > 0.01
+        design = rng.choice(['ring', 'stripes', 'block'])
+        if design == 'ring':
+            m = (_band(r, 0.032, 0.016) + (1 - smoothstep(0.012, 0.0145, r))) * on
+        elif design == 'stripes':
+            m = sum(_band(dz, a, 0.013) for a in (-0.04, -0.012, 0.016)) * (1 - smoothstep(0.07, 0.072, alat)) * on
+        else:
+            box_ = (1 - smoothstep(0.065, 0.067, alat)) * (1 - smoothstep(0.042, 0.044, np.abs(dz)))
+            hole = (1 - smoothstep(0.045, 0.047, alat)) * (1 - smoothstep(0.022, 0.024, np.abs(dz)))
+            m = np.clip(box_ - hole, 0, 1) * on
+        paint_(np.clip(m, 0, 1), other)
+    elif name == 'shirt' and spec.get('tucked', True):
+        # a placket and buttons down the front, a pocket on the left breast
+        on = front > 0.01
+        top = L['neck'] - 0.01
+        seam(alat, 0.014, 0.5, stitch=False)
+        zb = (top - 0.035 - z) % 0.075 - 0.0375
+        btn = (1 - smoothstep(0.005, 0.0062, np.hypot(lat, zb))) * on * (z < top - 0.02) * (z > L['waist'])
+        paint_(btn, _apart(base))
+        h += 0.6 * btn
+        edge = np.minimum.reduce([-lat - 0.04, 0.115 + lat, z - (L['chest'] - 0.03), (L['chest'] + 0.05) - z])
+        h += 0.25 * on * (edge > 0)
+        seam(np.where(on, edge, -1.0), 0.0, 0.5)
+    if name == 'trousers':
+        top = L['waist'] + 0.025
+        sgn = np.sign(lat)
+        # the angle round each leg, from its outer side
+        ang = np.zeros(n)
+        for sd, sg in (('l', -1), ('r', 1)):
+            a0, a1 = b.head(f'thigh_{sd}'), b.head(f'foot_{sd}')
+            ax = (a1 - a0) / np.linalg.norm(a1 - a0)
+            r_ = P - a0 - np.outer((P - a0) @ ax, ax)
+            r_ /= np.maximum(np.linalg.norm(r_, axis=1, keepdims=True), 1e-9)
+            mm = sgn == sg
+            ang[mm] = np.arctan2(r_[mm] @ b.fwd, r_[mm] @ (b.right * sg))
+        legs = (z < L['hip'] + 0.06)
+        if track:      # two stripes down the outer leg
+            for a_ in (0.07, -0.21):
+                paint_(_band(ang, a_, 0.14, 0.012) * legs, other)
+        else:          # jeans: side seam, front pockets, a fly, back patch pockets, fade on the thighs
+            seam(np.abs(ang) * 0.07, 0.0, 0.7, stitch=False)
+            fade = (front > 0) * np.exp(-((z - (L['knee'] + L['hip']) / 2) / 0.12) ** 2) * np.exp(-((ang - math.pi / 2) / 0.6) ** 2)
+            C *= (1 + 0.3 * fade)[:, None]
+            r = np.hypot(alat - 0.165, z - top)
+            fr = (front > 0.0) * (alat < 0.17)
+            paint_(_band(r, 0.07, 0.004) * fr, dark)
+            h -= 0.9 * _band(r, 0.07, 0.004) * fr
+            st = _band(r, 0.077, 0.0015, 0.0006) * fr
+            paint_(st, thread)
+            fly = (front > 0) * (z > L['hip'] - 0.03) * (z < top)
+            paint_(_band(lat + 0.032, 0, 0.0015, 0.0006) * fly, thread)
+            h -= 0.5 * _band(lat, -0.002, 0.004) * fly
+            back = front < -0.02
+            zp0, zp1 = L['hip'] - 0.06, L['hip'] + 0.06
+            inside = back * (alat > 0.04) * (alat < 0.135) * (z > zp0) * (z < zp1)
+            edge = np.minimum.reduce([alat - 0.04, 0.135 - alat, z - zp0, zp1 - z])
+            rim = back * _band(edge, 0.0, 0.0035)
+            C[inside > 0] *= 0.9
+            paint_(rim, dark)
+            paint_(back * _band(edge, 0.0055, 0.0015, 0.0006), thread)
+            h += 0.3 * inside - 0.6 * rim
+    if name in ('jacket', 'coat'):
+        top = L['chest'] + 0.11
+        torso = np.isin(zone, ('chest', 'torso', 'hips', 'neck'))
+        if 'open' in dist:       # a zip just inside each edge of the opening
+            lap = (0.012 + 0.038 * smoothstep(L['chest'] - 0.02, top, z)) if spec.get('collar', True) and name != 'vest' else 0.012
+            zp = _band(dist['open'] - lap, 0.0, 0.009) * (z < top + 0.06)
+            paint_(zp, dark)
+            teeth = _band(dist['open'] - lap, 0.0, 0.004) * (z < top + 0.06)
+            paint_(teeth, np.array([0.55, 0.55, 0.55]))
+            h += teeth * 0.7 * np.sin(2 * math.pi * z / 0.006)
+        elif name == 'jacket':   # closed: a zip down the centre front
+            on = (front > 0.02) * (z < L['neck'] + 0.03)
+            paint_(_band(alat, 0.0, 0.009) * on, dark)
+            paint_(_band(alat, 0.0, 0.0035) * on, np.array([0.55, 0.55, 0.55]))
+            h += 0.7 * _band(alat, 0.0, 0.0035) * on * np.sin(2 * math.pi * z / 0.006)
+        # welt pockets at the hips, slanted
+        for sg in (-1, 1):
+            u = (lat * sg - 0.105) * math.cos(0.5) + (z - (L['hip'] + 0.075)) * math.sin(0.5)
+            v = -(lat * sg - 0.105) * math.sin(0.5) + (z - (L['hip'] + 0.075)) * math.cos(0.5)
+            m = (front > 0.0) * (1 - smoothstep(0.06, 0.062, np.abs(u))) * _band(v, -0.006, 0.012)
+            paint_(m, dark)
+            h -= 0.8 * m
+            paint_((front > 0.0) * (1 - smoothstep(0.06, 0.062, np.abs(u))) * _band(v, 0.009, 0.0015, 0.0006), thread)
+        if street and name == 'jacket':
+            # colour-blocked panels: a yoke over the shoulders, front and back, and the tops of the sleeves
+            yz = L['chest'] + 0.075 + 0.05 * (alat / 0.2) ** 2
+            yoke = np.maximum(torso * smoothstep(yz - 0.0012, yz + 0.0012, z), arm * (1 - smoothstep(0.3, 0.3 + 0.0024 / armlen, t)))
+            paint_(yoke, other)
+            seam(np.where(torso, z - yz, -1.0), 0.0, 0.7)
+            # and a band under the yoke, round the chest and the back, in the yoke's colour
+            paint_(torso * _band(z - yz, -0.032, 0.013), other)
+            seam(np.where(arm, (t - 0.3) * armlen, -1.0), 0.0, 0.7)
+    if name == 'vest' or (name == 'coat' and 'open' in dist):
+        if 'open' in dist:
+            zb = (z % 0.07) - 0.035
+            btn = (1 - smoothstep(0.0048, 0.006, np.hypot(dist['open'] - 0.024, zb))) * (front > 0) * (z < L['chest'] + 0.08)
+            paint_(btn, _apart(base))
+            h += 0.6 * btn
+    if name == 'hood':
+        h += 0.3 * np.sin(2 * math.pi * z / 0.05 + 3 * wob) * (z > L['neck'])
+    return np.clip(C, 0, 1), h
+
+
 # ---------------------------------------------------------------------------------------------------------- painting
 def paint(d, atlas, hair_tex, hair_colour, eye_tex, eye_win, size):
     b = d.b
@@ -1894,14 +2178,23 @@ def paint(d, atlas, hair_tex, hair_colour, eye_tex, eye_win, size):
     MS = np.zeros((size, size, 4), np.float32)
     half = size // 2
     rng = np.random.default_rng(d.r.get('seed', 0))
-    # bottom-left: the clothes, in the body's UV layout; the outermost layer on each body face paints it
-    owner = {}
-    for s in sorted(d.shells, key=lambda s: s['order']):
+    # bottom-left: the clothes, in the body's UV layout. Each layer paints the texels its own faces cover, inner layers
+    # first: a face cut by a layer's edge is painted up to the cut, so a colour edge follows the smooth cut line, not
+    # the stair of the body's faces (#18)
+    fmap, vid, lam = raster_bary(b.face_uv, b.faces, half)
+    valid = fmap >= 0
+    iy, ix = np.nonzero(valid)
+    Pt = (b.V[vid[iy, ix]] * lam[iy, ix][..., None]).sum(1)
+    Nt = (b.N[vid[iy, ix]] * lam[iy, ix][..., None]).sum(1)
+    Nt /= np.maximum(np.linalg.norm(Nt, axis=1, keepdims=True), 1e-9)
+    tex = {'P': Pt, 'N': Nt, 'q': b.params(Pt), 'zone': b.fzone[fmap[iy, ix]], 'iy': iy, 'ix': ix}
+    shells = sorted(d.shells, key=lambda s: s['order'])
+    own = np.full((half, half), -1, np.int32)
+    for k, s in enumerate(shells):
         p = s['piece']
-        for fi, bf, tr in zip(range(len(p.faces)), p.body_face, p.trim):
-            if bf >= 0 and p.alive[fi]:
-                owner[bf] = (s, tr)
-    fmap = raster_faces([uv for uv in b.face_uv], half)
+        sel = [i for i, (bf, al) in enumerate(zip(p.body_face, p.alive)) if bf >= 0 and al]
+        if sel:
+            own[(raster_faces([p.uvs[i] * 2.0 for i in sel], half) >= 0) & valid] = k
     filled = np.zeros((half, half), bool)
     sub = np.zeros((half, half, 3), np.float32)
     subms = np.zeros((half, half, 4), np.float32)
@@ -1909,25 +2202,14 @@ def paint(d, atlas, hair_tex, hair_colour, eye_tex, eye_win, size):
     mottle = noise2((half, half), 40, rng) - 0.5
     camo1 = noise2((half, half), 28, rng)
     camo2 = noise2((half, half), 18, rng)
-    valid = fmap >= 0
-    fid = np.where(valid, fmap, 0)
     H = np.zeros((size, size), np.float32)
     hsub = np.zeros((half, half), np.float32)
-    ys = np.arange(half)[:, None] / half
-    folds = np.sin(2 * math.pi * (ys * 14 + 1.6 * noise2((half, half), 40, rng)))
-    weave = noise2((half, half), 1.2, rng) - 0.5
-    for s in d.shells:
-        base = srgb_to_linear(rgb(s['colour']))
-        tr = srgb_to_linear(rgb(s['trim'])) if s.get('trim') else base * 0.72
-        own = np.zeros(b.F, bool)
-        trim = np.zeros(b.F, bool)
-        for bf, (o, t) in owner.items():
-            if o is s:
-                own[bf] = True
-                trim[bf] = t
-        m = valid & own[fid]
+    flat_style = d.r.get('family', '') in FLAT_FAMILIES
+    for k, s in enumerate(shells):
+        m = own == k
         if not m.any():
             continue
+        base = srgb_to_linear(rgb(s['colour']))
         col = np.broadcast_to(base, (half, half, 3)).copy()
         if s['pattern'] == 'camo':
             cc = s.get('camo') or []
@@ -1935,14 +2217,13 @@ def paint(d, atlas, hair_tex, hair_colour, eye_tex, eye_win, size):
             c3 = srgb_to_linear(rgb(cc[1])) if len(cc) > 1 else base * 1.25
             col = np.where((camo1 > 0.58)[..., None], c2, col)
             col = np.where((camo2 > 0.62)[..., None], c3, col)
-        amp = {'cloth': 0.10, 'leather': 0.16, 'metal': 0.06}.get(s['kind'], 0.1)
+        amp = {'cloth': 0.10, 'leather': 0.16, 'metal': 0.06}.get(s['kind'], 0.1) * (0.5 if flat_style else 1.0)
         col = col * (1 + amp * grain[..., None] * 0.6 + amp * mottle[..., None])
-        tm = m & trim[fid]
-        col = np.where(tm[..., None], tr * (1 + 0.05 * grain[..., None]), col)
-        sub[m] = col[m]
+        sel = m[iy, ix]
+        C, h = cloth_detail(d, s, tex, sel, col[iy[sel], ix[sel]], flat_style, k)
+        sub[iy[sel], ix[sel]] = C
+        hsub[iy[sel], ix[sel]] = h + 0.4 * mottle[iy[sel], ix[sel]]
         subms[m] = [s['metal'], 0, 0, gloss(s['kind'], s['smooth'])]
-        fa = {'cloth': 1.0, 'leather': 0.35}.get(s['kind'], 0.1)
-        hsub[m] = (folds * 0.3 * fa + weave * 0.2 * fa + mottle * 0.4)[m]
         filled |= m
     # seams: the edges of the body's UV islands are where cloth panels meet; a groove along each
     inner = filled.copy()

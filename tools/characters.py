@@ -828,7 +828,7 @@ def contrast(P, luma):
         if name in by and skinlike(by[name].get('color', '#000000')):
             by[name]['color'] = shade(by[name]['color'], 1.7 if name == 'shirt' else 0.45)
     pairs = [('shirt', 'vest'), ('shirt', 'jacket'), ('shirt', 'coat'), ('vest', 'coat'), ('vest', 'jacket'),
-             ('trousers', 'coat'), ('trousers', 'boots'), ('trousers', 'shirt')]
+             ('trousers', 'coat'), ('trousers', 'jacket'), ('trousers', 'boots'), ('trousers', 'shirt')]
     for under, over in pairs:
         if under in by and over in by and 'color' in by[under] and 'color' in by[over]:
             a, b = by[under]['color'], by[over]['color']
