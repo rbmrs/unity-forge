@@ -88,7 +88,7 @@ namespace __PROJECT__.EditorTools.Decals
             var fights = ZFights(tris, out var undersides);
             foreach (var f in fights.Take(6)) fails.Add($"zfight {f}");
             row["zfight_pairs"] = fights.Count;
-            row["zfight_undersides"] = undersides.Count;
+            row["zfight_warnings"] = undersides.Count;
             var dir = Path.Combine(ForgeLog.ProjectRoot, "Logs", "decal-check");
             Directory.CreateDirectory(dir);
             File.WriteAllLines(Path.Combine(dir, Path.GetFileNameWithoutExtension(path) + "-zfight.txt"),
