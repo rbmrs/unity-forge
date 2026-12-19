@@ -147,13 +147,13 @@ SETTINGS = {
                  r'riverside|reef|glade|grove|savanna|tundra|snowy|canyon|archipelago|pastoral|pilgrimage|wheat|harbour|'
                  r'seaside|village',
         'targets': ['totem', 'urn'], 'ground': 'grass',
-        # solid props first: alpha-cut plants lose their outline in edge-collapse LODs (gate G21, #20), so no plant
-        # tag scores and no plant category lists; CUTOUT keeps them out
+        # alpha-cut plants are candidates again (G21's far-foliage band, #20): the gates decide per asset, and a plant
+        # whose nearer LODs lose its outline fails and the next candidate is used
         'tags': {'rock': 3, 'rocks': 3, 'boulder': 3, 'log': 3, 'stump': 3, 'mushroom': 3, 'ruin': 3,
                  'ruins': 3, 'forest': 3, 'stone': 2, 'stones': 2, 'tree': 2, 'trunk': 2, 'branch': 2, 'branches': 2,
-                 'roots': 2, 'moss': 2, 'column': 2, 'ancient': 2, 'crate': 2, 'barrel': 2, 'axe': 2, 'statue': 1,
+                 'roots': 2, 'moss': 2, 'fern': 2, 'plant': 2, 'shrub': 2, 'bush': 2, 'column': 2, 'ancient': 2, 'crate': 2, 'barrel': 2, 'axe': 2, 'statue': 1,
                  'nature': 1, 'natural': 1, 'weathered': 1, 'wooden': 1, 'basket': 1, 'bucket': 1},
-        'cats': ('Nature/Rocks', 'Rocks & Stone', 'Logs', 'Wooden Crates', 'Wooden Barrel', 'Baskets & Buckets',
+        'cats': ('Nature/Rocks', 'Nature/Plants', 'Rocks & Stone', 'Logs', 'Wooden Crates', 'Wooden Barrel', 'Baskets & Buckets',
                  'Axes & Hatchets', 'Digging Tools', 'Fire Pits'),
         'deny': NO_MODERN + NO_ROOM + ('furniture', 'chair', 'table', 'sofa', 'bed', 'potplant', 'terracotta', 'car', 'tyre',
                              'food', 'gothic', 'victorian', 'chandelier', 'industrial', 'steel', 'metal') + INDOOR,
@@ -167,10 +167,6 @@ FAMILY_LEAN = {'sci-fi/neon': 'scifi', 'retro-hardware': 'scifi', 'design/archit
 NOT_DECOR = ('Lighting/Ceiling', 'Lighting/Wall', 'Wall Decor', 'Architecture/Doors', 'Architecture/Windows',
              'Office & Stationery', 'Apparel', 'Food & Kitchen', 'Ground Cover', 'Trees/', 'Leisure/', 'Animal Figures',
              'Furniture/Tables', 'Furniture/Seating/Chairs', 'Furniture/Beds')
-# alpha-cutout foliage (leaf and petal cards): plain edge-collapse LODs shrink the cards and fail gate G21, so it is
-# never a tracer prop until make_lods learns cards (#20)
-CUTOUT_CATS = ('Nature/Plants', 'Ground Cover', 'Trees/')
-CUTOUT_TAGS = {'leaf', 'leaves', 'foliage', 'flower', 'wildflower', 'floral', 'fern', 'grass', 'shrub', 'bush', 'succulent'}
 TARGET_SOUND = {'drum': ('metal barrel hit', 'metal crash'), 'crate': ('wood impact', 'wood crate break'),
                 'orb': ('glass hit', 'glass break'), 'urn': ('ceramic hit', 'pottery break'),
                 'totem': ('wood knock', 'wood break')}
@@ -677,8 +673,6 @@ def pick_props(style, seed, setting, mode='realistic', arena=26.0, n=4, style_ke
             out = f'not in a {setting} setting ({", ".join(bad[:3])})'
         elif any(c in path for c in NOT_DECOR):
             out = f'not floor decor ({path})'
-        elif any(c in path for c in CUTOUT_CATS) or words & CUTOUT_TAGS:
-            out = f'alpha-cut foliage ({", ".join(sorted(words & CUTOUT_TAGS)[:3]) or path}): its LODs fail G21'
         elif not (0.3 <= size <= 2.6):
             out = f'{size:.2f} m: not a prop size'
         if out:

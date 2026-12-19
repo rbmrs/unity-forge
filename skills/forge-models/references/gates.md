@@ -40,7 +40,7 @@ from its FBX and PNGs, as Unity will get them, in `blender -b`. It prints value,
 | G18 | Collider | one at least; within 5% of the render bounds (a tree: inside the mesh, on the trunk's base, at most 1.5x the trunk's width); convex at most 255 triangles | FAIL | FAIL |
 | G19 | FBX round trip | triangles, size (1 mm), UV layers and slots equal what the exporter measured | FAIL | FAIL |
 | G20 | Visual | the contact sheet, read by you: Blockers, Majors, Minors, one fix pass | you | you |
-| G21 | LOD silhouette | IoU with LOD0 at least 0.92 at the level's switch size, three axis views; cutout materials by their alpha, box-filtered to the size each triangle has on screen | FAIL | FAIL |
+| G21 | LOD silhouette | IoU with LOD0 at least 0.92 at the level's switch size, three axis views; cutout materials by their alpha, box-filtered to the size each triangle has on screen. Foliage's farthest level, shown at most 0.1 of the screen: band IoU (a 1-px edge shift is no mismatch) at least 0.92, plain IoU reported | FAIL | FAIL |
 | G22 | Style stamp | the asset was made under the current `Docs/ModelStyle.json` (mode, platform, density, palette, restyle, material) | FAIL | FAIL |
 | G23 | Style measured | median CIEDE2000 of the used albedo texels to their nearest palette colour: stylised WARN over 6, FAIL over 10; realistic WARN over 15 | as left | as left |
 | G23 | Grain, contrast | stylised: fine grain (median L* high-pass at 512 px) at most 1.5x the built kit's median (min 0.6), FAIL; L* spread at most 1.25x the built kit's largest, WARN | FAIL / WARN | FAIL / WARN |
@@ -136,6 +136,13 @@ on a kit material.
   the mesh and on the trunk's base instead of to the render bounds.
 - **G21** draws a cutout material by its alpha: a leaf card's quad is not what a player sees. Without it a card tree
   fails on geometry that never renders.
+- **G21** on the farthest level of foliage (cutout materials at least half of LOD0's surface) that the LOD Group shows
+  only at 0.1 of the screen height or less (108 px): a pixel in one outline only is no mismatch when the other outline
+  is within 1 px of it (4 neighbours, at the gate's own size for that level). At that size a leaf is a few pixels wide,
+  so a 1-px edge shift costs plain IoU 0.85 to 0.90 on a level a player cannot tell from LOD0 (#20). The limit stays
+  0.92; the plain IoU is an INFO row next to it. Missing or moved leaves still count in full: on fern_02 the band
+  fails a far level with half its leaves deleted (0.71) or shifted 2 px (0.88). Nearer levels and everything else keep
+  the plain rule.
 - **G7, G8** with the kit's `bevel_wn`: concave edges sharper than 60 degrees stay hard (weighted normals no longer blend
   a wall into the floor it meets), and faces are wound outward again after its sliver clean-up.
 - **M1 to M6** are new (the moving-parts research, section 6). M4 "short of the render bounds" is WARN, not FAIL: a

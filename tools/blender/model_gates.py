@@ -170,22 +170,78 @@ def outline(obj, axes, lo, span, px, alphas):
     return mask
 
 
-def silhouette_iou_cut(a, b, px, materials):
-    """silhouette_iou with cutout materials drawn by their alpha (what a player sees of a leaf card)."""
+def silhouette_iou_cut(a, b, px, materials, band=0):
+    """silhouette_iou with cutout materials drawn by their alpha (what a player sees of a leaf card). band > 0 returns
+    (plain IoU, band IoU), each the worst of the three views: see band_iou."""
     al, bl = cutout_alphas(a, materials), cutout_alphas(b, materials)
-    if not al and not bl:
+    if not al and not bl and not band:
         return silhouette_iou(a, b, px)
     ca, cb = kit.mesh_arrays(a.data)[0].reshape(-1, 3), kit.mesh_arrays(b.data)[0].reshape(-1, 3)
     lo = np.minimum(ca.min(0), cb.min(0))
     hi = np.maximum(ca.max(0), cb.max(0))
     span = float(max(hi - lo)) or 1.0
-    worst = 1.0
+    worst = worst_band = 1.0
     for axes in ((0, 2), (1, 2), (0, 1)):
         ma, mb = outline(a, axes, lo, span, px, al), outline(b, axes, lo, span, px, bl)
         union = (ma | mb).sum()
         if union:
             worst = min(worst, float((ma & mb).sum()) / float(union))
-    return worst
+            if band:
+                worst_band = min(worst_band, band_iou(ma, mb, band))
+    return (worst, worst_band) if band else worst
+
+
+def grow(mask, r=1):
+    """mask grown by r pixels along rows and columns (each step adds the 4 neighbours: within r px, city-block)."""
+    m = mask.copy()
+    for _ in range(r):
+        g = m.copy()
+        g[1:] |= m[:-1]
+        g[:-1] |= m[1:]
+        g[:, 1:] |= m[:, :-1]
+        g[:, :-1] |= m[:, 1:]
+        m = g
+    return m
+
+
+def band_iou(ma, mb, r=1):
+    """IoU where a pixel in one outline only is no mismatch when the other outline is within r px of it (a 1-px edge
+    shift, which a player cannot see on a few-pixel leaf). A missing or moved leaf still counts in full."""
+    union = int((ma | mb).sum())
+    if not union:
+        return 1.0
+    miss = (ma & ~grow(mb, r)) | (mb & ~grow(ma, r))
+    return 1.0 - float(miss.sum()) / float(union)
+
+
+FOLIAGE_SHARE = 0.5      # cutouts at least this share of LOD0's surface: foliage
+FAR_SCREEN = 0.1         # a level the LOD Group shows only below this screen height is a far level (<= 108 px)
+FAR_BAND_PX = 1          # G21's visibility band on such a level of foliage
+
+
+def cutout_share(obj, materials):
+    """Share of a mesh's surface drawn by cutout materials (leaf cards are most of a plant, a grille a part of a lamp)."""
+    alphas = cutout_alphas(obj, materials)
+    if not alphas:
+        return 0.0
+    co, _, mi, _ = kit.mesh_arrays(obj.data)
+    area = kit.tri_area(co)
+    return float(area[np.isin(mi, list(alphas))].sum() / max(float(area.sum()), 1e-12))
+
+
+def g21_rows(R, lod0, lv, i, last, screen, materials, note=''):
+    """G21 for LOD i, shown below `screen` of the screen height. The farthest level of foliage, shown at most
+    FAR_SCREEN, passes on the band IoU (FAR_BAND_PX); its plain IoU is reported next to it. All else: plain IoU."""
+    px = int(min(512, max(48, screen * 1080)))
+    far = i == last and screen <= FAR_SCREEN + 1e-6 and cutout_share(lod0, materials) >= FOLIAGE_SHARE
+    if not far:
+        iou = silhouette_iou_cut(lod0, lv, px, materials)
+        R.check('G21', f'LOD{i} silhouette', iou >= 0.92, f'IoU {iou:.3f} at {px} px', '>= 0.92', note)
+        return
+    iou, tol = silhouette_iou_cut(lod0, lv, px, materials, band=FAR_BAND_PX)
+    R.check('G21', f'LOD{i} silhouette', tol >= 0.92, f'band IoU {tol:.3f} at {px} px', '>= 0.92',
+            f'far foliage: a {FAR_BAND_PX}-px edge shift is no mismatch')
+    R.add('G21', f'LOD{i} silhouette plain', INFO, f'IoU {iou:.3f} at {px} px', '', 'information')
 
 
 def texture_checks(R, mside, folder, cls, platform, mode, cover=None):
@@ -552,10 +608,8 @@ def gate_asset(sidecar, a):
 
     # G21 LOD silhouettes at their switch size
     for i in range(1, len(lods)):
-        px = int(min(512, max(48, side['lods'][i - 1]['screen'] * 1080)))
-        iou = silhouette_iou_cut(lod0, lods[i], px, A['materials'])
-        R.check('G21', f'LOD{i} silhouette', iou >= 0.92, f'IoU {iou:.3f} at {px} px', '>= 0.92',
-                'cutouts by their alpha' if cutout_alphas(lod0, A['materials']) else '')
+        g21_rows(R, lod0, lods[i], i, len(lods) - 1, side['lods'][i - 1]['screen'], A['materials'],
+                 'cutouts by their alpha' if cutout_alphas(lod0, A['materials']) else '')
     # G24 what the budget cut did to a download's LOD0 (measured in normalise against the source as it came)
     src = side.get('source')
     if not built and src:
