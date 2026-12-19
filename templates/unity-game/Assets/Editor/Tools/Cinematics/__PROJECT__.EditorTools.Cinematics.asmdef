@@ -1,0 +1,21 @@
+{
+    "name": "__PROJECT__.EditorTools.Cinematics",
+    "rootNamespace": "__PROJECT__.EditorTools.Cinematics",
+    "references": [
+        "__PROJECT__.EditorTools",
+        "__PROJECT__.Cinematics",
+        "Unity.Cinemachine",
+        "Unity.Timeline"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
