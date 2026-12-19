@@ -13,12 +13,19 @@ import characters  # noqa: E402
 
 class SeeRow(unittest.TestCase):
     def test_measured(self):
-        got = {'see': {'largest': 10, 'largest_view': 'level 315', 'pixels': 10, 'ok': True}}
-        self.assertEqual(characters.see_row(got), {'seeThroughPx': 10, 'seeThroughView': 'level 315', 'seeThroughPixels': 10})
+        got = {'see': {'largest': 10, 'largest_view': 'level 315', 'pixels': 10, 'ok': True, 'two_sided': True,
+                       'largest_one_sided': 900}}
+        self.assertEqual(characters.see_row(got), {'seeThroughPx': 10, 'seeThroughView': 'level 315', 'seeThroughPixels': 10,
+                                                   'seeThroughOneSidedPx': 900, 'seeThroughTwoSided': True})
 
     def test_not_rendered_is_minus_one(self):
         # an outfit dressed before the render existed: Unity's C32 fails it as not checked, never passes it
-        self.assertEqual(characters.see_row({}), {'seeThroughPx': -1, 'seeThroughView': '', 'seeThroughPixels': -1})
+        self.assertEqual(characters.see_row({}), {'seeThroughPx': -1, 'seeThroughView': '', 'seeThroughPixels': -1,
+                                                  'seeThroughOneSidedPx': -1, 'seeThroughTwoSided': False})
+
+    def test_outfit_rows_are_two_sided(self):
+        # the outfit's restyle rows draw both faces (#26): Unity's C32 fails a one-sided outfit material
+        self.assertEqual(characters.TWO_SIDED, [{'name': '_Cull', 'value': 0.0}])
 
 
 if __name__ == '__main__':

@@ -308,7 +308,7 @@ namespace __PROJECT__.EditorTools.Characters
             phase?.Invoke("gates: import settings, budgets, receivers");
             Coverage(spec, prefab, report);
             Deformation(spec, report);
-            SeeThrough(spec, report);
+            SeeThrough(spec, prefab, report);
             Held(spec, imported, prefab, report);
             phase?.Invoke("gates: outfit coverage, outfit deformation, held props");
             using (var body = new Body(spec, prefab, report))
@@ -618,23 +618,33 @@ namespace __PROJECT__.EditorTools.Characters
                 : $"{string.Join("; ", bad)}. Fix: another cut (characters.py add --outfit <theme>), or the layer's weights and offset in char_dress.py");
         }
 
-        /// <summary>C32: no camera sees through the dressed body. char_dress.py rendered it at rest over a key colour from
-        /// 8 level views and 5 from above, back faces culled as Unity draws them, and recorded the largest hole (an open
-        /// hem, an inward hem, a deleted body face under a gap). C32a (fixed): Unity discarded no polygon of the model
-        /// on import (a bent quad it finds self-intersecting leaves a hole).</summary>
-        static void SeeThrough(CharacterSpec spec, CharacterReport report)
+        /// <summary>C32: no camera sees straight through the dressed body. char_dress.py rendered it at rest over a key
+        /// colour from 8 level views and 5 from above, two-sided as the outfit is drawn here, and recorded the largest
+        /// hole where the whole body stands (a strip of deleted body under a gap). The outfit's materials must draw both
+        /// faces (_Cull 0): one-sided, every open hem shows the background too. C32a (fixed): Unity discarded no polygon
+        /// of the model on import (a bent quad it finds self-intersecting leaves a hole).</summary>
+        static void SeeThrough(CharacterSpec spec, GameObject prefab, CharacterReport report)
         {
             var o = spec.outfit;
+            var oneSided = new List<string>();
+            foreach (var r in prefab.GetComponentsInChildren<Renderer>(true))
+                foreach (var m in r.sharedMaterials)
+                    if (m != null && (m.name.Contains("Outfit") || m.name.Contains("Garment")) && m.HasProperty("_Cull") && m.GetFloat("_Cull") != 0f)
+                        oneSided.Add(m.name);
             if (o == null || o.preset == "none") { report.Skip("C32", "see-through", o == null ? "no outfit record" : "no outfit"); }
-            else if (o.seeThroughPx < 0)
-                report.Gate("C32", "see-through", false, "not checked", "char_dress.py's see-through render",
-                    "the dress step did not run it (an outfit dressed before it existed). Fix: characters.py add <game> --force with Blender installed");
+            else if (o.seeThroughPx < 0 || !o.seeThroughTwoSided)
+                report.Gate("C32", "see-through", false, "not checked", "char_dress.py's see-through render, two-sided",
+                    "the dress step did not run it (or an older one-sided count). Fix: characters.py add <game> --force with Blender installed");
             else
-                report.Gate("C32", "see-through", o.seeThroughPx <= SeeThroughPx,
-                    $"largest hole {o.seeThroughPx} px ({o.seeThroughView}), {o.seeThroughPixels} px in all 13 views",
-                    $"<= {SeeThroughPx} px in every view (about 1 cm)",
-                    (o.seeThroughPx <= SeeThroughPx ? "" : "a camera sees the background through the outfit: an open or inward hem, or a body face deleted under a gap. ")
+            {
+                var ok = o.seeThroughPx <= SeeThroughPx && oneSided.Count == 0;
+                report.Gate("C32", "see-through", ok,
+                    $"largest hole {o.seeThroughPx} px ({o.seeThroughView}), {o.seeThroughPixels} px in all 13 views; one-sided it would be {o.seeThroughOneSidedPx} px",
+                    $"<= {SeeThroughPx} px in every view (about 1 cm), the outfit two-sided",
+                    (oneSided.Count > 0 ? $"one-sided outfit material(s) {string.Join(", ", oneSided.Distinct())}: set _Cull 0 (characters.py's restyle row does). " : "")
+                    + (o.seeThroughPx <= SeeThroughPx ? "" : "a camera sees the background straight through the outfit: a strip of body deleted under a gap. ")
                     + $"Sheet (holes in magenta): Logs/characters/{spec.name}_seethrough.png");
+            }
             // C32a: a polygon Unity discards on import is a hole in every view
             var log = AssetImporter.GetImportLog(spec.model);
             var dropped = new List<string>();

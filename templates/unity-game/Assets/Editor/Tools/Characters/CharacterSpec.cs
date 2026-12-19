@@ -384,6 +384,10 @@ namespace __PROJECT__.EditorTools.Characters
         public int seeThroughPx = -1;
         public string seeThroughView = "";
         public int seeThroughPixels = -1;
+        /// <summary>The largest hole the same outfit would show one-sided (back faces culled), and whether
+        /// seeThroughPx was measured two-sided (the outfit's materials draw both faces).</summary>
+        public int seeThroughOneSidedPx = -1;
+        public bool seeThroughTwoSided;
         /// <summary>What makes the hero look like itself (characters.py compares heroes by them).</summary>
         public string[] features = Array.Empty<string>();
         public string[] pokeClips = Array.Empty<string>();

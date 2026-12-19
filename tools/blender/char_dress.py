@@ -30,7 +30,7 @@ pose (a kept edge ring of the body, a kept edge ring of an inner layer) must sta
 depth per joint region (knees, elbows, hips, shoulders) and per clip.
 
 --preview also renders the see-through sheet (gate C32, seethrough.png): the dressed body over a key colour from 8
-level views and 5 from above, back faces culled as Unity draws them; any hole shows in magenta.
+level views and 5 from above, two-sided as Unity draws the outfit; a hole straight through it shows in magenta.
 
 Output in --out: <stem>.fbx (armature, Body, Outfit; the outfit in triangles), <stem>_Outfit.png, <stem>_Outfit_MS.png (R metallic,
 A smoothness), <stem>_<Prop>.fbx per prop, and the report (--json): parts, triangles, coverage, poke-through, props.
@@ -2912,15 +2912,31 @@ def largest_region(mask):
     return int(best)
 
 
+def thick_only(hole):
+    """A mask less its lines one pixel thin: the raster's own outline (a back face past the horizon of a curved
+    surface covers the outline's last pixel). Only a hole at least two pixels across in both ways stays."""
+    core = hole.copy()
+    core[1:] &= hole[:-1]
+    core[:-1] &= hole[1:]
+    core[:, 1:] &= hole[:, :-1]
+    core[:, :-1] &= hole[:, 1:]
+    grown = core.copy()
+    grown[1:] |= core[:-1]
+    grown[:-1] |= core[1:]
+    grown[:, 1:] |= core[:, :-1]
+    grown[:, :-1] |= core[:, 1:]
+    return hole & grown
+
+
 def see_through(objs, solid, path, res=(400, 720), top_res=640):
-    """Gate C32: where a camera sees through the dressed body. Each view is rendered twice over the key colour, as
-    Unity draws it (back faces culled) and with back faces drawn: a pixel the second covers and the first leaves on
-    the key colour looks through a hole (an open hem, an inward-facing hem, a deleted body face) at the back of a
-    face, which Unity does not draw; a key-colour pixel where the whole body (solid: before its covered faces went)
-    stands looks straight through it. Eight level views and five from above (four sides at 50 degrees, one straight
-    down), ortho, no anti-aliasing. A line one pixel thin is left out (the raster's own outline). Returns pixels,
-    views ({name: pixels}), largest (the largest hole in pixels) and its view, ok and the sheet: the culled render over
-    the key colour, the see-through pixels in magenta, level views on top, views from above below."""
+    """Gate C32: where a camera sees straight through the dressed body. The outfit's material is two-sided in Unity
+    (_Cull 0: back faces drawn, their normals turned), so an open or inward hem shows the cloth's inside, not the
+    background. Each view is rendered over the key colour with back faces drawn, and the whole body alone (solid: before
+    its covered faces went): a key-colour pixel where the whole body stands is a hole. A third render with back faces
+    culled records what a one-sided outfit would show (largest_one_sided), not judged. Eight level views and five from
+    above (four sides at 50 degrees, one straight down), ortho, no anti-aliasing; lines one pixel thin are left out.
+    Returns pixels, views ({name: pixels}), largest (the largest hole in pixels) and its view, ok and the sheet: the
+    two-sided render over the key colour, holes in magenta, level views on top, views from above below."""
     sc = bpy.context.scene
     try:
         sc.render.engine = 'BLENDER_WORKBENCH'
@@ -2952,7 +2968,7 @@ def see_through(objs, solid, path, res=(400, 720), top_res=640):
     tmp = tempfile.mkdtemp()
     views = [(f'level {a}', a, 0, res, tall * 1.08) for a in SEE_EYE] + \
             [(f'above {a}/{e}', a, e, (top_res, top_res), max(tall, wide) * 1.08) for a, e in SEE_ABOVE]
-    counts, raw, biggest, tiles = {}, {}, {}, []
+    counts, raw, biggest, culled_big, tiles = {}, {}, {}, {}, []
     for k, (name, ang, el, rs, scale) in enumerate(views):
         r.resolution_x, r.resolution_y, r.resolution_percentage = rs[0], rs[1], 100
         cam.data.ortho_scale = scale
@@ -2971,28 +2987,20 @@ def see_through(objs, solid, path, res=(400, 720), top_res=640):
             with cm.silence():
                 bpy.ops.render.render(write_still=True)
             shots.append(load_image(r.filepath))
-        culled, both = shots[:2]
-        bg = culled[..., 3] < 0.5
-        hole = (both[..., 3] > 0.5) & bg
-        hole |= bg & (shots[2][..., 3] > 0.5)      # straight through: the key colour where the whole body stands
-        # a line one pixel thin is the raster's own silhouette (a back face past the horizon of a curved surface
-        # covers the outline's last pixel): only a hole at least two pixels across in both ways counts
-        core = hole.copy()
-        core[1:] &= hole[:-1]
-        core[:-1] &= hole[1:]
-        core[:, 1:] &= hole[:, :-1]
-        core[:, :-1] &= hole[:, 1:]
-        grown = core.copy()
-        grown[1:] |= core[:-1]
-        grown[:-1] |= core[1:]
-        grown[:, 1:] |= core[:, :-1]
-        grown[:, :-1] |= core[:, 1:]
-        raw[name] = int(hole.sum())
-        hole &= grown
+        culled, both, whole = shots
+        # the outfit is two-sided in Unity (its material draws back faces, _Cull 0): a hole is the key colour, with
+        # back faces drawn, where the whole body stands (a camera sees straight through). What a one-sided outfit
+        # would show (back faces only) is recorded beside it, not judged
+        straight = (both[..., 3] < 0.5) & (whole[..., 3] > 0.5)
+        culled_bg = culled[..., 3] < 0.5
+        one_sided = culled_bg & ((both[..., 3] > 0.5) | (whole[..., 3] > 0.5))
+        raw[name] = int(straight.sum())
+        hole = thick_only(straight)
         counts[name] = int(hole.sum())
         biggest[name] = largest_region(hole)
-        a_ = culled[..., 3:4]
-        img = culled[..., :3] * a_ + np.array(SEE_KEY) * (1 - a_)
+        culled_big[name] = largest_region(thick_only(one_sided))
+        a_ = both[..., 3:4]
+        img = both[..., :3] * a_ + np.array(SEE_KEY) * (1 - a_)
         img[hole] = (1.0, 0.0, 1.0)
         tiles.append(np.concatenate([img, np.ones(img.shape[:2] + (1,))], 2))
     sh.show_backface_culling = False
@@ -3009,7 +3017,8 @@ def see_through(objs, solid, path, res=(400, 720), top_res=640):
     worst = max(biggest, key=biggest.get)
     return {'pixels': int(sum(counts.values())), 'views': counts, 'raw': int(sum(raw.values())),
             'largest': biggest[worst], 'largest_view': worst, 'limit': SEE_LIMIT_PX, 'ok': biggest[worst] <= SEE_LIMIT_PX,
-            'mm_per_px': round(tall * 1.08 / res[1] * 1000, 2), 'sheet': path}
+            'mm_per_px': round(tall * 1.08 / res[1] * 1000, 2), 'sheet': path, 'two_sided': True,
+            'largest_one_sided': max(culled_big.values()), 'largest_one_sided_view': max(culled_big, key=culled_big.get)}
 
 
 # ---------------------------------------------------------------------------------------------------------- the look
@@ -3405,7 +3414,8 @@ def _main(argv):
           f'({tris}); skin left {res["skin_left"] * 100:.0f} %; {len(props)} prop(s); {res["seconds"]:.1f} s')
     if 'see' in res:
         print(f'  see-through: largest hole {res["see"]["largest"]} px ({res["see"]["largest_view"]}), {res["see"]["pixels"]} '
-              f'pixels ({res["see"]["views"]}; {res["see"]["raw"]} with the outline\'s one-pixel lines); sheet {res["see"]["sheet"]}')
+              f'pixels ({res["see"]["views"]}; {res["see"]["raw"]} with the outline\'s one-pixel lines); one-sided it would be '
+              f'{res["see"]["largest_one_sided"]} px ({res["see"]["largest_one_sided_view"]}); sheet {res["see"]["sheet"]}')
     if 'look' in res:
         print(f'  look: {res["look"]}' + (f'; share of the reference {res["compare"]["share"]}' if 'compare' in res else ''))
     if 'poke' in res:

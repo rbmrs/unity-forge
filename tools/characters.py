@@ -1989,12 +1989,18 @@ def look_row(got):
             'lookLimit': c.get('limit', 0.7), 'lookOk': bool(c.get('ok', False))} if c else {}
 
 
+# the outfit's materials draw both faces (#26, gate C32): an open hem or one smoothing pulled off the body shows the
+# cloth's inside, not the background (the style shader turns a back face's normal). Shells are one-sided cloth
+TWO_SIDED = [{'name': '_Cull', 'value': 0.0}]
+
+
 def see_row(got):
     """The spec's record of gate C32: the largest see-through hole in any view (pixels), its view, all holes' pixels.
     -1 when the dress step did not render it (Unity's gate then fails it as not checked)."""
     see = got.get('see') or {}
     return {'seeThroughPx': int(see.get('largest', -1)), 'seeThroughView': see.get('largest_view', ''),
-            'seeThroughPixels': int(see.get('pixels', -1))}
+            'seeThroughPixels': int(see.get('pixels', -1)), 'seeThroughOneSidedPx': int(see.get('largest_one_sided', -1)),
+            'seeThroughTwoSided': bool(see.get('two_sided', False))}
 
 
 def look_check(game, name):
@@ -2381,11 +2387,11 @@ def cmd_add(a):
                 {'match': skin_mat, 'color': recipe.get('tint', '#FFFFFF'), 'baseMap': tex(recipe['skin']),
                  'normalMap': tex(D['normal'][recipe['body']]), 'smoothness': 0.3},
                 {'match': 'Outfit', 'color': '#FFFFFF', 'baseMap': atlas, 'metallicMap': ms,
-                 'normalMap': atlas.replace('_Outfit.png', '_Outfit_N.png')}]
+                 'normalMap': atlas.replace('_Outfit.png', '_Outfit_N.png'), 'floats': TWO_SIDED}]
             if got.get('garment'):
                 g = atlas.replace('_Outfit.png', '_Garment.png')
                 dressed_rows.append({'match': 'Garment', 'color': '#FFFFFF', 'baseMap': g, 'metallicMap': g.replace('.png', '_MS.png'),
-                                     'normalMap': g.replace('.png', '_N.png')})
+                                     'normalMap': g.replace('.png', '_N.png'), 'floats': TWO_SIDED})
             for need in (recipe['skin'], D['normal'][recipe['body']]):
                 if not (game / tex(need)).is_file():
                     shutil.copyfile(str(cache_root() / body_key / need), str(game / tex(need)))

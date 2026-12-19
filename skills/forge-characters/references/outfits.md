@@ -85,11 +85,12 @@ soldier's), not in the hand: the default pack has no two-handed clips.
   ends at the hip, as a jacket does (a skirt below it failed C28 whatever its weights: on the pelvis the thighs
   swung through it, on the thighs the calves did in a squat, at the sides the arms); a belt under a coat is left out.
   The skirt code stays for a `length` of `thigh` or `knee`. A boot's foot is lofted from the heel to the toe. Collars stop at a plane under the skin the head carries.
-  An inner layer stays 3.5 cm in under a front opening, so what shows there is its own smooth region. Gate C32
-  renders the dressed body over a key colour with back faces culled and fails a hole over about 1 cm
-  (`Logs/characters/<Name>_seethrough.png`). It fails today's outfits (#26): smoothing pulls an open edge (a hood's
-  yoke, a collar) in by a few cm along its loop, and the body and inner layers under that strip are deleted with
-  nothing over them; some hems end on deleted faces or face inward. The file is written in triangles (C32a).
+  An inner layer stays 3.5 cm in under a front opening, so what shows there is its own smooth region. The outfit's
+  materials draw both faces (`_Cull` 0 in the restyle rows): an open or inward hem shows the cloth's inside. Gate C32
+  renders the dressed body two-sided over a key colour and fails a hole straight through it over about 1 cm
+  (`Logs/characters/<Name>_seethrough.png`). It still fails today's outfits (#26): smoothing pulls an open edge (a
+  hood's yoke, a collar) in by a few cm along its loop, and the body and inner layers under that strip are deleted
+  with nothing over them. The file is written in triangles (C32a).
 - **Bands** (belt, straps, sash, scarf, goggle strap): rays onto the outer surface around an axis, weights from the
   body faces of their own zones. **Solids** (buckles, pouches, pockets, bags, hats, helmets, goggles, a gun on the
   back): small meshes, rigid on one bone or one blend of weights.
