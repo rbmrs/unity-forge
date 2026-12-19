@@ -1867,9 +1867,13 @@ def dress_plan(game, name, genre, body, style, outfit, weapon, pick_body=True):
             if c and p['part'] in ('shirt', 'trousers', 'gloves', 'vest', 'jacket', 'coat', 'hood', 'garment') and \
                     sum((x - y) ** 2 for x, y in zip(hexrgb(c), skin_rgb)) ** 0.5 < 0.2:
                 p['color'] = shade(c, 1.75) if p['part'] in ('shirt',) else shade(c, 0.5)
+        # a beard takes the hair's colour: a pale one (blond, grey) on dark skin read as a muzzle (#18)
+        dark_skin = 0.2126 * skin_rgb[0] + 0.7152 * skin_rgb[1] + 0.0722 * skin_rgb[2] < 0.3
+        hair_colours = HAIR_COLOURS[:4] + HAIR_COLOURS[-1:] if beard and dark_skin else HAIR_COLOURS
         recipe = {'seed': seed, 'theme': theme, 'weapon': kind, 'style': style['id'] if style else '', 'body': b_,
                   'skin': skin, 'tint': tint, 'parts': parts, 'props': props, 'design_words': bool(design),
-                  'hair': {'name': hair, 'beard': beard, 'color': rng.choice(HAIR_COLOURS),
+                  'family': (style or {}).get('family', ''),
+                  'hair': {'name': hair, 'beard': beard, 'color': rng.choice(hair_colours),
                            'file': str(parts_cache / f'{hair}.fbx') if hair else None,
                            'beard_file': str(parts_cache / f'{beard}.fbx') if beard else None,
                            'ref': str(cache_root() / 'ubc' / D['hair_body']),
