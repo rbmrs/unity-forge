@@ -223,7 +223,11 @@ namespace __PROJECT__.Tracer
 
             // a turn clip's root rotation since the last frame: the body turns by it (every frame, or it snaps back)
             var clipYaw = character.TakeTurn();
-            if (!Acting && look.sqrMagnitude > 1e-4f)
+            // a turn asked while the body still coasts with its legs (the bridge's travelWithThePose): the legs brake and
+            // the body turns once it stands (a turn while it coasted twisted the held feet and slid it sideways)
+            var coasting = actionLocksMovement && Turning && character.Coasting;
+            if (coasting) character.BrakeForTurn();
+            if (!Acting && !coasting && look.sqrMagnitude > 1e-4f)
             {
                 // turning before a move: face the move, not a face target
                 var want = Turning ? wish : look;
