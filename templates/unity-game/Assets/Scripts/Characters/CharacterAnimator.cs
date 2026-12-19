@@ -98,6 +98,8 @@ namespace __PROJECT__.Characters
         [SerializeField] string[] layerTriggers = Array.Empty<string>();
         [Tooltip("While a full-body action plays standing, and while the legs slow down to a stop (travelWithThePose), a foot the clip keeps on the ground holds its place there (foot IK): a standing jab's shuffle slid the feet 5.7 cm, a stop glided them 18 cm into the idle stance. A foot the clip lifts steps freely; once the body stands the held feet step under the pose.")]
         public bool lockFeetWhileActing = true;
+        [Tooltip("Experimental, off: on a start from standing each planted foot holds (foot IK) until the stride lifts it, so the stance does not snap into a stride (a run start at 30 fps jumped both feet 20 to 45 cm; held, 4 to 5 cm). On, the tracer autopilot failed to win in its PlayMode test (it got stuck circling targets); the cause is not found yet.")]
+        public bool holdFeetOnStart;
         [Tooltip("TurnThenMove: past this many degrees between facing and the wanted direction the body turns before it travels.")]
         public float moveAngle = 40f;
         [Tooltip("TurnThenMove: degrees per second the body turns while it travels.")]
@@ -166,7 +168,10 @@ namespace __PROJECT__.Characters
         bool actionHeld;      // lockWeight is the action lock's (not the step mode's hand-over): its end steps the feet
         bool settling;        // the step mode steps the feet back under the pose after an action (the body waits)
         bool stopAsked;       // Move returned no travel asked (travelWithThePose: the body coasts to a stop, or an action holds it)
-        bool stopHeld;        // lockWeight holds the feet of a stop, not an action's
+        bool stopHeld;        // lockWeight holds the feet of a start, a slowdown or a stop, not an action's
+        float askedSpeed, shownSpeed;   // what Move was asked and what the legs show (m/s at scale 1)
+        float startedAt = -1f;          // a start from standing: the planted feet hold until the stride lifts them
+        readonly Vector3[] shownAt = new Vector3[2];    // where each foot's IK goal was last frame (the pose, or held)
         // a standing turn without a turn clip: the feet stay planted and step (OnAnimatorIK, StepTurn)
         bool stepping;                                      // the step mode is on
         float lastYaw = float.NaN, turnedAt = -1f;
@@ -214,6 +219,9 @@ namespace __PROJECT__.Characters
             // the body's own axes (InverseTransformDirection ignores scale); the thresholds are at prefab scale 1
             var local = transform.InverseTransformDirection(flat) / Scale;
             var speed = new Vector2(local.x, local.z).magnitude;
+            // a start from standing (the legs still stand): the feet hold until the stride takes them (OnAnimatorIK)
+            if (!acting && speed > 0.1f && Has(SpeedId) && Animator.GetFloat(SpeedId) < 0.1f && startedAt < 0f) startedAt = Time.time;
+            if (acting || speed <= 0.1f) startedAt = -1f;
             if (Has(SpeedId)) Animator.SetFloat(SpeedId, speed, speedDamping, deltaTime);
             if (Has(MoveXId)) Animator.SetFloat(MoveXId, local.x, speedDamping, deltaTime);
             if (Has(MoveZId)) Animator.SetFloat(MoveZId, local.z, speedDamping, deltaTime);
@@ -222,6 +230,8 @@ namespace __PROJECT__.Characters
             var top = Top;
             if (Has(MotionSpeedId)) Animator.SetFloat(MotionSpeedId, top > 0f && shown > top ? Mathf.Min(shown / top, maxMotionSpeed) : 1f);
             stopAsked = flat.sqrMagnitude < 1e-6f;
+            askedSpeed = speed;
+            shownSpeed = shown;
             if (acting || !travelWithThePose || moveWhileActing) return flat;
             if (Has(GroundedId) && !Animator.GetBool(GroundedId)) return flat;   // in the air: the motor's own
             return PoseVelocity(flat, top);
@@ -675,6 +685,17 @@ namespace __PROJECT__.Characters
             // between the two let a held foot go toward the pose)
             var stopOn = lockFeetWhileActing && travelWithThePose && !moveWhileActing && stopAsked && !Dead && Has(SpeedId)
                 && (Animator.GetFloat(SpeedId) >= 0.1f || asked || acting || ActionPlaying()) && (!Has(GroundedId) || Animator.GetBool(GroundedId));
+            // a slowdown (asked under what the legs show, not 0) glided the stance 6 cm: it holds the same way
+            var ground = !Has(GroundedId) || Animator.GetBool(GroundedId);
+            var locomotion = lockFeetWhileActing && travelWithThePose && !moveWhileActing && !Dead && !acting && !asked && ground;
+            stopOn |= locomotion && !stopAsked && askedSpeed < shownSpeed - 0.3f;
+            // a start from standing: the damped Speed crosses idle to walk in a frame or two and snapped the stance into
+            // a stride (both feet jumped 20 to 45 cm); each planted foot holds until the pose lifts it. The hold ends
+            // once both feet are free (a run's flight), at the latest 1 s in
+            var startOn = holdFeetOnStart && locomotion && startedAt >= 0f && !stopAsked;
+            if (startOn && Time.time - startedAt > 0.3f && ((!locked[0] && !locked[1]) || Time.time - startedAt > 1f)) startOn = false;
+            if (!startOn && startedAt >= 0f && Time.time - startedAt > 0.3f) startedAt = -1f;
+            stopOn |= startOn;
             var on = actionOn || stopOn;
             var dt = Time.deltaTime > 0f ? Time.deltaTime : 1f / 60f;
             for (var i = 0; i < 2; i++)
@@ -687,9 +708,14 @@ namespace __PROJECT__.Characters
                     // (the ankle a sole's height over the root, a heel up to 3 cm): a foot in the air there was held
                     // 7 cm up for the whole action
                     if (!locking) groundY[i] = Mathf.Min(p.y, transform.position.y + (i == 0 ? Animator.leftFeetBottomHeight : Animator.rightFeetBottomHeight) + 0.03f * Scale);
-                    var planted = p.y < groundY[i] + 0.03f * Scale;
+                    // (a start lets a foot go only once the stride clearly lifts it: the snapped stride raised a heel
+                    // past 3 cm and the release slid the foot)
+                    var planted = p.y < groundY[i] + (startOn ? 0.06f : 0.03f) * Scale;
                     // a foot plants where it is seen: a foot the step mode or the last lock still holds (an attack asked
                     // while the feet step back) stays there, it does not snap to the pose
+                    // a start plants each foot where it was seen last frame, not part way to the stride the pose snapped to
+                    // (a turn's hand-over still fading put a foot a third of the way there: 7 cm in a frame)
+                    if (startOn && !locking && layer == 0) { lockAt[i] = shownAt[i]; lockWeight[i] = 1f; }
                     if (planted && !locked[i])
                     {
                         var w = Mathf.Clamp01(lockWeight[i]);
@@ -701,6 +727,7 @@ namespace __PROJECT__.Characters
                 else locked[i] = false;
                 if (layer == 0)     // held at once; let go over 0.1 s
                     lockWeight[i] = locked[i] ? 1f : Mathf.MoveTowards(lockWeight[i], 0f, dt / 0.1f);
+                if (layer == 0) shownAt[i] = Vector3.Lerp(p, new Vector3(lockAt[i].x, p.y, lockAt[i].z), Mathf.Clamp01(lockWeight[i]));
                 if (lockWeight[i] <= 0f) continue;
                 Animator.SetIKPositionWeight(goal, lockWeight[i]);
                 Animator.SetIKRotationWeight(goal, lockWeight[i]);
@@ -710,8 +737,10 @@ namespace __PROJECT__.Characters
             }
             if (layer == 0)
             {
+                // (a locomotion hold right after an action's is a locomotion hold: as the action's, Move held the body
+                // while its feet stayed planted, and the autopilot stood stuck)
                 if (actionOn) stopHeld = false;
-                else if (stopOn && !locking) stopHeld = true;
+                else if (stopOn) stopHeld = true;
                 locking = on;
                 if (on) actionHeld = true;
                 else if (lockWeight[0] <= 0f && lockWeight[1] <= 0f) actionHeld = stopHeld = false;
@@ -836,6 +865,7 @@ namespace __PROJECT__.Characters
         {
             var goal = i == 0 ? AvatarIKGoal.LeftFoot : AvatarIKGoal.RightFoot;
             rotation = Heading(rotation, Animator.GetIKRotation(goal));
+            shownAt[i] = position;
             Animator.SetIKPositionWeight(goal, 1f);
             Animator.SetIKRotationWeight(goal, 1f);
             Animator.SetIKPosition(goal, OnGround(i, position, rotation));
