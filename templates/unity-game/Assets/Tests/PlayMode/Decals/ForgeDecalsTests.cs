@@ -86,6 +86,53 @@ namespace __PROJECT__.Decals.Tests
         }
 
         [UnityTest]
+        public IEnumerator SmallDecalIsNoDeeperThanItsFootprint()
+        {
+            var dp = Put(Vector3.zero, Vector3.up, 0.03f);
+            yield return null;
+            Assert.That(dp.size.x, Is.GreaterThanOrEqualTo(ForgeDecals.MinSize));
+            Assert.That(dp.size.z, Is.LessThanOrEqualTo(dp.size.x));
+            Assert.That(dp.size.z - dp.GetComponent<ForgeDecal>().front, Is.GreaterThanOrEqualTo(0.02f - 1e-5f));
+        }
+
+        [UnityTest]
+        public IEnumerator AGrownDecalTakesInItsNeighbours()
+        {
+            // a row of decals just apart, then one in the middle that grows a merge across them
+            for (var i = 0; i < 4; i++) Put(new Vector3(i * 0.75f, 0f, 0f), Vector3.up, 0.5f, i + 1);
+            Put(new Vector3(1.1f, 0f, 0.05f), Vector3.up, 0.5f, 9);
+            yield return null;
+            AssertNoOverlap();
+        }
+
+        [UnityTest]
+        public IEnumerator OtherDrawOrdersMayOverlap()
+        {
+            var other = new Material(material);
+            if (!other.HasProperty("_DrawOrder")) { Object.Destroy(other); Assert.Ignore("no decal shader in this test run"); }
+            other.SetFloat("_DrawOrder", ForgeDecals.Order(material) + 3f);
+            var pool = Put(Vector3.zero, Vector3.up, 0.8f);
+            var gore = ForgeDecals.Place(new Vector3(0.1f, 0f, 0f), Vector3.up, other, 0.4f, "gore", true, null, 2, 0.02f);
+            yield return null;
+            Assert.That(gore, Is.Not.SameAs(pool));
+            Assert.That(ForgeDecal.All.Count, Is.EqualTo(2));
+            Assert.That((gore.GetComponent<ForgeDecal>().Point - new Vector3(0.1f, 0f, 0f)).magnitude, Is.LessThan(1e-3f));
+            Object.Destroy(other);
+        }
+
+        void AssertNoOverlap()
+        {
+            var all = ForgeDecal.All.ToList();
+            for (var i = 0; i < all.Count; i++)
+            for (var j = i + 1; j < all.Count; j++)
+            {
+                if (ForgeDecals.Order(all[i].Projector.material) != ForgeDecals.Order(all[j].Projector.material)) continue;
+                var gap = Vector3.Distance(all[i].Point, all[j].Point) - all[i].Radius - all[j].Radius;
+                Assert.That(gap, Is.GreaterThanOrEqualTo(-1e-4f), "two decals of one draw order overlap on one plane");
+            }
+        }
+
+        [UnityTest]
         public IEnumerator SamePlacementSameTurn()
         {
             var a = Put(new Vector3(3f, 0f, 1f), Vector3.up, 0.4f, 0);

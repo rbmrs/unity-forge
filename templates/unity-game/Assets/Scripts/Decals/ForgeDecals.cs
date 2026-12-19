@@ -10,9 +10,12 @@
 //     the surface and BackFor (a fifth of the footprint plus the relief, 3 to 25 cm) behind it, never a thin slab whose
 //     face lies on the surface (that face flickers), never a deep box that paints through a wall or onto the floor below
 //   - angle fade from 55 to 80 degrees, so the decal does not streak down a perpendicular wall or show on a back face
-//   - no two decals overlap on one plane (their order would flip from frame to frame): a decal whose centre falls
-//     inside another one's footprint grows that one instead (merge); one that only touches the edge moves off it, by
-//     no more than its own radius, else it merges too
+//   - no two decals of one draw order overlap on one plane (their order would flip from frame to frame): a decal whose
+//     centre falls inside another one's footprint grows that one instead (merge, and the grown one takes in every
+//     neighbour it then meets, or does not grow past MaxMergedSize); one that only touches the edge moves off it, by no
+//     more than its own radius, else it merges too. Kinds with different draw orders (gore on a pool) may overlap: the
+//     order between them is fixed
+//   - the box is never deeper than the footprint (DecalCheck's "deep"): the smallest decal is MinSize
 //   - deterministic: the turn about the normal comes from `seed` (or the point)
 using System;
 using UnityEngine;
@@ -30,6 +33,8 @@ namespace __PROJECT__.Decals
         public const float CoplanarDegrees = 10f, CoplanarDistance = 0.03f;
         /// <summary>The gap left between a moved decal and the one it touched, and the largest merged footprint.</summary>
         public const float Gap = 0.01f, MaxMergedSize = 3f;
+        /// <summary>The smallest footprint: its box still holds FrontFor in front and 2 cm behind the surface.</summary>
+        public const float MinSize = 0.08f;
         public const float StartAngleFade = 55f, EndAngleFade = 80f, DrawDistance = 60f;
 
         static ForgeDecalSet cached;
@@ -79,13 +84,14 @@ namespace __PROJECT__.Decals
         {
             if (material == null) throw new ArgumentNullException(nameof(material));
             var n = normal.sqrMagnitude > 1e-8f ? normal.normalized : Vector3.up;
-            size = Mathf.Clamp(size, 0.02f, MaxMergedSize);
+            size = Mathf.Clamp(size, MinSize, MaxMergedSize);
             relief = Mathf.Clamp(relief, 0f, 0.2f);
+            var order = Order(material);
             var p = point;
             var r = size * 0.7072f;
             for (var pass = 0; pass < 4; pass++)
             {
-                var hit = Touching(p, n, r, null);
+                var hit = Touching(p, n, r, order, null);
                 if (hit == null) break;
                 var away = InPlane(p - hit.Point, n);
                 var d = away.magnitude;
@@ -114,12 +120,17 @@ namespace __PROJECT__.Decals
             return dp;
         }
 
-        /// <summary>The decal on the plane through `p` (normal `n`) whose footprint meets a circle of radius `r` at `p`.</summary>
-        public static ForgeDecal Touching(Vector3 p, Vector3 n, float r, ForgeDecal except)
+        /// <summary>A decal material's draw order (URP's `_DrawOrder`; 0 without one).</summary>
+        public static float Order(Material m) => m != null && m.HasProperty("_DrawOrder") ? m.GetFloat("_DrawOrder") : 0f;
+
+        /// <summary>The decal of draw order `order` on the plane through `p` (normal `n`) whose footprint meets a circle of
+        /// radius `r` at `p`.</summary>
+        public static ForgeDecal Touching(Vector3 p, Vector3 n, float r, float order, ForgeDecal except)
         {
             foreach (var d in ForgeDecal.All)
             {
                 if (d == null || d == except || !Coplanar(d, p, n)) continue;
+                if (Order(d.Projector.material) != order) continue;
                 if (InPlane(d.Point - p, n).magnitude < d.Radius + r) return d;
             }
             return null;
@@ -130,27 +141,61 @@ namespace __PROJECT__.Decals
 
         static Vector3 InPlane(Vector3 v, Vector3 n) => v - n * Vector3.Dot(v, n);
 
-        /// <summary>`into` grows (and moves) to cover a circle of radius r at p as well, up to MaxMergedSize.</summary>
+        /// <summary>The smallest circle (on the plane of normal n) round two circles.</summary>
+        static void Enclose(Vector3 c1, float r1, Vector3 c2, float r2, Vector3 n, out Vector3 c, out float r)
+        {
+            var v = InPlane(c2 - c1, n);
+            var d = v.magnitude;
+            if (r1 >= d + r2) { c = c1; r = r1; return; }
+            if (r2 >= d + r1) { c = c1 + v; r = r2; return; }
+            r = (d + r1 + r2) * 0.5f;
+            c = c1 + v / d * (r - r1);
+        }
+
+        /// <summary>`into` grows to cover a circle of radius r at p as well, and every decal of its draw order on its plane
+        /// that the grown footprint then meets (those are removed), until nothing more is met. When that would pass
+        /// MaxMergedSize, `into` stays as it was (the new mark is taken in by it): a merge never makes an overlap.</summary>
         static ForgeDecal Merge(ForgeDecal into, Vector3 p, float r)
         {
             var n = into.Normal;
-            var v = InPlane(p - into.Point, n);
-            var d = v.magnitude;
-            var R = into.Radius;
-            if (R >= d + r) return into;                                      // already covered
-            var newR = Mathf.Min((d + r + R) * 0.5f, MaxMergedSize * 0.7072f);
-            var centre = d > 1e-5f ? into.Point + v / d * Mathf.Max(0f, newR - R) : into.Point;
+            var order = Order(into.Projector.material);
+            Enclose(into.Point, into.Radius, p, r, n, out var c, out var R);
+            if (R <= into.Radius + 1e-5f) return into;                        // already covered
+            var absorbed = new System.Collections.Generic.List<ForgeDecal>();
+            for (var guard = 0; guard < 64; guard++)
+            {
+                if (R > MaxMergedSize * 0.7072f) return into;
+                ForgeDecal other = null;
+                foreach (var d in ForgeDecal.All)
+                {
+                    if (d == null || d == into || absorbed.Contains(d) || !Coplanar(d, c, n) || Order(d.Projector.material) != order) continue;
+                    if (InPlane(d.Point - c, n).magnitude < d.Radius + R) { other = d; break; }
+                }
+                if (other == null) break;
+                absorbed.Add(other);
+                Enclose(c, R, other.Point, other.Radius, n, out c, out R);
+            }
+            foreach (var d in absorbed) Remove(d);
             var relief = Mathf.Max(0f, into.front - 0.0137f);
-            Fit(into, centre, n, newR / 0.7072f, relief, into.turn);
+            Fit(into, c, n, R / 0.7072f, relief, into.turn);
             return into;
         }
 
-        /// <summary>Puts the projector's box on the surface: FrontFor in front, BackFor behind, the footprint `size`.</summary>
+        static void Remove(ForgeDecal d)
+        {
+            d.gameObject.SetActive(false);                                    // leaves ForgeDecal.All at once
+            if (Application.isPlaying) UnityEngine.Object.Destroy(d.gameObject);
+            else UnityEngine.Object.DestroyImmediate(d.gameObject);
+        }
+
+        /// <summary>Puts the projector's box on the surface: FrontFor in front, BackFor behind (the whole box never deeper
+        /// than the footprint nor MaxDepth, at least 2 cm behind), the footprint `size`.</summary>
         public static void Fit(ForgeDecal fd, Vector3 point, Vector3 normal, float size, float relief, float turn)
         {
             var n = normal.normalized;
-            var front = FrontFor(relief);
-            var depth = Mathf.Min(front + BackFor(size, relief), MaxDepth);
+            size = Mathf.Max(size, MinSize);
+            var depth = Mathf.Min(FrontFor(relief) + BackFor(size, relief), MaxDepth, size);
+            var front = Mathf.Min(FrontFor(relief), depth - 0.02f);
             var up = Mathf.Abs(n.y) > 0.9f ? Vector3.forward : Vector3.up;   // on a wall the texture's top is up (drips run down)
             var rot = Quaternion.LookRotation(-n, up) * Quaternion.AngleAxis(turn, Vector3.forward);
             fd.transform.SetPositionAndRotation(point + n * front, rot);
