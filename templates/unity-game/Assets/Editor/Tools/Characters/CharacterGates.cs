@@ -1342,12 +1342,67 @@ namespace __PROJECT__.EditorTools.Characters
                 }
                 if (walked <= 0.5f && bad.Count < 3) bad.Add($"{(moving ? "moving" : "standing")}: the body did not walk away within 6 s ({walked:0.00} m)");
             }
-            var ok = bad.Count == 0 && worstSlide <= MoonwalkSlideCm * body.size;
+            var (startCm, stopCm, full) = StartAndStop(body);
+            var limit = MoonwalkSlideCm * body.size;
+            // the stop is reported, not judged: its feet hold by IK, which runs only in Play Mode (the PlayMode test
+            // Run_start_and_stop_keep_planted_feet judges it)
+            var ok = bad.Count == 0 && worstSlide <= limit && startCm <= limit;
             report.Gate("C30", "no moonwalk", ok,
                 $"{trigger} standing and moving, movement asked through it: legs {worstLegs * 100f:0} % locomotion at worst while the body travels; planted feet slide {worstSlide:0.0} cm at most"
+                + $"; a run started from idle: planted feet slide {startCm:0.0} cm, full speed {(full < 0f ? "never" : $"{full:0.00} s")} after the input; its stop {stopCm:0.0} cm without IK (not judged)"
                 + (bad.Count > 0 ? $" ({string.Join("; ", bad)})" : ""),
-                $"travel above {MoonwalkSpeed} m/s only on legs >= {LegsLocomotion * 100f:0} % locomotion; a planted foot <= {MoonwalkSlideCm * body.size:0.0} cm; walks away",
-                ok ? "Move returns 0 while IsActing; a cancel blends into locomotion first" : "Fix: CharacterAnimator (IsActing, CanCancel, Cancel) or the action's exit transition (CharacterAnimatorBuilder)");
+                $"travel above {MoonwalkSpeed} m/s only on legs >= {LegsLocomotion * 100f:0} % locomotion; a planted foot <= {limit:0.0} cm (in the action and a run's start); walks away",
+                ok ? "Move returns 0 while IsActing and the pose's speed as the legs speed up or slow down" : "Fix: CharacterAnimator (IsActing, CanCancel, Cancel, travelWithThePose) or the action's exit transition (CharacterAnimatorBuilder)");
+        }
+
+        /// <summary>C30's locomotion start and stop (the stop only reported: IK holds its feet in play): from idle the run is asked at once (a motor with no ramp of its own)
+        /// and the body travels by what Move returns for 1.5 s, then nothing is asked for 1.2 s. A contact is a run of
+        /// frames with the foot within 2 cm of the lowest it has been and not rising or falling faster than 0.3 m/s (no
+        /// speed rule: a skating foot is fast); its horizontal drift from where it began is the slide (cm, 1.80 m body).
+        /// full: seconds from the input to 95 % of the run speed (-1: never).</summary>
+        static (float start, float stop, float full) StartAndStop(Body body)
+        {
+            var run = body.bridge.TopSpeed;
+            if (run <= 0f || body.feet.Length == 0) return (0f, 0f, 0f);
+            body.Reset();
+            body.bridge.ResetTriggers();
+            var feet = body.feet;
+            float Move(Vector3 want)
+            {
+                var v = body.bridge.Move(want, Dt);
+                body.motor.transform.position += v * Dt;
+                body.Step();
+                return v.magnitude;
+            }
+            for (var t = 0f; t < 1f; t += Dt) Move(Vector3.zero);
+            var low = feet.Select(f => f.position.y).ToArray();
+            var lastY = feet.Select(f => f.position.y).ToArray();
+            var begin = new Vector3?[feet.Length];
+            float worst = 0f, full = -1f;
+            void Sample()
+            {
+                for (var i = 0; i < feet.Length; i++)
+                {
+                    var p = feet[i].position;
+                    low[i] = Mathf.Min(low[i], p.y);
+                    var vertical = Mathf.Abs(p.y - lastY[i]) / Dt / body.scale;
+                    lastY[i] = p.y;
+                    if (p.y > low[i] + 0.02f * body.scale || vertical > 0.3f) { begin[i] = null; continue; }
+                    if (begin[i] == null) begin[i] = p;
+                    worst = Mathf.Max(worst, Vector3.ProjectOnPlane(p - begin[i].Value, Vector3.up).magnitude / body.scale * 100f);
+                }
+            }
+            for (var t = 0f; t < 1.5f; t += Dt)
+            {
+                var v = Move(body.motor.transform.forward * run);
+                Sample();
+                if (full < 0f && v >= 0.95f * run) full = t + Dt;
+            }
+            var start = worst;
+            worst = 0f;
+            for (var i = 0; i < feet.Length; i++) begin[i] = null;
+            for (var t = 0f; t < 1.2f; t += Dt) { Move(Vector3.zero); Sample(); }
+            return (start, worst, full);
         }
 
         /// <summary>The share of the legs' pose the locomotion tree gives now: the base layer's weight on Locomotion or
