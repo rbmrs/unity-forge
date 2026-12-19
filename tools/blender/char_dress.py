@@ -1256,7 +1256,13 @@ def build_parts(d, recipe):
             # a vest lies close over the shirt: the further a layer stands off the body, the more a bend (a crouch,
             # a roll) moves it away from the layer under it (2 cm off, a shirt came 2.2 cm through a vest)
             base = {'vest': 0.015, 'jacket': 0.022, 'coat': 0.026}[kind]
-            off = base + 0.01 * (1 - smoothstep(L['navel'], L['chest'], vz)) + 0.004 * smoothstep(L['navel'], L['chest'], vz)
+            # a hip coat stands 2.6 cm off: with a full centimetre more below spine_02 its front and its seat stood so far
+            # off the creases (spine_01 to spine_02 over the belly, the pelvis to the thigh) that a crouch, a jab or a
+            # hit from the side folded it over itself there, the shirt 2.0 cm and the trousers 2.5 cm through it (#33).
+            # Half a centimetre less up to there; the chest keeps its room (less there moved the crease up to spine_03)
+            mid = 0.5 * (L['navel'] + L['chest'])
+            belly = 0.01 - (0.005 * (1 - smoothstep(mid, mid + 0.06, vz)) if kind == 'coat' and length == 'hip' else 0.0)
+            off = base + belly * (1 - smoothstep(L['navel'], L['chest'], vz)) + 0.004 * smoothstep(L['navel'], L['chest'], vz)
             if p.get('collar', True) and kind != 'vest':
                 off = off + 0.012 * smoothstep(L['neck'] - 0.03, collar, vz)
             # room at the hem, over the belly and round the armholes: the layers under them move most there
