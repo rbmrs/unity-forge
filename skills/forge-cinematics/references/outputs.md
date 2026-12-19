@@ -81,7 +81,7 @@ A logo is a PNG the person gives, or the game's title set in its font. Over a bl
 ```
 ffmpeg -y -f lavfi -i color=c=black:s=1920x1080:r=30:d=3 -loop 1 -i <logo.png> \
   -filter_complex "[1:v]format=rgba,fade=in:st=0:d=0.5:alpha=1[l];[0:v][l]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p" \
-  -c:v libx264 -r 30 -t 3 Logs/cine/<trailer>/logo.mp4
+  -c:v libx264 -pix_fmt yuv420p -r 30 -t 3 Logs/cine/<trailer>/logo.mp4
 ```
 
 Cut a piece from a capture by frames (`in` / 30 = seconds at 30 fps), re-encoded so it starts on its exact frame:
@@ -115,7 +115,10 @@ Use fades sparingly: into and out of cards, and once before the logo. Game shot 
   fails on: not H.264 yuv420p; not 1920x1080 or 3840x2160; not 30 or 60 fps; outside 30-60 s; a black run of 0.5 s
   or more outside the holds and the 1 s fade at each end; a frozen run of 0.5 s or more outside the holds (a stalled
   capture, a held frame); and, only when the file has audio, integrated loudness outside -18 to -12 LUFS or a true
-  peak over -1 dBTP. Each piece was gated before the cut; this gates the assembly.
+  peak over -1 dBTP. It also decodes frames at 12 points across the file (each must be yuv420p at the header's size)
+  and checks every frame's time step is 1/fps, so a piece encoded differently inside a `-c copy` concat fails. A hold
+  is at most 5 s, and all holds together at most 25 % of the length; the result reports `held_s`. Each piece was
+  gated before the cut; this gates the assembly.
 - Contact sheet of the cut: one tile a second (`qa-loop.md`, the same command on the `.mp4` with
   `select='not(mod(n\,30))'`). Read it: card text readable, no black frames, cut order as in CUT.md.
 - Give the person the trailer, its contact sheet and CUT.md. Name the shots you are least sure of. Their notes become

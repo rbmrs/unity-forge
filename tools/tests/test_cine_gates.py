@@ -529,3 +529,101 @@ class Trailer(unittest.TestCase):
         self.assertAlmostEqual(cg._outside((10, 12), [(10.5, 11.0)], 32.0), 1.0)
         summary = 'Summary:\n  Integrated loudness:\n    I:         -14.2 LUFS\n  True peak:\n    Peak:       -1.6 dBFS'
         self.assertEqual(cg.parse_loudness(summary), (-14.2, -1.6))
+
+
+class ReviewFixes(unittest.TestCase):
+    """Review of the #15 gap fixes: bad measures fail, holds are capped, a mixed concat fails, no traceback on 0/0."""
+
+    def test_bad_visibility_values_fail(self):
+        for bad in (float('nan'), 'high', 1.5, -0.1, None, True):
+            log = make_log()
+            log['frames'][10]['subject_visible'] = bad
+            _, g = gates(log)
+            self.assertFalse(g['occlusion']['pass'], bad)
+            self.assertEqual(g['occlusion']['untested_frames'], 1, bad)
+
+    def test_limb_clip_null_is_untested(self):
+        for bad in (None, 'no', 0):
+            log = make_log()
+            log['frames'][10]['limb_clip'] = bad
+            _, g = gates(log)
+            self.assertFalse(g['clipping']['pass'], bad)
+            self.assertEqual(g['clipping']['limb_untested_frames'], 1, bad)
+
+    def test_feet_missing_on_some_shown_frames_fails(self):
+        log = make_log()
+        del log['frames'][20]['feet']
+        _, g = gates(log)
+        self.assertFalse(g['feet']['pass'])
+        self.assertEqual(g['feet']['frames_without_feet'], 1)
+
+    def test_holds_are_capped(self):
+        self.assertEqual(cg.hold_problems([(0, 5), (20, 23)], 40.0), [])
+        self.assertIn('at most 5 s', ' '.join(cg.hold_problems([(0, 60)], 40.0)))
+        self.assertIn('25%', ' '.join(cg.hold_problems([(0, 5), (10, 15), (20, 25)], 40.0)))
+        self.assertAlmostEqual(cg.held_seconds([(0, 5), (3, 6), (39, 45)], 40.0), 7.0)
+
+    def test_rate_and_pts(self):
+        self.assertIsNone(cg.parse_rate('0/0'))
+        self.assertIsNone(cg.parse_rate(None))
+        self.assertEqual(cg.parse_rate('30/1'), 30.0)
+        self.assertEqual(cg.pts_problems([i / 30 for i in range(90)], 30), [])
+        mixed = [i / 30 for i in range(60)] + [2.0 + i / 25 for i in range(50)]
+        self.assertTrue(cg.pts_problems(mixed, 30))
+
+    def test_zero_rate_is_a_failure_not_a_traceback(self):
+        from unittest import mock
+
+        class R:
+            def __init__(self, out='', err=''):
+                self.stdout, self.stderr, self.returncode = out, err, 0
+
+        def fake(cmd, **kw):
+            if cmd[0] == 'ffprobe' and 'stream=codec_type,codec_name,width,height,r_frame_rate,pix_fmt:format=duration' in cmd:
+                return R(json.dumps({'streams': [{'codec_type': 'video', 'codec_name': 'h264', 'width': 1920,
+                                                  'height': 1080, 'r_frame_rate': '0/0', 'pix_fmt': 'yuv420p'}],
+                                     'format': {'duration': '32.0'}}))
+            if cmd[0] == 'ffprobe' and 'packet=pts_time' in cmd:
+                return R('\n'.join(f'{i / 30:.6f}' for i in range(960)))
+            if cmd[0] == 'ffprobe':
+                return R(json.dumps({'frames': [{'pix_fmt': 'yuv420p', 'width': 1920, 'height': 1080,
+                                                 'pts_time': '0.0'}]}))
+            return R()
+        with tempfile.NamedTemporaryFile(suffix='.mp4') as f, mock.patch.object(cg.subprocess, 'run', fake):
+            g = cg.gate_trailer(f.name)
+        self.assertFalse(g['pass_'])
+        self.assertIn('frame rate', ' '.join(g['problems']))
+
+
+def make_piece(path, seconds, pix='yuv420p', fps=30):
+    subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i',
+                    f'testsrc2=s=1920x1080:r={fps}:d={seconds}', '-c:v', 'libx264', '-preset', 'ultrafast',
+                    '-crf', '30', '-pix_fmt', pix, '-r', str(fps), path], check=True)
+
+
+@unittest.skipUnless(HAS_FFMPEG, 'needs ffmpeg')
+class MixedConcat(unittest.TestCase):
+    def concat(self, d, pieces):
+        lst = os.path.join(d, 'list.txt')
+        with open(lst, 'w') as f:
+            f.write(''.join(f"file '{p}'\n" for p in pieces))
+        out = os.path.join(d, 'cut.mp4')
+        subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-c', 'copy',
+                        out], check=True)
+        return out
+
+    def test_mixed_pieces_fail(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b, c = (os.path.join(d, n) for n in ('a.mp4', 'b.mp4', 'c.mp4'))
+            make_piece(a, 16)
+            make_piece(b, 16, pix='yuv444p')
+            make_piece(c, 16, fps=25)
+            g = cg.gate_trailer(self.concat(d, [a, a]))
+            self.assertTrue(g['pass_'], g['problems'])
+            self.assertEqual(g['held_s'], 0.0)
+            g = cg.gate_trailer(self.concat(d, [a, b]))
+            self.assertFalse(g['pass_'])
+            self.assertIn('yuv444p', ' '.join(g['problems']))
+            g = cg.gate_trailer(self.concat(d, [a, c]))
+            self.assertFalse(g['pass_'])
+            self.assertIn('frame steps', ' '.join(g['problems']))

@@ -110,6 +110,10 @@ TRAILER_FPS = (30.0, 60.0)   # trailer: frame rates
 BLACK_MAX_S = 0.5            # trailer: a black run this long fails (outside a declared hold and the 1 s fade at each end)
 FREEZE_MAX_S = 0.5           # trailer: a frozen run this long fails (outside a declared hold: a title card, the logo)
 FADE_S = 1.0                 # trailer: black allowed in the first and last second (fade in, fade out)
+HOLD_MAX_S = 5.0             # trailer: one --hold span at most this long (a title card, the logo)
+HOLD_MAX_SHARE = 0.25        # trailer: all --hold spans together at most this share of the length
+SAMPLE_POINTS = 12           # trailer: decoded frames sampled across the file for pixel format and size
+PTS_TOL = 0.1                # trailer: a frame-to-frame time step this many frames off 1/fps is a rate change
 LOUDNESS_LUFS = (-18.0, -12.0)   # trailer with audio: integrated loudness range (web video: about -14)
 TRUE_PEAK_DBTP = -1.0        # trailer with audio: true peak at most this
 
@@ -363,16 +367,17 @@ def gate_feet(log):
     shots = shot_of(log)
     shown = [fr for fr in frames if feet_shown(shots.get(fr['index']))]
     problems = []
-    if not any(fr.get('feet') for fr in shown):
-        problems.append(f'{len(shown)} frames show the subject\'s feet but the log has no feet (feet_source '
-                        f'{log.get("feet_source", "?")}): mark the shots "feet_visible": false if the feet are out of '
-                        f'frame, else log the feet')
+    footless = [fr['index'] for fr in shown if not fr.get('feet')]
+    if footless:
+        problems.append(f'{len(footless)} of {len(shown)} frames show the subject\'s feet but log no feet (first: frame '
+                        f'{footless[0]}; feet_source {log.get("feet_source", "?")}): mark the shots "feet_visible": false '
+                        f'if the feet are out of frame, else log the feet')
     elif not any(f.get('contact') for fr in shown for f in (fr.get('feet') or {}).values()):
         problems.append(f'{len(shown)} frames show the subject\'s feet but no foot ever plants (no contact frames): '
                         f'nothing to measure; mark the shots "feet_visible": false if the feet are out of frame')
     ok = not problems and value is not None and value < FOOT_DRIFT_CM
     return gate('feet', 'Feet planted (max drift per contact)', value, FOOT_DRIFT_CM, 'cm', ok,
-                contacts=len(contacts), frames_feet_shown=len(shown),
+                contacts=len(contacts), frames_feet_shown=len(shown), frames_without_feet=len(footless),
                 contacts_over=sum(1 for c in contacts if c['drift_cm'] >= FOOT_DRIFT_CM), worst=worst[:5],
                 problems=problems)
 
@@ -390,11 +395,11 @@ def subject_shots_frames(log):
 
 def gate_clipping(log):
     near = [fr['index'] for fr in log['frames'] if fr.get('near_clip')]
-    limb = [fr['index'] for fr in log['frames'] if fr.get('limb_clip')]
+    limb = [fr['index'] for fr in log['frames'] if fr.get('limb_clip') is True]
     n = len(set(near) | set(limb))
     # the limb half needs a limb test on every frame that shows the subject: a log without one measured nothing
     shown = subject_shots_frames(log)
-    untested = [fr['index'] for fr in shown if 'limb_clip' not in fr]
+    untested = [fr['index'] for fr in shown if not isinstance(fr.get('limb_clip'), bool)]   # null, missing: untested
     problems = []
     if untested:
         problems.append(f'{len(untested)} of {len(shown)} subject frames have no limb test (limb_source '
@@ -408,6 +413,14 @@ def gate_clipping(log):
                 n <= CLIP_FRAMES and not untested, near_clip_frames=near[:20], limb_clip_frames=limb[:20],
                 limb_clip_count=len(limb), limb_untested_frames=len(untested), limb_source=log.get('limb_source'),
                 limb_min_clearance_cm=round(min(clear), 2) if clear else None, problems=problems)
+
+
+def visible_of(fr):
+    """A frame's subject_visible when it is a finite number in 0..1, else None (untested: the frame fails)."""
+    v = fr.get('subject_visible')
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0.0 <= v <= 1.0:
+        return None
+    return float(v)
 
 
 def gate_occlusion(log):
@@ -424,17 +437,17 @@ def gate_occlusion(log):
             exempt += 1
             continue
         checked += 1
-        v = fr.get('subject_visible')
+        v = visible_of(fr)
         if v is None:
-            untested.append(fr['index'])
+            untested.append(fr['index'])   # missing, null, NaN, not a number or outside 0..1: not a measure
         elif v < VISIBLE_MIN:
             low.append({'frame': fr['index'], 'shot': s.get('name'), 'visible': round(v, 3)})
-    vals = [fr['subject_visible'] for fr in log['frames'] if fr.get('subject_visible') is not None
+    vals = [visible_of(fr) for fr in log['frames'] if visible_of(fr) is not None
             and fr['index'] in shots and shots[fr['index']].get('subject') is not False
             and not (shots[fr['index']].get('type') == 'reveal' or shots[fr['index']].get('occluded'))]
     problems = []
     if untested:
-        problems.append(f'{len(untested)} of {checked} subject frames have no visibility test (occlusion_source '
+        problems.append(f'{len(untested)} of {checked} subject frames have no valid visibility measure (occlusion_source '
                         f'{log.get("occlusion_source", "none")})')
     if low:
         w = min(low, key=lambda x: x['visible'])
@@ -674,6 +687,80 @@ def _outside(span, holds, total, fade=0.0):
     return max((x1 - x0 for x0, x1 in left), default=0.0)
 
 
+def parse_rate(text):
+    """fps from ffprobe's "num/den"; None for 0/0, a zero denominator or junk."""
+    try:
+        num, den = str(text).split('/')
+        num, den = float(num), float(den)
+    except (ValueError, TypeError):
+        return None
+    return num / den if den and num > 0 else None
+
+
+def held_seconds(holds, total):
+    """Seconds covered by the holds inside 0..total, overlaps counted once."""
+    spans = sorted((max(0.0, a), min(total, b)) for a, b in holds if min(total, b) > max(0.0, a))
+    out, end = 0.0, None
+    for a, b in spans:
+        if end is None or a > end:
+            out += b - a
+            end = b
+        elif b > end:
+            out += b - end
+            end = b
+    return out
+
+
+def hold_problems(holds, total):
+    out = []
+    for a, b in holds:
+        if b - a > HOLD_MAX_S:
+            out.append(f'--hold {a:g}-{b:g} is {b - a:.2f} s: a hold is at most {HOLD_MAX_S:g} s (one title card or '
+                       f'the logo)')
+    held = held_seconds(holds, total)
+    if total > 0 and held > HOLD_MAX_SHARE * total:
+        out.append(f'--hold spans cover {held:.2f} s of {total:.2f} s: at most {HOLD_MAX_SHARE:.0%} of the length '
+                   f'may be held')
+    return out
+
+
+def pts_problems(times, fps):
+    """Frame-time steps (sorted presentation times, s) that are not 1/fps within PTS_TOL frames: a piece at another
+    frame rate inside a concat, a dropped or doubled stretch."""
+    if not fps or len(times) < 2:
+        return []
+    ts = sorted(times)
+    step = 1.0 / fps
+    bad = [(a, b - a) for a, b in zip(ts, ts[1:]) if abs((b - a) - step) > PTS_TOL * step]
+    if not bad:
+        return []
+    return [f'{len(bad)} frame steps are not 1/{fps:g} s (first at {bad[0][0]:.3f} s: {bad[0][1] * 1000:.1f} ms): '
+            f'a piece at another frame rate, or dropped frames']
+
+
+def probe_frames(path, duration):
+    """(every video packet's pts in s, [(pix_fmt, width, height, t)] of frames decoded at SAMPLE_POINTS spread
+    across the file): the stream header alone misses a mixed piece in a concat."""
+    pk = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time',
+                         '-of', 'csv=p=0', path], capture_output=True, text=True).stdout
+    times = []
+    for x in pk.split():
+        try:
+            times.append(float(x.strip(',')))
+        except ValueError:
+            pass
+    pts = [i * duration / SAMPLE_POINTS for i in range(SAMPLE_POINTS)] if duration > 0 else [0.0]
+    intervals = ','.join(f'{t:.3f}%+#1' for t in pts)
+    fr = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-read_intervals', intervals,
+                         '-show_entries', 'frame=pix_fmt,width,height,pts_time', '-of', 'json', path],
+                        capture_output=True, text=True).stdout
+    try:
+        frames = json.loads(fr or '{}').get('frames', [])
+    except ValueError:
+        frames = []
+    return times, [(f.get('pix_fmt'), f.get('width'), f.get('height'), f.get('pts_time')) for f in frames]
+
+
 def gate_trailer(path, holds=(), length=TRAILER_S):
     """An assembled trailer: ffprobe spec (H.264, yuv420p, 1080p or 4K, 30 or 60 fps), length inside 30-60 s, no
     black run of BLACK_MAX_S (outside the 1 s fade at each end and the declared holds), no frozen run of FREEZE_MAX_S
@@ -693,8 +780,11 @@ def gate_trailer(path, holds=(), length=TRAILER_S):
         return gate('trailer', 'Trailer (spec, length, black, frozen, loudness)', None, None, '', False, path=path,
                     problems=['no video stream'])
     v = vids[0]
-    num, den = v['r_frame_rate'].split('/')
-    fps = float(num) / float(den)
+    fps = parse_rate(v.get('r_frame_rate'))
+    problems += hold_problems(holds, dur)
+    if fps is None:
+        problems.append(f"frame rate {v.get('r_frame_rate')!r} unreadable: want "
+                        + ' or '.join(f'{f:g}' for f in TRAILER_FPS))
     if v.get('codec_name') != 'h264':
         problems.append(f"codec {v.get('codec_name')} != h264")
     if v.get('pix_fmt') != 'yuv420p':
@@ -702,8 +792,18 @@ def gate_trailer(path, holds=(), length=TRAILER_S):
     if (v.get('width'), v.get('height')) not in TRAILER_RES:
         problems.append(f"resolution {v.get('width')}x{v.get('height')}: want "
                         + ' or '.join(f'{w}x{h}' for w, h in TRAILER_RES))
-    if not any(abs(fps - f) < 0.01 for f in TRAILER_FPS):
+    if fps is not None and not any(abs(fps - f) < 0.01 for f in TRAILER_FPS):
         problems.append(f'fps {fps:.3f}: want ' + ' or '.join(f'{f:g}' for f in TRAILER_FPS))
+    times, sampled = probe_frames(path, dur)
+    problems += pts_problems(times, fps)
+    mixed = sorted({(p, w, h) for p, w, h, _ in sampled} - {('yuv420p', v.get('width'), v.get('height'))},
+                   key=str)
+    if not sampled:
+        problems.append('no frame decoded from the file')
+    for p, w, h in mixed:
+        at = [t for pp, ww, hh, t in sampled if (pp, ww, hh) == (p, w, h)]
+        problems.append(f'decoded frames at {", ".join(str(t) for t in at[:3])} s are {p} {w}x{h}, not yuv420p '
+                        f'{v.get("width")}x{v.get("height")}: a piece in the concat was encoded differently')
     lo, hi = length
     if not lo <= dur <= hi:
         problems.append(f'length {dur:.2f} s: want {lo:g}-{hi:g} s')
@@ -732,8 +832,9 @@ def gate_trailer(path, holds=(), length=TRAILER_S):
             problems.append(f'true peak {peak} dBTP > {TRUE_PEAK_DBTP:g}')
     return gate('trailer', 'Trailer (spec, length, black, frozen, loudness)', round(dur, 3), list(length), 's',
                 not problems, path=path, codec=v.get('codec_name'), pix_fmt=v.get('pix_fmt'),
-                resolution=[v.get('width'), v.get('height')], fps=round(fps, 3), duration_s=round(dur, 3),
-                holds=[list(h) for h in holds], black=[list(x) for x in black], frozen=[list(x) for x in freeze],
+                resolution=[v.get('width'), v.get('height')], fps=round(fps, 3) if fps else None, duration_s=round(dur, 3),
+                holds=[list(h) for h in holds], held_s=round(held_seconds(holds, dur), 3),
+                frames_probed=len(times), frames_decoded=len(sampled), black=[list(x) for x in black], frozen=[list(x) for x in freeze],
                 audio=bool(auds), loudness_lufs=lufs, true_peak_dbtp=peak,
                 loudness='measured' if auds else 'no audio stream: not measured', problems=problems)
 
@@ -785,7 +886,7 @@ def main(argv=None):
             return 2
         g['pass'] = g.pop('pass_')
         print(f"{'PASS' if g['pass'] else 'FAIL'}  {g['name']:<45} {g['value']} s  (in {g['threshold']}); "
-              f"audio: {g.get('loudness')}")
+              f"held {g.get('held_s')} s; audio: {g.get('loudness')}")
         for pr in g['problems']:
             print(f'      {pr}')
         if a.json:
