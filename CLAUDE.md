@@ -35,6 +35,9 @@ This repo is the kit, not a game. Games are created elsewhere (`$UNITY_FORGE_GAM
   its own editor asmdef. Timeline clip and track classes are ScriptableObjects: one class per file, named as the file.
   `forge.py cine` reads the player's frame log with `tools/cine_gates.py`, `forge.py cine-build` checks BEATS.json with
   `tools/cine_beats.py`: new-game copies both into `Scripts/` beside `forge.py`, so keep them standalone (stdlib).
+- `skills/forge-cinematics/` documents `cine-build`, `cine` and `cine --blender`: when a flag, gate limit, preset or
+  sheet field changes in `forge.py`, `cine_beats.py`, `cine_gates.py` or `tools/blender/cine_*.py`, change its references
+  too. A game's `Scripts/` has no `blender/`, so the skill runs `--blender` from the kit's `forge.py` with `--game`.
 - `forge.py cine <name> --blender` is the hero-shot path: `tools/blender/cine_shot.py` (with `cine_motion.py`,
   `cine_camera.py`, vendored from the blender-animator skill onto `rigmap.py`) renders `Cinematics/<name>/HERO.json`
   and writes the same frame log as Unity, so `cine_gates.py` gates both. `cine_common.py` is stdlib (tests import it).

@@ -1,18 +1,19 @@
-# Beat sheets: BEATS.json -> a Timeline cutscene
+# Beat sheets: BEATS.json (Timeline cutscene) and HERO.json (Blender hero shot)
 
-Draft for the forge-cinematics skill (issue #15, step 2). The full SKILL.md comes in step 6.
-
-A cutscene is one file, `Cinematics/<name>/BEATS.json` in the game. Every row is pinned to frames.
-Fixes are number edits in BEATS.json and a rerun. Do not edit the Timeline by hand: the next build replaces it.
+A cinematic is one file in the game, pinned to frames: `Cinematics/<name>/BEATS.json` for a Unity cutscene, or
+`Cinematics/<name>/HERO.json` for a Blender hero shot. Both use the same beat fields, so a beat reads the same in both
+paths. Fixes are number edits in the sheet and a rerun. Do not edit the Timeline, the prefab, `STORYBOARD.md` or
+`hero.blend` by hand: the next build replaces them.
 
 ```
+python3 Scripts/cine_beats.py check Cinematics/<name>/BEATS.json        # the sheet alone: errors, warnings
 python3 Scripts/forge.py cine-build <name>          # check, STORYBOARD.md, build the Timeline + prefab
 python3 Scripts/forge.py build --development
 python3 Scripts/forge.py play --scenario 1 --offscreen --extra "-cutscene <name> -cutscene-quit"   # runtime check
 python3 Scripts/forge.py cine <name> --scenario 1 --format store stills                            # capture + gates
 ```
 
-## Format
+## BEATS.json
 
 ```json
 {
@@ -36,40 +37,28 @@ python3 Scripts/forge.py cine <name> --scenario 1 --format store stills         
 
 | Field | Meaning |
 |---|---|
-| `fps` | Frames per second of the frame numbers. Use the capture's `--fps`. |
+| `name` | Optional. When present it must equal the folder's name. |
+| `fps` | Frames per second of the frame numbers, 1-120. Use the capture's `--fps` (30 by default). |
 | `subject` | Optional. The object to frame and drive. Default: tag Player, else the object named Player. |
-| `frames` | `[first, last]`, inclusive, capture-wide. The first beat starts at 0. Each beat starts on the frame after the last one. No gaps, no overlaps. |
-| `shot` | `establishing`, `follow`, `over_shoulder`, `action` or `reveal`. Each is a preset (table below). |
+| `note` | Optional, top level or per beat: free text for STORYBOARD.md. |
+| `id` | Letters, digits, `_` and `-`; unique. It names the shot in the frame log and the stills. |
+| `frames` | `[first, last]`, inclusive, capture-wide. The first beat starts at 0. Each beat starts on the frame after the last one. No gaps, no overlaps. Under 12 frames is a warning. |
+| `shot` | `establishing`, `follow`, `over_shoulder`, `action` or `reveal`. Each is a preset (`camera.md`). |
 | `action` | `idle`, `walk`, `run`, `attack`, or `{"do": "run", "heading": 30}`, or `{"do": "attack", "at": [310]}`. |
-| `heading` | Degrees from the subject's facing at frame 0. Plus is to its right. |
-| `at` | Frames on which an attack starts. Default: the beat's first frame. |
+| `heading` | Degrees from the subject's facing at frame 0. Plus is to its right. Walk and run only. |
+| `at` | Frames on which an attack starts, rising, inside the beat. Default: the beat's first frame. |
 | `camera.angle` | Degrees round the subject from straight behind. Plus is to its right; 180 is in front. |
-| `camera.dist` | Metres from the aim point, along the ground. Follow only: `"auto"` puts the subject at 60% of the frame height. |
+| `camera.dist` | Metres from the aim point, along the ground, above 0. Follow only: `"auto"` puts the subject at 60 % of the frame height. |
 | `camera.height` | Metres above the subject's feet. Follow only: `"auto"` is 10 degrees down. |
-| `camera.lens` | Full-frame focal length in mm: 24 wide, 35–50 normal, 85 tight. |
+| `camera.lens` | Full-frame focal length, 8-300 mm: 24 wide, 35-50 normal, 85 tight. |
 | camera numbers | One number holds. `[start, end]` eases over the beat (smoothstep). Omitted: the preset's value. |
-| `transition` | Into this beat: `"cut"`, or `{"blend": N}`. A blend takes the first N frames of this beat. The first beat must cut. |
-| `whip` | `true`: the jitter gate skips the beat. Use it for an action shot's whip pan only. |
-| `stills` | Frames (capture-wide, inside the beat) kept as store stills. Each one is also a Timeline signal. |
+| `transition` | Into this beat: `"cut"`, or `{"blend": N}`. A blend takes the first N frames of this beat. The first beat must cut. A blend may not be longer than either beat. |
+| `whip` | `true`: the jitter gate skips the beat. Use it for an action shot's whip pan only (other shots: a warning). |
+| `stills` | Frames (capture-wide, inside the beat) kept as store stills. Each one is also a Timeline signal. The beat's middle frame is always a still too. |
 | `subject_in_frame` | `false`: no subject to frame. The framing gate skips the beat. |
-| `height_pct` | `[low, high]`: the subject's height band in % of the frame. Default: follow 55–65, others none. |
-| `note` | Free text for STORYBOARD.md. |
+| `height_pct` | `[low, high]`, 0-100: the subject's height band in % of the frame. Default: follow 55-65, others none. |
 
-Unknown keys are errors, so `"duration"` or `"slowly"` cannot slip in. Check a sheet alone with
-`python3 Scripts/cine_beats.py check Cinematics/<name>/BEATS.json`.
-
-## Presets
-
-| Shot | angle | dist m | height m | lens mm | Rig |
-|---|---|---|---|---|---|
-| establishing | 0 → 60 | 8 | 3.5 | 24 | world: holds the direction the subject faced on the beat's first frame |
-| follow | 30 | auto | auto | 33 | target: turns with the subject's smoothed heading |
-| over_shoulder | 20 | 1.8 | 1.7 | 40 | target; the aim sits left of centre |
-| action | 60 | 3.2 | 0.6 | 28 | target; quick damping (0.1 s) |
-| reveal | 160 | 1.6 → 6 | 1.2 → 4 | 35 | world: pulls out and cranes up |
-
-Every rig is a Cinemachine 3 camera: CinemachineOrbitalFollow (sphere) and CinemachineRotationComposer.
-Each rig aims at a CineTarget: the subject's root, smoothed, at mid-body, 0.5 m ahead. A `whip` beat has no damping.
+Unknown keys are errors, so `"duration"` or `"slowly"` cannot slip in.
 
 ## What the build makes
 
@@ -81,33 +70,90 @@ Each rig aims at a CineTarget: the subject's root, smoothed, at mid-body, 0.5 m 
   - **Stills**: a signal on each still frame.
 - `Assets/Resources/Cinematics/<name>.prefab`: the PlayableDirector, the beat cameras and `CineCutscene`.
 - `Cinematics/<name>/STORYBOARD.md`: the beats as a table. It is generated, so do not edit it.
+- `Logs/cine/<name>/beats.build.json`: the normalised rows CineBuilder read (preset defaults filled in).
 
 In game code: `CineCutscene.Play("<name>", player, c => { /* the game has the camera back */ });`.
 The prefab binds itself to the scene at runtime: the main camera's brain, the subject and a CineTarget.
-Screen-space UI hides while the cutscene plays.
+Screen-space UI hides while the cutscene plays. A development player plays one alone with
+`-cutscene <name>` (`-cutscene-warmup N` frames first, 15 by default; `-cutscene-quit` quits with 0 at the end).
 
 ## The subject moves through the game's own motor
 
-The Subject track never plays animation clips. A Timeline animation track would override the Animator
-Controller and bypass the CharacterAnimator bridge. The track calls `ICineActor.CineAct(action, direction,
-attack)` each frame. The game's motor obeys its usual rules:
+The Subject track never plays animation clips. A Timeline animation track would override the Animator Controller
+and bypass the CharacterAnimator bridge. The track calls `ICineActor.CineAct(action, direction, attack)` each frame.
+The game's motor obeys its usual rules:
 
 - The body does not move while an action plays.
 - A new heading turns the body in place first. Then it walks or runs at the clips' measured speeds.
 
-The tracer's actor is `TracerCineActor`. It writes the same `TracerInput` that a player or the autopilot
-writes. A game with no `ICineActor` keeps its subject standing, and the log shows a warning.
+The tracer's actor is `TracerCineActor`. It writes the same `TracerInput` that a player or the autopilot writes. A
+game with no `ICineActor` keeps its subject standing, and the log shows a warning. A new game implements
+`ICineActor` on its player once, next to its input.
 
-A run is distance: a run of N frames covers about `(N / fps − 0.2) × run speed` metres. Measure the
-route against the scene before you choose `heading` and the frame span. A body that runs into a collider
-slides its feet.
+A run is distance: a run of N frames covers about `(N / fps - 0.2) x run speed` metres. Measure the route against
+the scene before you choose `heading` and the frame span. A body that runs into a collider slides its feet.
 
 ## Capture
 
 `forge.py cine <name>` steps the Timeline by hand (frame k at k / fps). The log reports
-"Timeline frame drift: at most 0.000 frames". Each beat becomes a shot in the frame log. The log carries
-the beat's type, its height band, `whip` and `blend_in`. The framing gate skips the height band during a
-blend-in, but still checks the safe area there. The jitter gate measures blends as normal frames. A
-short blend between distant cameras fails it, so make the blend longer, or use a cut.
+"Timeline frame drift: at most 0.000 frames". Each beat becomes a shot in the frame log, with its type, its height
+band, `whip` and `blend_in`. `cine` refuses a BEATS.json newer than its built prefab, and warns when the player is
+older than the prefab: run `cine-build` and `build --development` first.
 
-`cine` refuses a BEATS.json newer than its built prefab. Run `cine-build` and `build --development` first.
+## HERO.json (Blender hero shot)
+
+The beat fields above (`id`, `frames`, `shot`, `action`, `camera`, `transition`, `whip`, `stills`, `height_pct`,
+`subject_in_frame`, `note`), plus the keys only a Blender render needs:
+
+```json
+{
+  "name": "hero",
+  "fps": 30,
+  "resolution": [1920, 1080],
+  "character": "Assets/Characters/Player/Player.character.json",
+  "clips": {"walk": "Walk_Loop"},
+  "facing": 0,
+  "keyart": {"frame": 120, "resolution": [3840, 2160]},
+  "look": {"ground": [0.32, 0.30, 0.27], "sun_elevation": 28, "sun_azimuth": 140},
+  "beats": [
+    {"id": "b01_walk", "frames": [0, 74], "shot": "follow", "action": "walk",
+     "camera": {"angle": [160, 165], "dist": [3.2, 2.6], "height": 1.5, "lens": [40, 45], "aim_height": 1.2}},
+    {"id": "b02_stop", "frames": [75, 134], "shot": "follow", "action": "idle", "transition": {"blend": 16},
+     "camera": {"angle": [165, 170], "dist": [2.6, 1.8], "height": 1.55, "lens": [45, 55], "aim_height": 1.35}}
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `resolution` | `[width, height]` of the frames. There is no `--4k` and no vertical pass on this path. |
+| `character` | A forge `<Name>.character.json` (its model and slot clips), or an FBX with `"sources"` (clip files) beside it. Relative to the game root. Default: the Player's character.json. |
+| `clips` | Optional: action -> clip name. Overrides the character's slots. |
+| `facing` | Degrees: the character walks along Blender +Y, turned this much to its right. |
+| `keyart` | Optional: `frame` (default: the last beat's middle), `resolution`, and `camera` (a still camera with its own angle, dist, height, lens, aim_height; no spring). |
+| `look` | Optional: `ground`, `sky` (RGB 0-1), `sun_elevation`, `sun_azimuth`, `sun_strength`, `sky_strength`, `samples`. |
+| `action` | `idle`, `walk`, `run`, or the name of any clip in the character's sources. No `heading`, no `at`. |
+| `camera.height` | Metres above the ground (the feet). |
+| `camera.aim_height` | Metres above the ground the camera aims at. Default: half the character's height. |
+| `transition` | A change of clip always crossfades, centred on the beat's first frame: `{"blend": N}` frames, else 12 (also for `"cut"`). The camera never cuts: a hero shot is one continuous take. |
+
+Unlike BEATS.json, the HERO.json check does not reject unknown keys: read the sheet twice. The format's reference is
+the docstring of `tools/blender/cine_common.py`.
+
+## The fix loop: number edits only
+
+1. Read the failed gate's row in `gates.json` and the contact sheet (`qa-loop.md`). Find the beat by its frame.
+2. Change one or two numbers in that beat. Write the change and its reason in `Cinematics/<name>/QA.md`.
+3. Rerun: `cine-build`, `build --development`, `cine` (Blender: `cine --blender --preview`).
+4. Compare the same rows and the same frames. Keep the change only when the failed row got better and no other got worse.
+
+| Failure | Number to change |
+|---|---|
+| framing: subject too small or too large in a follow | `dist` (or `"auto"`), then `lens` |
+| framing: subject leaves the safe area in a turn | a longer beat for the turn, a wider `lens`, or `angle` nearer the heading |
+| jitter: spike at a blend | `blend` 20-30 frames, or `"cut"` |
+| jitter: an intended whip | `whip: true` on its own short action beat |
+| feet: slide in a run | shorten the run's frames or change `heading` so it ends before a collider |
+| feet: slide in a turn in place | give the turn more frames before the run starts |
+| clipping: camera inside a prop | `angle`, `dist` or `height` away from the prop |
+| steam: too short or too long | add or cut frames (30-60 s) |

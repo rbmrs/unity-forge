@@ -1,6 +1,6 @@
 ---
 name: forge-game
-description: 'How to build a Unity 6 game with unity-forge (macOS first, Windows too; one Python command line, tools/forge.py): creating the project, the design doc, art style, editor steps, headless builds and plays, art, UI, camera, gameplay depth, playtest rounds with the person, and commit discipline. Use at the start of every Unity game session and whenever deciding about art, UI, story, feel, editor work or commits. Mobile games add forge-mobile; every sound goes through forge-sound; every character that moves goes through forge-characters; every environment model (props, buildings with doors, vehicles, trees) goes through forge-models.'
+description: 'How to build a Unity 6 game with unity-forge (macOS first, Windows too; one Python command line, tools/forge.py): creating the project, the design doc, art style, editor steps, headless builds and plays, art, UI, camera, gameplay depth, playtest rounds with the person, and commit discipline. Use at the start of every Unity game session and whenever deciding about art, UI, story, feel, editor work or commits. Mobile games add forge-mobile; every sound goes through forge-sound; every character that moves goes through forge-characters; every environment model (props, buildings with doors, vehicles, trees) goes through forge-models; every cutscene, trailer, store video, GIF or key art goes through forge-cinematics.'
 ---
 
 # Build a game (Unity)
@@ -8,7 +8,7 @@ description: 'How to build a Unity 6 game with unity-forge (macOS first, Windows
 You build one small but premium-looking Unity game with the person. `<forge>` = `${CLAUDE_PLUGIN_ROOT}`, the
 installed unity-forge plugin (the folder holding `templates/` and `tools/`); quote it if it has spaces. Games live in
 `$UNITY_FORGE_GAMES`, else `~/UnityGames`.
-Use **forge-sound** for every sound, **forge-characters** for every character that moves, **forge-models** for every environment model, and **forge-mobile** for an Android phone game (its root has `Platform.json`).
+Use **forge-sound** for every sound, **forge-characters** for every character that moves, **forge-models** for every environment model, **forge-cinematics** for every cutscene, trailer, store video, GIF and key art, and **forge-mobile** for an Android phone game (its root has `Platform.json`).
 
 Every command here is the macOS form and runs from any terminal (zsh, bash). On Windows write `python` (or `py`) for
 `python3`; nothing else changes.
@@ -314,6 +314,8 @@ Look at the PNGs from `shot` (and from in-play captures, below) before calling a
 - **Desktop quality bar:** main menu, settings (volume, resolution, mouse sensitivity), pause with back navigation on
   Escape, save/load where it fits, HUD, sound on every event, clear win/lose, a release build for the person's desktop OS
   (IL2CPP where the toolchain has it, else Mono). Mobile: see forge-mobile.
+- **Store and marketing pass** (when the person asks for a store page, a trailer or cutscenes): **forge-cinematics**
+  makes the cutscenes, the trailer edit, the Steam video, a GIF, store stills and key art from the game itself, gated.
 - **Performance audit** before each playtest build: `python3 Scripts/forge.py build --development`, then
   `python3 Scripts/forge.py play --render --seconds 50 --extra "-perf"`. The template's `PerfProbe` turns vSync off, measures 30 s and
   writes `perf.txt` beside the player. Give the game an `-autoplay` flag so the audit plays itself through events.

@@ -8,7 +8,7 @@
     {
       "name": "unity-forge",
       "source": "./",
-      "description": "Unity game kit: forge-game, forge-sound and forge-mobile skills, with the project template, art style guides and Freesound picker they use."
+      "description": "Unity game kit: forge-game, forge-sound, forge-characters, forge-models, forge-cinematics and forge-mobile skills, with the project template, art style guides and Freesound picker they use."
     }
   ]
 }

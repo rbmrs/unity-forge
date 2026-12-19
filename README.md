@@ -111,6 +111,8 @@ skills/forge-models          environment models: download or build in Blender, r
                              moving parts (doors, chests, vehicles, buildings with doors) and trees with wind
 skills/forge-characters      playable characters: animation slots per genre, CC0 packs, Humanoid import, Animator, checks;
                              standard set (8-way, crouch, turns, upper-body combo, reactions), override controllers
+skills/forge-cinematics      cutscenes (BEATS.json -> Timeline), captures, store/Steam/vertical/GIF/stills, gates,
+                             Blender hero shots and key art, the trailer edit
 skills/forge-mobile          Android phone games: rendering budgets, touch, APK
 tools/art-style.py           pick / adopt one of 100 art styles (docs/art-styles/)
 tools/sfx.py                 Freesound search, download, measure, credit (no API key)
@@ -118,7 +120,10 @@ tools/tracer.py              the tracer build behind forge.py tracer (lanes, sta
 tools/characters.py          characters: sets, seed, get, adopt, add, build, gate-unity, override, adapt, measure, gate, sheet, check
                              (`characters.py seed mcof "<zip>"`: modelled fantasy outfits for dressed characters)
 tools/models.py              models: style, search, get, build, restyle, import, measure, gate, sheet, parts, adopt
-tools/blender/               Blender-side scripts (run in blender -b): char_*.py for clips, model_*.py for models
+tools/cine_beats.py          cinematics: BEATS.json check, STORYBOARD.md, the rows CineBuilder reads (new-game copies it)
+tools/cine_gates.py          cinematics: jitter, framing, feet, clipping and output-spec gates on a frame log (copied too)
+tools/blender/               Blender-side scripts (run in blender -b): char_*.py for clips, model_*.py for models,
+                             cine_*.py for hero shots
 ```
 
 Environment: `UNITY_FORGE_GAMES` (games folder), `UNITY_FORGE_CACHE` (download cache, default `~/.cache/unity-forge`), `UNITY_HUB_EDITORS` (more editor folders, besides Unity Hub's own and
