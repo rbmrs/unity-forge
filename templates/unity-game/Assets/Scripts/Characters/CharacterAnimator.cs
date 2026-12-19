@@ -122,6 +122,8 @@ namespace __PROJECT__.Characters
         public float stepTime = 0.22f;
         [Tooltip("Metres (at scale 1) a stepping foot lifts at the middle of its step.")]
         public float stepLift = 0.07f;
+        [Tooltip("On the ground, a velocity asked into a collider in the way (a wall, a prop) becomes the slide along it that the body's CharacterController (or capsule) makes, before the legs are told (SlideAlong), and so does the velocity Move returns (a coast, a 2D tree's lag): the legs slow down to the slide, and TurnThenMove turns the body along it, then travels. Nearly head-on (the slide under HeadOnShare of the speed) and in a corner closed to the way asked the body stands. Off, the collider deflects the body under legs that still run the way asked: a run 45 degrees into a wall skidded the stance feet 28 cm, a landing foot deflected off a prop 8.4 cm. Needs a CharacterController or an upright CapsuleCollider on the body or a parent; a body a NavMeshAgent moves is left alone.")]
+        public bool slideAlongColliders = true;
 
         /// <summary>A foot touched the ground in a locomotion clip: 0 for the first foot, 1 for the second, ...</summary>
         public event Action<int> Footstep;
@@ -206,6 +208,14 @@ namespace __PROJECT__.Characters
         readonly Vector3[] posePos = new Vector3[2];
         readonly Quaternion[] posePose = new Quaternion[2];
         bool poseSeen, toeSeen;
+        Collider capsule;                                   // the body's CharacterController or capsule (SlideAlong)
+        int capsuleLook = int.MinValue;                     // the frame it was looked for (looked for again while none)
+        bool agentMoves;                                    // a NavMeshAgent moves the body: no slide
+        readonly RaycastHit[] slideHits = new RaycastHit[8];
+        readonly Vector3[] wallNormal = new Vector3[2];     // this frame's walls in the way (flat, out of the wall)
+        int walls, wallFrame = -1;
+        Vector3 wallAt, castWay, slideIn, slideOut;
+        bool headOn;                                        // the last slide asked counted as head-on (hysteresis)
 
         public Animator Animator => animator != null ? animator : animator = GetComponent<Animator>();
 
@@ -239,6 +249,8 @@ namespace __PROJECT__.Characters
         /// dash, a knockback or any impulse the motor drives itself: the pose's speed does not damp it.</summary>
         public Vector3 Move(Vector3 velocity, float deltaTime, bool exact)
         {
+            // a velocity into a collider: the legs are told the slide the collider leaves of it (slideAlongColliders)
+            if (!exact) velocity = SlideAlong(velocity, deltaTime);
             if (!moveWhileActing && IsActing && CanCancel && new Vector2(velocity.x, velocity.z).sqrMagnitude > 1e-4f) CancelAction();
             var acting = !moveWhileActing && (IsActing || asked || Dead || FeetSettling);
             travel = acting ? 0f : Mathf.MoveTowards(travel, 1f, deltaTime / Mathf.Max(0.01f, travelReturn));
@@ -270,7 +282,9 @@ namespace __PROJECT__.Characters
             }
             if (acting || exact || !travelWithThePose || moveWhileActing) return flat;
             if (Has(GroundedId) && !Animator.GetBool(GroundedId)) return flat;   // in the air: the motor's own
-            return PoseVelocity(flat);
+            // the pose's velocity slides too: a stop or a brake coasts ahead, and a 2D tree's damped MoveX and MoveZ lag
+            // the slide (a brake for a turn along the wall coasted 0.23 m into it)
+            return Slide(PoseVelocity(flat), deltaTime, false);
         }
 
         /// <summary>The velocity (world) the locomotion pose shows: with MoveX and MoveZ (a 2D tree) their damped values in
@@ -300,7 +314,8 @@ namespace __PROJECT__.Characters
         /// positive right), the turn clips' rotation included (do not call TakeTurn as well). Call every frame.</summary>
         public Vector3 TurnThenMove(Vector3 wanted, float deltaTime, out float yaw, bool strafe = false)
         {
-            var flat = new Vector3(wanted.x, 0f, wanted.z);
+            // a way into a collider: the body turns along the slide it leaves (slideAlongColliders), then travels
+            var flat = SlideAlong(wanted, deltaTime);
             yaw = TakeTurn();
             if ((!moveWhileActing && (IsActing || asked)) || Dead || flat.sqrMagnitude < 1e-6f || turnLeft != 0f
                 || (strafe && Has(MoveXId)))
@@ -324,6 +339,152 @@ namespace __PROJECT__.Characters
             }
             yaw += Mathf.Clamp(angle, -turnRate * deltaTime, turnRate * deltaTime);
             return Move(flat, deltaTime);
+        }
+
+        /// <summary>The ground velocity (m/s, world) a collider in the way leaves of the velocity asked: what the body's
+        /// CharacterController (or upright CapsuleCollider, on the body or a parent) would slide it along this frame,
+        /// against a wall, a prop or an open corner of two. 0 head-on (the slide under headOnShare of the speed asked;
+        /// once head-on, until it is over headOnShare + 0.1) and in a corner closed to the way asked. Move and
+        /// TurnThenMove call it themselves (slideAlongColliders); a motor that turns the body itself turns toward it,
+        /// then moves. The velocity as asked (flattened) with nothing in the way, in the air, with no capsule, or on a
+        /// body a NavMeshAgent moves. One cast a frame: a second call that frame with the velocity asked or the slide
+        /// returned gets the same answer.</summary>
+        public Vector3 SlideAlong(Vector3 velocity, float deltaTime) => Slide(velocity, deltaTime, true);
+
+        /// <summary>The share of the speed asked under which a slide counts as head-on: the body stands (stick noise
+        /// 5 degrees off a wall's normal turned the body 85 degrees one way and the other).</summary>
+        public const float HeadOnShare = 0.35f;
+
+        Vector3 Slide(Vector3 velocity, float deltaTime, bool asked)
+        {
+            var flat = new Vector3(velocity.x, 0f, velocity.z);
+            if (!slideAlongColliders || flat.sqrMagnitude < 1e-6f || deltaTime <= 0f) return flat;
+            if (Has(GroundedId) && !Animator.GetBool(GroundedId)) return flat;   // in the air: the motor's own
+            if (!FindCapsule()) return flat;
+            var body = capsule.transform;
+            var frame = Time.frameCount;
+            var at = body.position;
+            // the same frame, the same place: the walls already found (TurnThenMove then Move, a motor then Move)
+            var fresh = frame != wallFrame || at != wallAt;
+            if (!fresh && asked && (flat == slideIn || flat == slideOut)) return slideOut;
+            // (a way 20 degrees or more off this frame's cast with nothing found: a coast ahead while the way asked
+            // was clear may still meet a wall)
+            if (fresh || (walls == 0 && Vector3.Angle(flat, castWay) > 20f))
+            {
+                wallFrame = frame;
+                wallAt = at;
+                castWay = flat;
+                FindWalls(flat, deltaTime);
+            }
+            var slid = Project(flat);
+            if (walls == 0) { if (asked) headOn = false; slid = flat; }
+            else
+            {
+                // head-on: a slide that would turn the body most of the way round for a small share of the speed
+                var share = slid.magnitude / flat.magnitude;
+                var stand = share < (asked && headOn ? HeadOnShare + 0.1f : HeadOnShare);
+                if (asked) headOn = stand;
+                if (stand) slid = Vector3.zero;
+            }
+            if (asked) { slideIn = flat; slideOut = slid; }
+            return slid;
+        }
+
+        // the velocity left by this frame's walls: one wall, its tangent; two, the slide along the second unless it
+        // turns back into the first (a corner closed to the way asked: 0)
+        Vector3 Project(Vector3 flat)
+        {
+            for (var w = 0; w < walls; w++)
+            {
+                var into = Vector3.Dot(flat, wallNormal[w]);
+                if (into < 0f) flat -= wallNormal[w] * into;
+            }
+            if (walls == 2 && Vector3.Dot(flat, wallNormal[0]) < -1e-3f) return Vector3.zero;
+            return flat;
+        }
+
+        bool FindCapsule()
+        {
+            if (capsule == null && Time.frameCount - capsuleLook >= 30) capsuleLook = int.MinValue;   // look again
+            if (capsuleLook == int.MinValue)
+            {
+                capsuleLook = Time.frameCount;
+                capsule = GetComponentInParent<CharacterController>();
+                if (capsule == null)
+                {
+                    var c = GetComponentInParent<CapsuleCollider>();
+                    capsule = c != null && !c.isTrigger && c.direction == 1 ? c : null;
+                }
+                // a NavMeshAgent that moves the body travels its own path round the obstacles: left alone
+                var agent = GetComponentInParent<UnityEngine.AI.NavMeshAgent>();
+                agentMoves = agent != null && agent.updatePosition;
+            }
+            return capsule != null && capsule.enabled && !capsule.isTrigger && capsule.gameObject.activeInHierarchy && !agentMoves;
+        }
+
+        // the walls in the way of this frame's travel (up to two passes: a corner), by a cast of the body's capsule
+        void FindWalls(Vector3 flat, float deltaTime)
+        {
+            walls = 0;
+            var body = capsule.transform;
+            var s = body.lossyScale;
+            var side = Mathf.Max(Mathf.Abs(s.x), Mathf.Abs(s.z));
+            Vector3 centre;
+            float height, radius, skin, step, walkable;
+            if (capsule is CharacterController cc)
+            {
+                centre = cc.center; height = cc.height; radius = cc.radius;
+                skin = cc.skinWidth * side; step = cc.stepOffset * Mathf.Abs(s.y);
+                walkable = Mathf.Cos(cc.slopeLimit * Mathf.Deg2Rad);
+            }
+            else
+            {
+                var c = (CapsuleCollider)capsule;
+                centre = c.center; height = c.height; radius = c.radius;
+                skin = c.contactOffset;
+                step = c.radius * side;                          // (no step height: the bottom sphere's own rounding)
+                walkable = Mathf.Cos(45f * Mathf.Deg2Rad);       // (a Rigidbody has no slope limit: the default CharacterController's)
+            }
+            radius *= side;
+            var half = Mathf.Max(height * Mathf.Abs(s.y) * 0.5f, radius);
+            var mid = body.TransformPoint(centre);
+            var top = mid + Vector3.up * (half - radius);
+            // the bottom sphere raised by the step height: the floor and a step are not in the way
+            var bottom = Vector3.MoveTowards(mid - Vector3.up * (half - radius), top, step);
+            // the layers the body collides with (the layer matrix, and the collider's own include and exclude)
+            var layer = capsule.gameObject.layer;
+            var mask = 0;
+            for (var l = 0; l < 32; l++) if (!Physics.GetIgnoreLayerCollision(layer, l)) mask |= 1 << l;
+            mask = (mask | capsule.includeLayers.value) & ~capsule.excludeLayers.value;
+            var dir = flat;
+            for (var pass = 0; pass < 2; pass++)
+            {
+                var speed = dir.magnitude;
+                if (speed < 1e-4f) return;
+                var way = dir / speed;
+                var n = Physics.CapsuleCastNonAlloc(bottom, top, radius, way, slideHits, speed * deltaTime + skin + 0.02f * Scale, mask, QueryTriggerInteraction.Ignore);
+                var best = float.MaxValue;
+                var normal = Vector3.zero;
+                for (var i = 0; i < n; i++)
+                {
+                    var h = slideHits[i];
+                    if (h.collider == null || h.collider == capsule || h.collider.transform.IsChildOf(body)) continue;
+                    var nrm = h.normal;
+                    if (h.distance <= 0f)
+                    {
+                        // the capsule starts inside it: its normal is the way out (the cast reports the way back)
+                        if (!Physics.ComputePenetration(capsule, body.position, body.rotation, h.collider, h.collider.transform.position, h.collider.transform.rotation, out var outWay, out _)) continue;
+                        nrm = outWay;
+                    }
+                    if (nrm.y > walkable) continue;              // a slope the body walks up
+                    var wall = Vector3.ProjectOnPlane(nrm, Vector3.up);
+                    if (wall.sqrMagnitude < 1e-6f || Vector3.Dot(way, wall) >= -1e-3f) continue;
+                    if (h.distance < best) { best = h.distance; normal = wall.normalized; }
+                }
+                if (best == float.MaxValue) return;
+                wallNormal[walls++] = normal;
+                dir = Project(flat);
+            }
         }
 
         /// <summary>The legs still carry the body (travelWithThePose: the pose shows 0.1 m/s or more): a motor that

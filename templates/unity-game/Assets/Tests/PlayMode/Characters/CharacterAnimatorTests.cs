@@ -713,6 +713,159 @@ namespace __PROJECT__.Characters.Tests
         }
 
         [UnityTest]
+        public IEnumerator Run_deflected_along_a_wall_keeps_planted_feet([ValueSource(nameof(Prefabs))] string path, [Values(30, 45)] int angle, [Values(60, 30)] int fps)
+        {
+            Time.captureDeltaTime = 1f / fps;   // a cutscene captures at 30 fps: the deflection of one frame doubles
+            yield return Spawn(path);
+            var run = WallRunSpeed();
+            var r = new WallRun();
+            yield return RunAtWalls(angle, false, _ => 0f, 1.5f, r);
+            var scale = go.transform.lossyScale.y;
+            var facing = Vector3.Angle(Vector3.ProjectOnPlane(go.transform.forward, Vector3.up), Vector3.forward);
+            Debug.Log($"[characters] {path}: a run at {run:0.00} m/s asked {angle} degrees into a wall at {fps} fps: slid {r.slid:0.00} m along it in 1.5 s, facing {facing:0} degrees off it at the end; {r.contacts}");
+            Assert.Greater(r.touched, 0f, "the run never reached the wall");
+            Assert.Greater(r.contacts.Count, 0, "no foot touched the ground along the wall");
+            // (a 45-degree way brakes, turns, then runs: about 0.6 of the slide's speed over the 1.5 s)
+            var least = 0.6f * run * Mathf.Cos(angle * Mathf.Deg2Rad) * 1.5f;
+            Assert.Greater(r.slid, least, $"the body slid {r.slid:0.00} m along the wall in 1.5 s, under {least:0.00} m: it stuck");
+            Assert.LessOrEqual(facing, 20f, $"the body faces {facing:0} degrees off the wall it runs along: it did not turn along the slide");
+            Assert.LessOrEqual(r.contacts.Worst, 0.03f * scale, $"a planted foot slid as the wall deflected the run: {r.contacts}");
+        }
+
+        [UnityTest]
+        public IEnumerator Run_deflected_along_a_wall_skids_without_the_slide([ValueSource(nameof(Prefabs))] string path)
+        {
+            // the control: slideAlongColliders off, the controller deflects the run under legs that still run the way
+            // asked, and a planted foot skids (28 cm at 45 degrees): the test above measures what the slide changes
+            Time.captureDeltaTime = 1f / 30f;
+            yield return Spawn(path);
+            WallRunSpeed();
+            character.slideAlongColliders = false;
+            var r = new WallRun();
+            yield return RunAtWalls(45f, false, _ => 0f, 1.5f, r);
+            Debug.Log($"[characters] {path}: control, no slide, a run asked 45 degrees into a wall at 30 fps: {r.contacts}");
+            Assert.Greater(r.touched, 0f, "the run never reached the wall");
+            Assert.Greater(r.contacts.Worst, 0.03f * go.transform.lossyScale.y, $"without the slide no planted foot skidded: the wall test measures nothing ({r.contacts})");
+        }
+
+        [UnityTest]
+        public IEnumerator Run_nearly_head_on_into_a_wall_stands([ValueSource(nameof(Prefabs))] string path)
+        {
+            // 5 degrees off the wall's normal, the side flipping every 0.1 s (stick noise): the body stands at the wall;
+            // it does not turn 85 degrees one way and the other to creep along it
+            yield return Spawn(path);
+            WallRunSpeed();
+            var r = new WallRun();
+            yield return RunAtWalls(90f, false, t => Mathf.Repeat(t, 0.2f) < 0.1f ? -5f : 5f, 1.5f, r);
+            var scale = go.transform.lossyScale.y;
+            Debug.Log($"[characters] {path}: a run asked 5 degrees off a wall's normal, the side flipping: turned {r.yawHigh - r.yawLow:0} degrees at the wall, {r.endSpeed:0.00} m/s and legs at {r.endLegs:0.00} at the end; {r.contacts}");
+            Assert.Greater(r.touched, 0f, "the run never reached the wall");
+            Assert.LessOrEqual(r.yawHigh - r.yawLow, 15f, $"the body turned {r.yawHigh - r.yawLow:0} degrees at the wall: it flip-flopped along it");
+            Assert.Less(r.endSpeed, 0.3f * scale, $"the body still travels {r.endSpeed:0.00} m/s head-on into the wall");
+            Assert.Less(r.endLegs, 0.3f, $"the legs still run ({r.endLegs:0.00} m/s) against the wall");
+            Assert.LessOrEqual(r.contacts.Worst, 0.03f * scale, $"a planted foot slid at the wall: {r.contacts}");
+        }
+
+        [UnityTest]
+        public IEnumerator Run_into_an_acute_corner_stands([ValueSource(nameof(Prefabs))] string path)
+        {
+            // the run slides along a wall into a 60-degree corner closed to it: the body stops there, its legs stand
+            // (no run in place) and the planted feet stay
+            yield return Spawn(path);
+            WallRunSpeed();
+            var r = new WallRun();
+            yield return RunAtWalls(30f, true, _ => 0f, 6f, r);
+            var scale = go.transform.lossyScale.y;
+            Debug.Log($"[characters] {path}: a run along a wall into a 60-degree corner: {r.endSpeed:0.00} m/s and legs at {r.endLegs:0.00} at the end, at z {go.transform.position.z:0.00}; {r.contacts}");
+            Assert.Greater(r.touched, 0f, "the run never reached the wall");
+            Assert.Less(r.endSpeed, 0.3f * scale, $"the body still travels {r.endSpeed:0.00} m/s in the corner");
+            Assert.Less(r.endLegs, 0.3f, $"the legs run in place ({r.endLegs:0.00} m/s) in the corner");
+            Assert.LessOrEqual(r.contacts.Worst, 0.03f * scale, $"a planted foot slid in the corner: {r.contacts}");
+        }
+
+        class WallRun
+        {
+            public Contacts contacts;
+            public float touched = -1f, slid, endSpeed, endLegs, yawLow = float.MaxValue, yawHigh = float.MinValue;
+        }
+
+        float WallRunSpeed()
+        {
+            if (!character.travelWithThePose || !character.holdStanceFeet || !animator.isHuman) Assert.Ignore("the stance hold needs travelWithThePose and holdStanceFeet on a Humanoid");
+            if (Feet(animator).Length < 2) Assert.Ignore("no feet to read the ground from");
+            return character.SpeedOf("run") > 0f ? character.SpeedOf("run") : character.TopSpeed;
+        }
+
+        /// <summary>A motor as a game's: a CharacterController moved by what TurnThenMove returns, the way asked
+        /// `angle` degrees right of +z (plus noise(t)) into a wall along +z whose face is at x = 1 (60 m long); with
+        /// `corner` a second wall closes it 60 degrees at z = 12. Samples the feet from the frame the wall first takes
+        /// the run (the controller hits it, the capsule comes within 30 cm of it, or the body travels 5 degrees off the
+        /// way asked) for `after` seconds.</summary>
+        IEnumerator RunAtWalls(float angle, bool corner, System.Func<float, float> noise, float after, WallRun r)
+        {
+            var scale = go.transform.lossyScale.y;
+            var run = character.SpeedOf("run") > 0f ? character.SpeedOf("run") : character.TopSpeed;
+            var feet = Feet(animator);
+            foreach (var c in go.GetComponentsInChildren<Collider>()) c.enabled = false;
+            var body = go.AddComponent<CharacterController>();
+            body.height = 1.8f;   // (local: the body's scale scales the capsule)
+            body.radius = 0.3f;
+            body.center = new Vector3(0f, 0.92f, 0f);
+            body.minMoveDistance = 0f;
+            var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            spawned.Add(wall);
+            wall.transform.position = new Vector3(1.5f, 1.5f, 0f) * scale;
+            wall.transform.localScale = new Vector3(1f, 3f, 60f) * scale;
+            if (corner)
+            {
+                // from the corner (1, 12) back toward -z at 60 degrees off the first wall; its face toward the runner
+                var cornerAt = new Vector3(1f, 0f, 12f) * scale;
+                var along = new Vector3(-Mathf.Sin(60f * Mathf.Deg2Rad), 0f, -Mathf.Cos(60f * Mathf.Deg2Rad));
+                var face = new Vector3(-along.z, 0f, along.x);   // (0.5, 0, -0.87): into the corner's opening
+                var second = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                spawned.Add(second);
+                second.transform.rotation = Quaternion.LookRotation(along);
+                second.transform.position = cornerAt + along * 9f * scale - face * 0.5f * scale + Vector3.up * 1.5f * scale;
+                second.transform.localScale = new Vector3(1f, 3f, 20f) * scale;
+            }
+            // started 6 m from the wall's face (the run is at full speed when it gets there), 10 m back along it
+            var start = Quaternion.Euler(0f, angle, 0f) * Vector3.forward;
+            go.transform.position = new Vector3(-6f, 0f, -10f) * scale;
+            go.transform.rotation = Quaternion.LookRotation(start);
+            Physics.SyncTransforms();
+            yield return Hold(1f, () => character.Move(Vector3.zero, Time.deltaTime));
+            var floor = feet.Select(f => f.position.y).ToArray();
+            float along0 = 0f;
+            for (var t = 0f; t < 12f && (r.touched < 0f || t - r.touched < after); t += Time.deltaTime)
+            {
+                var way = Quaternion.Euler(0f, angle + noise(t), 0f) * Vector3.forward;
+                // turn, then move: the way asked into the wall, the body turns along the slide it leaves
+                var v = character.TurnThenMove(way * run, Time.deltaTime, out var yaw);
+                go.transform.Rotate(0f, yaw, 0f);
+                var from = go.transform.position;
+                body.Move(v * Time.deltaTime);
+                var moved = Vector3.ProjectOnPlane(go.transform.position - from, Vector3.up);
+                // (or the capsule within 30 cm of the face: a body that stands head-on before it neither hits nor turns)
+                var near = go.transform.position.x + (body.radius + body.skinWidth + 0.3f) * scale >= 1f * scale;
+                if (r.touched < 0f && ((body.collisionFlags & CollisionFlags.Sides) != 0 || near || (moved.magnitude > 1e-4f && Vector3.Angle(moved, way) > 5f)))
+                {
+                    r.touched = t;
+                    r.contacts = new Contacts(feet, floor);
+                    along0 = go.transform.position.z;
+                }
+                yield return null;
+                if (r.contacts == null) continue;
+                r.contacts.Sample();
+                var y = go.transform.eulerAngles.y;
+                r.yawLow = Mathf.Min(r.yawLow, y);
+                r.yawHigh = Mathf.Max(r.yawHigh, y);
+                r.slid = go.transform.position.z - along0;
+                r.endSpeed = moved.magnitude / Time.deltaTime;
+                r.endLegs = animator.GetFloat("Speed") * scale;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator Turn_then_move_keeps_facing_and_travel_together([ValueSource(nameof(Prefabs))] string path)
         {
             yield return Spawn(path);
