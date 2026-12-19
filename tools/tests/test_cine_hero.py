@@ -236,6 +236,55 @@ class FrameLog(unittest.TestCase):
         self.assertTrue(all(flags[-10:]))
         self.assertFalse(any(cc.contact_flags([0.2] * 5, 30)))  # never planted above 10 cm
 
+    # #32: hero1's left ball (cm) over its first step: the take starts in a toe-off (4.92 cm and rising), the cycle's
+    # stance low (4.49 cm) comes at frame 36, after the +-21-frame window of frame 0 ends
+    TOE_OFF_START = ([4.92, 5.15, 5.38, 5.59, 5.78, 5.93, 6.03, 6.08, 6.03, 6.05, 6.68, 8.42, 11.28, 14.69, 18.08,
+                      20.94, 22.86, 23.5, 22.44, 20.13, 17.84, 16.39, 15.68, 14.96, 13.92, 12.68, 11.58, 11.14, 10.62,
+                      8.98, 6.98, 5.34, 4.66, 4.64, 4.6, 4.54, 4.49, 4.49, 4.57, 4.71, 4.92, 5.15, 5.38, 5.59, 5.78,
+                      5.93, 6.03, 6.08, 6.03, 6.05, 6.68, 8.42, 11.28, 14.69])
+
+    def test_contact_window_slides_in_at_the_edges(self):
+        self.assertEqual(cc.contact_window(0, 100, 21), (0, 43))
+        self.assertEqual(cc.contact_window(50, 100, 21), (29, 72))
+        self.assertEqual(cc.contact_window(99, 100, 21), (57, 100))
+        self.assertEqual(cc.contact_window(3, 10, 21), (0, 10))         # shorter than the window: the whole take
+
+    def test_take_start_toe_off_is_not_a_contact(self):
+        h = [v / 100 for v in self.TOE_OFF_START]
+        flags = cc.contact_flags(h, 30)
+        # the band is measured from the cycle's 4.49 cm, not the 4.92 cm the take starts on: the toe-off frames 6-9
+        # (6.03-6.08 cm) are out, as the same heights are a cycle later (frames 46-49)
+        self.assertEqual(flags[:10], flags[40:50])
+        self.assertTrue(all(flags[:6]))
+        self.assertFalse(any(flags[6:12]))
+
+    def feet_log(self, heights, xs):
+        frames = []
+        for f, (h, x) in enumerate(zip(heights, xs)):
+            frames.append({'index': f, 'feet': {'LeftFoot': {'position': [-0.1, h, x], 'height': h},
+                                                'RightFoot': {'position': [0.1, 0.045, 0.3], 'height': 0.045}}})
+        for key in ('LeftFoot', 'RightFoot'):
+            hs = [fr['feet'][key]['height'] for fr in frames]
+            for fr, on in zip(frames, cc.contact_flags(hs, 30)):
+                fr['feet'][key]['contact'] = on
+        shots = [{'name': 'b01', 'frames': [0, len(frames) - 1], 'type': 'follow'}]
+        return cine_gates.gate_feet({'fps': 30, 'shots': shots, 'frames': frames})
+
+    def test_take_start_slide_still_fails(self):
+        h = [v / 100 for v in self.TOE_OFF_START]
+        still, x = [], 0.0
+        for f, z in enumerate(h):                       # the ball holds still under 6.1 cm, else swings forward
+            x += 0.05 if f and z > 0.061 else 0.0
+            still.append(x)
+        self.assertTrue(self.feet_log(h, still)['pass_'])
+        # a real slide at the take's start: the ball sits on its stance low and slides 3 cm over 8 frames
+        h2 = [0.0449] * 8 + h[8:]
+        slide = [0.004 * k for k in range(8)] + [0.028 + v for v in still[8:]]
+        g = self.feet_log(h2, slide)
+        self.assertFalse(g['pass_'])
+        self.assertGreaterEqual(g['value'], 2.0)
+        self.assertEqual(g['worst'][0]['frames'][0], 0)
+
     def test_log_shots_feed_the_gates(self):
         s = sheet()
         shots = cc.log_shots(s)

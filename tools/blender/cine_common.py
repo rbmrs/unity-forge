@@ -422,15 +422,25 @@ def unity_camera_rotation(right, up, back):
 
 
 # ---------------------------------------------------------------- frame log (tools/cine_gates.py format)
-def contact_flags(heights, fps):
-    """Per frame, planted or not, for one foot's ball heights (m above the ground): within CONTACT_BAND of its
-    lowest height in +-CONTACT_WINDOW_S and under CONTACT_MAX (the rule FrameLog.cs uses)."""
+def contact_window(i, n, half):
+    """The frames [lo, hi) of the window round frame i for the lowest height: +-half, slid inwards at the take's
+    edges so it always spans 2 half + 1 frames (the whole take when shorter). Clipped at the edge, a take that
+    starts in a toe-off sees no stance before it and measures the band from the toe-off itself (#32)."""
+    w = min(n, 2 * half + 1)
+    lo = min(max(0, i - half), n - w)
+    return lo, lo + w
+
+
+def contact_flags(heights, fps, band=CONTACT_BAND):
+    """Per frame, planted or not, for one foot's ball heights (m above the ground): within band (CONTACT_BAND) of its
+    lowest height in a 2 x CONTACT_WINDOW_S window round the frame (contact_window) and under CONTACT_MAX (the rule
+    FrameLog.cs uses). A window, not the whole take: clips plant the feet at different heights."""
     half = max(1, round(CONTACT_WINDOW_S * fps))
     n = len(heights)
     out = []
     for i, h in enumerate(heights):
-        low = min(heights[max(0, i - half):min(n, i + half + 1)])
-        out.append(h < low + CONTACT_BAND and h < CONTACT_MAX)
+        lo, hi = contact_window(i, n, half)
+        out.append(h < min(heights[lo:hi]) + band and h < CONTACT_MAX)
     return out
 
 
