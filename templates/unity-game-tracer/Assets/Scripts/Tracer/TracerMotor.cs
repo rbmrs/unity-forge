@@ -56,6 +56,7 @@ namespace __PROJECT__.Tracer
         System.Reflection.PropertyInfo isActing, canCancel;
         Action cancelAction;                            // the bridge's CancelAction, when its version has it
         Func<Vector3, float, Vector3> moveReturning;     // the bridge's Move that returns the velocity to travel by
+        Func<Vector3, float, Vector3> slideAlong;        // the bridge's SlideAlong: the slide a collider leaves of a velocity
         System.Reflection.FieldInfo travelWithThePose;   // the bridge's own ramp: Move returns the speed the legs show
         int locomotionHash;
         bool hasLocomotion;
@@ -105,6 +106,9 @@ namespace __PROJECT__.Tracer
             var moveInfo = t.GetMethod("Move", new[] { typeof(Vector3), typeof(float) });
             if (moveInfo != null && moveInfo.ReturnType == typeof(Vector3))
                 moveReturning = (Func<Vector3, float, Vector3>)Delegate.CreateDelegate(typeof(Func<Vector3, float, Vector3>), character, moveInfo);
+            var slideInfo = t.GetMethod("SlideAlong", new[] { typeof(Vector3), typeof(float) });
+            if (slideInfo != null && slideInfo.ReturnType == typeof(Vector3))
+                slideAlong = (Func<Vector3, float, Vector3>)Delegate.CreateDelegate(typeof(Func<Vector3, float, Vector3>), character, slideInfo);
             travelWithThePose = t.GetField("travelWithThePose");
             locomotionHash = Animator.StringToHash("Locomotion");
         }
@@ -204,6 +208,19 @@ namespace __PROJECT__.Tracer
             }
             if (Acting) releasedAt = Time.time;
             else if (Time.time - releasedAt >= bufferSeconds) buffered = Vector2.zero;
+            // a way into a collider (a wall, a prop): the body turns along the slide it leaves, then runs along it at
+            // the slide's speed; head-on it stands (the bridge's SlideAlong). The controller deflecting a run under
+            // legs that still ran the way asked skidded a landing foot 8.4 cm
+            if (slideAlong != null && actionLocksMovement && speed > 0f && wish.sqrMagnitude > 1e-4f)
+            {
+                var slid = slideAlong(wish.normalized * speed, dt);
+                if (slid.sqrMagnitude < 0.01f) speed = 0f;
+                else
+                {
+                    wish = slid.normalized * wish.magnitude;
+                    speed = slid.magnitude;
+                }
+            }
             // on the ground the body travels only while the base layer plays locomotion: never under an action's pose
             var onLocomotion = !actionLocksMovement || !body.isGrounded || BaseOnLocomotion();
 
