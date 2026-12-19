@@ -29,6 +29,7 @@ FLOOR_MM = 0.5             # floor pass: lift (smoothed) where a foot vertex is 
 LOCK = {'min_drift_cm': 0.3, 'ramp': 3, 'tol': 0.022}
 ACTION = 'CINE_hero'
 VEL_SIGMA = 1.5           # frames: root velocity blur across the planted-foot hand-over
+EASE_SPAN = 2.0           # crossfade lengths: the root's re-timed travel through a crossfade (root_travel, #31)
 
 
 # ---------------------------------------------------------------- Blender 5 action helpers (compose_clips.py)
@@ -287,7 +288,8 @@ def root_travel(arm, parts, P, frames, fps, base, fwd, right):
     speed. Crossfades blend the velocities, so a walk slows into an idle. Root-motion clips carry their own travel in
     the hips and add nothing here; an idle (speed 0) adds nothing either. The foot-lock pins what is left.
     (Tried first: the lower ball as the planted one, which let the toe-off foot drag the body back each step; and a
-    constant ground speed, which left 3-5 cm of slide for the IK to pull.)"""
+    constant ground speed, which left 3-5 cm of slide for the IK to pull. And the anchor offset faded in with the
+    clip weight alone, which sped the walk up by 25% before it stopped: ease_travel re-times each crossfade.)"""
     arm.matrix_world = base
     vel = []          # per segment: world velocity per frame (m / frame), from frame i-1 to i
     for p in P:
@@ -352,6 +354,25 @@ def root_travel(arm, parts, P, frames, fps, base, fwd, right):
     for i, f in enumerate(frames):
         w = weights(P, f)
         out.append(travel[i] + sum((offs[k] * w[k] for k in range(len(P))), Vector((0, 0, 0))))
+    # the offset fades in with the weight, so on its own it is a bump of speed in mid-blend (a walk sped up by 25%
+    # just before it stopped, and the hips popped: #31); re-time each crossfade so the speed goes monotonically from
+    # the outgoing clip's to the incoming one's, with the same start, end and total travel
+    index = {f: i for i, f in enumerate(frames)}
+    for k in range(1, len(P)):
+        B = P[k]
+        if not B['blend']:
+            continue
+        a = B['frames'][0] - B['blend'] / 2.0
+        # the root eases over EASE_SPAN blends from the crossfade's start: the anchor offset can be a 15-20 cm
+        # sideways weight shift onto the planted foot, too sharp for the hips in 12 frames; the body finishes it
+        # over the planted feet (the foot-lock holds them), never into the next crossfade or past the take
+        end = a + EASE_SPAN * B['blend']
+        if k + 1 < len(P) and P[k + 1]['blend']:
+            end = min(end, P[k + 1]['frames'][0] - P[k + 1]['blend'] / 2.0)
+        end = min(end, B['frames'][1], frames[-1] - 1)
+        ia, ib = index.get(int(math.floor(a))), index.get(int(math.ceil(max(end, a + B['blend']))))
+        if ia is not None and ib is not None:
+            out = [Vector(p) for p in cc.ease_travel([tuple(v) for v in out], ia, ib)]
     return out
 
 
@@ -401,12 +422,15 @@ def smooth_lift(deficit):
 
 
 # ---------------------------------------------------------------- foot lock (compose_clips.foot_lock, rig map)
-def contact_runs(S, s, tol, lo=None):
-    zs = sorted(p.z for p in S['ball'][s])
-    zref = zs[0] if lo is None else zs[int(lo * len(zs))]
+def contact_runs(S, s, tol, lo=None, groups=None):
+    """Runs (>= 2 frames) of frames where this foot's ball is within tol of its low (cine_common.group_lows: per clip
+    segment when groups is given, else over the whole take) and under CONTACT_MAX (a segment that never plants has
+    a low in the air)."""
+    zs = [p.z for p in S['ball'][s]]
+    zref = cc.group_lows(zs, groups, lo)
     runs, cur = [], []
     for i in list(range(len(S['f']))) + [None]:
-        if i is not None and S['ball'][s][i].z < zref + tol:
+        if i is not None and zs[i] < zref[i] + tol and zs[i] < cc.CONTACT_MAX:
             cur.append(i)
             continue
         if len(cur) >= 2:
@@ -433,14 +457,15 @@ def clear_foot_lock(arm, parts):
                 bpy.data.objects.remove(o, do_unlink=True)
 
 
-def foot_lock(arm, parts, S, log):
-    """IK (shin, chain 2, use_tail) to an ankle empty + world Copy Rotation of the FK foot. Locked contacts hold the
-    median ball XY, with linear ramps in and out. The ankle target lifts wherever a foot vertex would go under 1 mm."""
+def foot_lock(arm, parts, S, log, groups=None):
+    """IK (shin, chain 2, use_tail) to an ankle empty + world Copy Rotation of the FK foot. Locked contacts
+    (contact_runs, a low per clip segment: groups) hold the median ball XY, with linear ramps in and out. The ankle
+    target lifts wherever a foot vertex would go under 1 mm."""
     n, R = len(S['f']), LOCK['ramp']
     for s, (ball, foot, leg) in parts['feet'].items():
         corr = [Vector((0, 0, 0)) for _ in range(n)]
         weight = [0.0] * n
-        runs = contact_runs(S, s, LOCK['tol'], 0.05)
+        runs = contact_runs(S, s, LOCK['tol'], 0.05, groups)
         locked = 0
         for run in runs:
             if drift_cm(S, s, run) < LOCK['min_drift_cm']:
@@ -609,7 +634,8 @@ def build(char, clips, segs, fps, frames, facing_deg=0.0, log=print, foot_lock_o
                          'phase': round(p['phase'], 2)} for p in P],
            'travel_m': round(travel[-1].length, 3)}
     if foot_lock_on:
-        foot_lock(arm, parts, S, log)
+        lead = [max(range(len(P)), key=lambda k: w[k]) for w in (weights(P, f) for f in fr)]
+        foot_lock(arm, parts, S, log, lead)
         S = sample(arm, parts, fr, fv)
     rep.update(checks(S, fps, log))
     return rep, S

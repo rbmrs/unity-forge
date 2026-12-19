@@ -442,14 +442,18 @@ namespace __PROJECT__.Cinematics
         /// <summary>Writes the log (cine_gates.py format), contact flags included.</summary>
         public void Save(string path, int fps, int width, int height, IList<Shot> shots, string name, string extraJson = null)
         {
-            // each foot's lowest height in a window round each frame
+            // each foot's lowest height in a window round each frame, slid inwards at the capture's edges so it
+            // always spans 2 half + 1 frames: clipped there, a capture that starts in a toe-off has no stance before
+            // it and measures the band from the toe-off itself (cine_common.contact_window, issue #32)
             var half = Mathf.Max(1, Mathf.RoundToInt(ContactWindow * fps));
+            var span = Mathf.Min(frames.Count, 2 * half + 1);
             var lowL = new float[frames.Count];
             var lowR = new float[frames.Count];
             for (var i = 0; i < frames.Count; i++)
             {
                 lowL[i] = lowR[i] = float.MaxValue;
-                for (var k = Mathf.Max(0, i - half); k <= Mathf.Min(frames.Count - 1, i + half); k++)
+                var lo = Mathf.Min(Mathf.Max(0, i - half), frames.Count - span);
+                for (var k = lo; k < lo + span; k++)
                 {
                     if (!frames[k].HasFeet) continue;
                     lowL[i] = Mathf.Min(lowL[i], frames[k].Left.Height);

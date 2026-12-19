@@ -130,6 +130,59 @@ def smoothstep(x):
     return x * x * (3 - 2 * x)
 
 
+def _ease(u, t):
+    """A monotone 0..1 ease with flat ends; t in (-1, 1) moves its mass: t = 0 is smoothstep, t > 0 eases in later
+    (smoothstep(u^p)), t < 0 earlier (its mirror)."""
+    if t >= 0:
+        return smoothstep(u ** (1.0 / (1.0 - t)))
+    return 1.0 - smoothstep((1.0 - u) ** (1.0 / (1.0 + t)))
+
+
+def ease_travel(path, a, b, t_max=0.95):
+    """path: per-frame root XY(Z) positions (tuples). Returns a copy with frames a..b re-timed so the velocity goes
+    from the one entering frame a to the one leaving frame b without overshoot: each step is v_a (1 - g) + v_b g for
+    a monotone ease g, picked so the steps still add up to path[b] - path[a] (the ends do not move). A crossfade whose
+    anchor offset fades in with the clip weight adds that offset as a bump of speed in mid-blend (#31: a walk sped up
+    by 25% before it stopped); this keeps the same start, end and total travel and lets the speed fall (or rise)
+    monotonically. What the velocities cannot carry along v_a - v_b (a sideways part of the offset, or more travel
+    than the ease family reaches) is spread over the window as a smootherstep (no jump of acceleration at its ends)."""
+    n = b - a
+    N = len(path)
+    if n < 2 or a < 1 or b + 1 >= N:
+        return [tuple(p) for p in path]
+    d = len(path[0])
+    sub = lambda p, q: [p[i] - q[i] for i in range(d)]
+    dot = lambda p, q: sum(p[i] * q[i] for i in range(d))
+    va, vb, D = sub(path[a], path[a - 1]), sub(path[b + 1], path[b]), sub(path[b], path[a])
+    e = sub(va, vb)
+    ee = dot(e, e)
+    out = [tuple(p) for p in path]
+    if ee < 1e-12:
+        return out
+    us = [(i - 0.5) / n for i in range(1, n + 1)]
+    want = (dot(D, e) - n * dot(vb, e)) / (n * ee)          # wanted mean of (1 - g) over the steps
+
+    def mean_rest(t):
+        return sum(1.0 - _ease(u, t) for u in us) / n
+    lo, hi = -t_max, t_max
+    for _ in range(50):
+        mid = 0.5 * (lo + hi)
+        if mean_rest(mid) < want:
+            lo = mid
+        else:
+            hi = mid
+    t = 0.5 * (lo + hi)
+    steps = [[va[i] * (1 - _ease(u, t)) + vb[i] * _ease(u, t) for i in range(d)] for u in us]
+    r = sub(D, [sum(s[i] for s in steps) for i in range(d)])
+    bell = [(u * (1 - u)) ** 2 for u in us]          # smootherstep's velocity: no step of acceleration at the ends
+    W = sum(bell)
+    p = list(path[a])
+    for k, (s, w) in enumerate(zip(steps, bell)):
+        p = [p[i] + s[i] + r[i] * w / W for i in range(d)]
+        out[a + 1 + k] = tuple(p)
+    return out
+
+
 def fov_deg(lens_mm):
     return math.degrees(2.0 * math.atan(SENSOR_MM / 2.0 / lens_mm))
 
@@ -369,16 +422,39 @@ def unity_camera_rotation(right, up, back):
 
 
 # ---------------------------------------------------------------- frame log (tools/cine_gates.py format)
-def contact_flags(heights, fps):
-    """Per frame, planted or not, for one foot's ball heights (m above the ground): within CONTACT_BAND of its
-    lowest height in +-CONTACT_WINDOW_S and under CONTACT_MAX (the rule FrameLog.cs uses)."""
+def contact_window(i, n, half):
+    """The frames [lo, hi) of the window round frame i for the lowest height: +-half, slid inwards at the take's
+    edges so it always spans 2 half + 1 frames (the whole take when shorter). Clipped at the edge, a take that
+    starts in a toe-off sees no stance before it and measures the band from the toe-off itself (#32)."""
+    w = min(n, 2 * half + 1)
+    lo = min(max(0, i - half), n - w)
+    return lo, lo + w
+
+
+def contact_flags(heights, fps, band=CONTACT_BAND):
+    """Per frame, planted or not, for one foot's ball heights (m above the ground): within band (CONTACT_BAND) of its
+    lowest height in a 2 x CONTACT_WINDOW_S window round the frame (contact_window) and under CONTACT_MAX (the rule
+    FrameLog.cs uses). A window, not the whole take: clips plant the feet at different heights."""
     half = max(1, round(CONTACT_WINDOW_S * fps))
     n = len(heights)
     out = []
     for i, h in enumerate(heights):
-        low = min(heights[max(0, i - half):min(n, i + half + 1)])
-        out.append(h < low + CONTACT_BAND and h < CONTACT_MAX)
+        lo, hi = contact_window(i, n, half)
+        out.append(h < min(heights[lo:hi]) + band and h < CONTACT_MAX)
     return out
+
+
+def group_lows(heights, groups=None, q=None):
+    """Per frame, the low its foot-lock contact is measured from: the q quantile (None: the lowest) of the heights
+    of the frames in the same group (groups: per frame, the clip segment that leads the pose; None: the whole take).
+    Clips plant the feet at different heights (an idle 0.9 cm under its walk), so a take-wide low cut the walk's
+    contacts short and let the lock skip the first contact of a take (#32)."""
+    groups = list(groups) if groups else [0] * len(heights)
+    ref = {}
+    for g in set(groups):
+        h = sorted(z for z, gg in zip(heights, groups) if gg == g)
+        ref[g] = h[0] if q is None else h[int(q * len(h))]
+    return [ref[g] for g in groups]
 
 
 def log_shots(sheet):

@@ -177,6 +177,37 @@ class Camera(unittest.TestCase):
         self.assertLess(abs(out[-1][0] - tgt[-1][0]), 1e-3)
         self.assertLess(max(p[0] for p in out) - tgt[-1][0], 1.0 / cc.SPRING_POS[0] ** 2 * 1.2)
 
+    def test_ease_travel_stops_without_a_bump(self):
+        # #31: a 1 m/s walk crossfades into an idle over frames 54..66 while an anchor offset of 16 cm forward and
+        # 17 cm sideways fades in with the weight (root_travel before the fix): the speed rose by a quarter first
+        v0, a, B, n = 0.034, 54, 12, 100
+        off = (-0.17, 0.16, 0.0)
+        path = []
+        y = 0.0
+        for f in range(n):
+            w = cc.smoothstep((f - a) / B)
+            if f:
+                y += v0 * (1 - 0.5 * (cc.smoothstep((f - 1 - a) / B) + w))
+            path.append((off[0] * w, y + off[1] * w, 0.0))
+        speed = lambda p: [math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]) for i in range(len(p) - 1)]
+        self.assertGreater(max(speed(path)[a:a + B]), 1.2 * v0)             # the bug, as it was
+        for end in (a + B, a + 2 * B):
+            out = cc.ease_travel(path, a, end)
+            s = speed(out)
+            self.assertEqual(out[a], path[a])
+            for i in range(3):
+                self.assertAlmostEqual(out[end][i], path[end][i], places=9)  # same start, end and total travel
+            if end == a + 2 * B:   # in one blend, 17 cm sideways is more than a falling speed can carry: EASE_SPAN
+                self.assertTrue(all(s[i + 1] <= s[i] + 1e-9 for i in range(a - 1, end)), s[a - 1:end + 1])
+        # over two blends the acceleration stays under the pops gate's 8x of the hips floor (0.10 cm/frame2)
+        out = cc.ease_travel(path, a, a + 2 * B)
+        acc = max(math.dist(out[i + 1], [2 * x - y for x, y in zip(out[i], out[i - 1])]) for i in range(1, n - 1))
+        self.assertLess(acc * 100, 0.5)
+        # nothing to re-time: no change of velocity, or a window at the take's edge
+        flat = [(0.0, f * v0, 0.0) for f in range(30)]
+        self.assertEqual(cc.ease_travel(flat, 5, 20), flat)
+        self.assertEqual(cc.ease_travel(path, 0, 12), path)
+
     def test_fov_from_lens(self):
         self.assertAlmostEqual(cc.fov_deg(24.0), 53.13, places=2)
 
@@ -204,6 +235,62 @@ class FrameLog(unittest.TestCase):
         self.assertFalse(any(flags[12:18]))
         self.assertTrue(all(flags[-10:]))
         self.assertFalse(any(cc.contact_flags([0.2] * 5, 30)))  # never planted above 10 cm
+
+    # #32: hero1's left ball (cm) over its first step: the take starts in a toe-off (4.92 cm and rising), the cycle's
+    # stance low (4.49 cm) comes at frame 36, after the +-21-frame window of frame 0 ends
+    TOE_OFF_START = ([4.92, 5.15, 5.38, 5.59, 5.78, 5.93, 6.03, 6.08, 6.03, 6.05, 6.68, 8.42, 11.28, 14.69, 18.08,
+                      20.94, 22.86, 23.5, 22.44, 20.13, 17.84, 16.39, 15.68, 14.96, 13.92, 12.68, 11.58, 11.14, 10.62,
+                      8.98, 6.98, 5.34, 4.66, 4.64, 4.6, 4.54, 4.49, 4.49, 4.57, 4.71, 4.92, 5.15, 5.38, 5.59, 5.78,
+                      5.93, 6.03, 6.08, 6.03, 6.05, 6.68, 8.42, 11.28, 14.69])
+
+    def test_contact_window_slides_in_at_the_edges(self):
+        self.assertEqual(cc.contact_window(0, 100, 21), (0, 43))
+        self.assertEqual(cc.contact_window(50, 100, 21), (29, 72))
+        self.assertEqual(cc.contact_window(99, 100, 21), (57, 100))
+        self.assertEqual(cc.contact_window(3, 10, 21), (0, 10))         # shorter than the window: the whole take
+
+    def test_take_start_toe_off_is_not_a_contact(self):
+        h = [v / 100 for v in self.TOE_OFF_START]
+        flags = cc.contact_flags(h, 30)
+        # the band is measured from the cycle's 4.49 cm, not the 4.92 cm the take starts on: the toe-off frames 6-9
+        # (6.03-6.08 cm) are out, as the same heights are a cycle later (frames 46-49)
+        self.assertEqual(flags[:10], flags[40:50])
+        self.assertTrue(all(flags[:6]))
+        self.assertFalse(any(flags[6:12]))
+
+    def feet_log(self, heights, xs):
+        frames = []
+        for f, (h, x) in enumerate(zip(heights, xs)):
+            frames.append({'index': f, 'feet': {'LeftFoot': {'position': [-0.1, h, x], 'height': h},
+                                                'RightFoot': {'position': [0.1, 0.045, 0.3], 'height': 0.045}}})
+        for key in ('LeftFoot', 'RightFoot'):
+            hs = [fr['feet'][key]['height'] for fr in frames]
+            for fr, on in zip(frames, cc.contact_flags(hs, 30)):
+                fr['feet'][key]['contact'] = on
+        shots = [{'name': 'b01', 'frames': [0, len(frames) - 1], 'type': 'follow'}]
+        return cine_gates.gate_feet({'fps': 30, 'shots': shots, 'frames': frames})
+
+    def test_take_start_slide_still_fails(self):
+        h = [v / 100 for v in self.TOE_OFF_START]
+        still, x = [], 0.0
+        for f, z in enumerate(h):                       # the ball holds still under 6.1 cm, else swings forward
+            x += 0.05 if f and z > 0.061 else 0.0
+            still.append(x)
+        self.assertTrue(self.feet_log(h, still)['pass_'])
+        # a real slide at the take's start: the ball sits on its stance low and slides 3 cm over 8 frames
+        h2 = [0.0449] * 8 + h[8:]
+        slide = [0.004 * k for k in range(8)] + [0.028 + v for v in still[8:]]
+        g = self.feet_log(h2, slide)
+        self.assertFalse(g['pass_'])
+        self.assertGreaterEqual(g['value'], 2.0)
+        self.assertEqual(g['worst'][0]['frames'][0], 0)
+
+    def test_group_lows(self):
+        # an idle plants 0.9 cm under its walk: a take-wide low (3.6 cm) puts the walk's 4.5-6.0 cm contact edge out
+        z = [0.045, 0.05, 0.06, 0.2, 0.045, 0.036, 0.037, 0.036]
+        self.assertEqual(cc.group_lows(z), [0.036] * 8)
+        self.assertEqual(cc.group_lows(z, [0, 0, 0, 0, 0, 1, 1, 1]), [0.045] * 5 + [0.036] * 3)
+        self.assertEqual(cc.group_lows(z, [0] * 4 + [1] * 4, 0.5), [0.06] * 4 + [0.037] * 4)
 
     def test_log_shots_feed_the_gates(self):
         s = sheet()
