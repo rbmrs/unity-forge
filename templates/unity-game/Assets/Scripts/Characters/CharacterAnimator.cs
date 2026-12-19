@@ -86,6 +86,8 @@ namespace __PROJECT__.Characters
         [SerializeField] float turnThreshold = 45f;
         [Tooltip("Off (the default): while an action plays, Move and TurnThenMove return the velocity scaled to 0, so the body stays where the action roots it. On: the body keeps travelling under an action (an upper-body attack while running); the Speed parameter follows it.")]
         public bool moveWhileActing;
+        [Tooltip("Animation drives movement: on the ground Move returns the velocity the locomotion pose shows (the damped Speed, or MoveX and MoveZ, through the blend), not the one asked, so a start from idle speeds up with the legs and a stop slows down with them: a 0.15 s ramp reached run speed while the pose still stood and the planted foot skated 29 cm. Off: Move returns the velocity asked.")]
+        public bool travelWithThePose = true;
         [Tooltip("Seconds the travel takes to come back after an action has recovered (it stops at once when one starts).")]
         [SerializeField] float travelReturn = 0.12f;
         [Tooltip("An action without HitEnd or ComboClose events may be cancelled into movement past this share of its clip.")]
@@ -94,7 +96,7 @@ namespace __PROJECT__.Characters
         [SerializeField] float cancelBlend = 0.12f;
         [Tooltip("The triggers whose states play on a masked action layer: fired while the body moves, the legs keep walking. Written by the character tools.")]
         [SerializeField] string[] layerTriggers = Array.Empty<string>();
-        [Tooltip("While a full-body action plays standing, a foot the clip keeps on the ground holds its place there (foot IK): a standing jab's shuffle slid the feet 5.7 cm. A foot the clip lifts steps freely.")]
+        [Tooltip("While a full-body action plays standing, and while the legs slow down to a stop (travelWithThePose), a foot the clip keeps on the ground holds its place there (foot IK): a standing jab's shuffle slid the feet 5.7 cm, a stop glided them 18 cm into the idle stance. A foot the clip lifts steps freely; once the body stands the held feet step under the pose.")]
         public bool lockFeetWhileActing = true;
         [Tooltip("TurnThenMove: past this many degrees between facing and the wanted direction the body turns before it travels.")]
         public float moveAngle = 40f;
@@ -127,8 +129,9 @@ namespace __PROJECT__.Characters
         public bool IsActing => acting || asked;
         // the feet an action held step back under the pose before the body travels (a 0.1 s release into a run slid a
         // held foot 39 cm over the ground): the held weight of a lock not yet released, then the steps (StepTurn)
+        // (the hold of a stop waits only for the steps: the body still coasts with the legs while it holds)
         bool FeetSettling => Animator != null && Animator.isHuman && lockFeetWhileActing && stepFeetWhileTurning && !Dead
-            && (settling || (actionHeld && !acting && (lockWeight[0] > 0f || lockWeight[1] > 0f)));
+            && (settling || (actionHeld && !stopHeld && !acting && (lockWeight[0] > 0f || lockWeight[1] > 0f)));
 
         /// <summary>An action has recovered: the body may turn and travel again.</summary>
         public event Action ActionRecovered;
@@ -162,6 +165,8 @@ namespace __PROJECT__.Characters
         bool locking;
         bool actionHeld;      // lockWeight is the action lock's (not the step mode's hand-over): its end steps the feet
         bool settling;        // the step mode steps the feet back under the pose after an action (the body waits)
+        bool stopAsked;       // Move returned no travel asked (travelWithThePose: the body coasts to a stop, or an action holds it)
+        bool stopHeld;        // lockWeight holds the feet of a stop, not an action's
         // a standing turn without a turn clip: the feet stay planted and step (OnAnimatorIK, StepTurn)
         bool stepping;                                      // the step mode is on
         float lastYaw = float.NaN, turnedAt = -1f;
@@ -196,8 +201,9 @@ namespace __PROJECT__.Characters
 
         /// <summary>Tells the Animator the body's velocity (m/s, world units and axes). A body that faces one way and
         /// moves another strafes: the 2D tree plays the clips for that direction. Call every frame. Returns the velocity
-        /// the motor should move the body with: scaled to 0 while an action plays (IsActing), back over travelReturn
-        /// after it has recovered; the velocity as given with moveWhileActing.</summary>
+        /// the motor should move the body with: on the ground the velocity the locomotion pose shows (travelWithThePose:
+        /// the legs' damped speed, so a start speeds up and a stop slows down with them), scaled to 0 while an action plays
+        /// (IsActing), back over travelReturn after it has recovered; the velocity as given with moveWhileActing.</summary>
         public Vector3 Move(Vector3 velocity, float deltaTime)
         {
             if (!moveWhileActing && IsActing && CanCancel && new Vector2(velocity.x, velocity.z).sqrMagnitude > 1e-4f) CancelAction();
@@ -211,10 +217,34 @@ namespace __PROJECT__.Characters
             if (Has(SpeedId)) Animator.SetFloat(SpeedId, speed, speedDamping, deltaTime);
             if (Has(MoveXId)) Animator.SetFloat(MoveXId, local.x, speedDamping, deltaTime);
             if (Has(MoveZId)) Animator.SetFloat(MoveZId, local.z, speedDamping, deltaTime);
-            if (!Has(MotionSpeedId)) return flat;
+            // the speed the legs show now (the damped parameter): above the fastest clip that clip plays faster
+            var shown = Has(SpeedId) ? Animator.GetFloat(SpeedId) : speed;
             var top = Top;
-            Animator.SetFloat(MotionSpeedId, top > 0f && speed > top ? Mathf.Min(speed / top, maxMotionSpeed) : 1f);
-            return flat;
+            if (Has(MotionSpeedId)) Animator.SetFloat(MotionSpeedId, top > 0f && shown > top ? Mathf.Min(shown / top, maxMotionSpeed) : 1f);
+            stopAsked = flat.sqrMagnitude < 1e-6f;
+            if (acting || !travelWithThePose || moveWhileActing) return flat;
+            if (Has(GroundedId) && !Animator.GetBool(GroundedId)) return flat;   // in the air: the motor's own
+            return PoseVelocity(flat, top);
+        }
+
+        /// <summary>The velocity (world) the locomotion pose shows: with MoveX and MoveZ (a 2D tree) their damped values in
+        /// the body's axes; else the damped Speed along the way asked (or, as the body stops, the way it faces). Under
+        /// 0.1 m/s with nothing asked it is 0, as the bridge counts a body that stands.</summary>
+        Vector3 PoseVelocity(Vector3 asked, float top)
+        {
+            var max = top > 0f ? top * maxMotionSpeed : float.MaxValue;
+            if (Has(MoveXId) && Has(MoveZId))
+            {
+                var local = Vector3.ClampMagnitude(new Vector3(Animator.GetFloat(MoveXId), 0f, Animator.GetFloat(MoveZId)), max);
+                if (asked.sqrMagnitude < 1e-6f && local.magnitude < 0.1f) return Vector3.zero;
+                return transform.TransformDirection(local) * Scale;
+            }
+            if (!Has(SpeedId)) return asked;
+            var shown = Mathf.Min(Animator.GetFloat(SpeedId), max);
+            // a stop coasts where the legs run: ahead of the body (a 1D tree shows only forward strides)
+            var way = asked.sqrMagnitude > 1e-6f ? asked.normalized : transform.forward;
+            if (asked.sqrMagnitude < 1e-6f && shown < 0.1f) return Vector3.zero;
+            return way * shown * Scale;
         }
 
         /// <summary>Steers the body toward a wanted velocity (m/s, world): turns it first, then travels. Past moveAngle
@@ -638,7 +668,14 @@ namespace __PROJECT__.Characters
         {
             if (!Animator.isHuman) return;
             if (StepTurn(layer)) return;
-            var on = lockFeetWhileActing && !moveWhileActing && acting && travel <= 0.001f && !Dead;
+            var actionOn = lockFeetWhileActing && !moveWhileActing && acting && travel <= 0.001f && !Dead;
+            // a stop: while the legs slow down to idle (travelWithThePose) a planted foot holds too, so the walk's
+            // stance does not glide into the idle stance (an 18 cm slide); once the body stands the feet step there
+            // (held on into an action asked as the body stops, until the action's own lock takes the feet: a frame
+            // between the two let a held foot go toward the pose)
+            var stopOn = lockFeetWhileActing && travelWithThePose && !moveWhileActing && stopAsked && !Dead && Has(SpeedId)
+                && (Animator.GetFloat(SpeedId) >= 0.1f || asked || acting || ActionPlaying()) && (!Has(GroundedId) || Animator.GetBool(GroundedId));
+            var on = actionOn || stopOn;
             var dt = Time.deltaTime > 0f ? Time.deltaTime : 1f / 60f;
             for (var i = 0; i < 2; i++)
             {
@@ -646,7 +683,10 @@ namespace __PROJECT__.Characters
                 var p = Animator.GetIKPosition(goal);
                 if (on)
                 {
-                    if (!locking) groundY[i] = p.y;
+                    // the ground is where the foot is on the first frame, never above the floor the body stands on
+                    // (the ankle a sole's height over the root, a heel up to 3 cm): a foot in the air there was held
+                    // 7 cm up for the whole action
+                    if (!locking) groundY[i] = Mathf.Min(p.y, transform.position.y + (i == 0 ? Animator.leftFeetBottomHeight : Animator.rightFeetBottomHeight) + 0.03f * Scale);
                     var planted = p.y < groundY[i] + 0.03f * Scale;
                     // a foot plants where it is seen: a foot the step mode or the last lock still holds (an attack asked
                     // while the feet step back) stays there, it does not snap to the pose
@@ -670,9 +710,11 @@ namespace __PROJECT__.Characters
             }
             if (layer == 0)
             {
+                if (actionOn) stopHeld = false;
+                else if (stopOn && !locking) stopHeld = true;
                 locking = on;
                 if (on) actionHeld = true;
-                else if (lockWeight[0] <= 0f && lockWeight[1] <= 0f) actionHeld = false;
+                else if (lockWeight[0] <= 0f && lockWeight[1] <= 0f) actionHeld = stopHeld = false;
             }
         }
 
@@ -716,7 +758,7 @@ namespace __PROJECT__.Characters
                 var released = can && actionHeld && (lockWeight[0] > 0f || lockWeight[1] > 0f);
                 if (!turning && !released) return false;
                 settling = released;
-                actionHeld = locking = false;
+                actionHeld = locking = stopHeld = false;
                 // the turn starts: both feet plant where they stand now (where the action lock still holds them, else
                 // where the pose has them): a turn out of an action's recovery must not snap a held foot
                 stepping = true;
