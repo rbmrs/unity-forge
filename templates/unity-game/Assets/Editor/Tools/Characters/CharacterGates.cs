@@ -603,15 +603,15 @@ namespace __PROJECT__.EditorTools.Characters
             var missing = played.Where(c => !o.pokeClips.Contains(c, StringComparer.OrdinalIgnoreCase)).ToList();
             var bad = new List<string>();
             if (o.pokeWorstCm > PokeCm) bad.Add($"body through cloth {o.pokeWorstCm:0.00} cm");
-            if (o.followCm > FollowCm) bad.Add($"a layer leaves the body under it by {o.followCm:0.0} cm (weights that do not follow the body)");
-            if (o.insideShare > InsideShare) bad.Add($"{o.insideShare * 100f:0.0} % of the layers inside the body");
-            if (o.thickMm < ThickMm) bad.Add($"a layer {o.thickMm:0.0} mm off the body at rest");
-            if (o.pokeLayersCm > LayersCm) bad.Add($"cloth through cloth {o.pokeLayersCm:0.0} cm");
+            if (o.followCm > FollowCm) bad.Add($"a layer leaves the body under it by {o.followCm:0.00} cm (weights that do not follow the body)");
+            if (o.insideShare > InsideShare) bad.Add($"{o.insideShare * 100f:0.00} % of the layers inside the body");
+            if (o.thickMm < ThickMm) bad.Add($"a layer {o.thickMm:0.00} mm off the body at rest");
+            if (o.pokeLayersCm > LayersCm) bad.Add($"cloth through cloth {o.pokeLayersCm:0.00} cm");
             var ok = bad.Count == 0 && missing.Count == 0;
             report.Gate("C28", "outfit deforms", ok,
                 $"body through cloth {o.pokeWorstCm:0.00} cm" + (o.pokeRegions.Length > 0 ? $" ({string.Join(", ", o.pokeRegions)})" : "")
                 + $" (edge slipped out {o.pokeLost * 100f:0.0} %, scored), follows its body to {o.followCm:0.00} cm, {o.insideShare * 100f:0.0} % inside the body, "
-                + $"thinnest {o.thickMm:0.0} mm, cloth through cloth {o.pokeLayersCm:0.00} cm; {o.pokeClips.Length} clips",
+                + $"thinnest {o.thickMm:0.00} mm, cloth through cloth {o.pokeLayersCm:0.00} cm; {o.pokeClips.Length} clips",
                 $"<= {PokeCm} cm, <= {FollowCm} cm, <= {InsideShare * 100f:0} %, >= {ThickMm} mm, <= {LayersCm} cm; every clip played checked",
                 missing.Count > 0 ? $"not checked on {string.Join(", ", missing)} (a slot's clip changed after the dress step). Fix: characters.py add <game> --force"
                 : ok ? "char_dress.py: the whole body posed beside the outfit in every clip played"
