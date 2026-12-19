@@ -216,6 +216,9 @@ controller.Move(v * Time.deltaTime);
 | `float StandingTurnRate` (property) | degrees a second a motor turns the body standing when `TurnInPlace` returns false (no turn clip). With `stepFeetWhileTurning` (on) a Humanoid's feet stay planted under a standing turn and step one at a time (foot IK, `stepDistance` 10 cm, `stepTime` 0.22 s, `stepLift` 7 cm): never a free pivot on the idle pose. |
 | `Vector3 TakeLunge()` | the action clip's own root motion since the last call (zero for in-place clips). |
 | `bool lockFeetWhileActing` (field, default true) | while a full-body action plays standing, a foot the clip keeps within 3 cm of the ground holds where it was planted (foot IK on the base layer and the full-body copies), never under the ground; a lifted foot steps freely. When the action has blended out, each held foot steps to the idle stance one at a time (the standing turn's step; a 0.1 s release slid them 45 cm), and `Move` holds the body (returns 0) until both have stepped, about 0.2 to 0.45 s. A standing jab's shuffle slid the feet 5.7 cm. |
+| `bool travelWithThePose` (field, default true) | on the ground `Move` returns the velocity the locomotion pose shows (the damped Speed, or MoveX and MoveZ), not the one asked: a start speeds up with the legs (95 % of a 5.8 m/s run in 0.33 s) and a stop coasts with them (about 0.6 m from that run). **A game's own motor:** ask the speed you want at once and move by what comes back; do not ramp it yourself as well (two ramps lag; the tracer's motor skips its `travelRamp` when the bridge has this field). A dash, a knockback or any impulse goes through `Move(velocity, dt, exact: true)`: the parameters follow it, the velocity comes back as given. Asked above what the clips show (the fastest clip at `maxMotionSpeed`), it travels as asked and logs one warning: the feet slide there. In the air the velocity comes back as given. |
+| `bool Coasting` (property), `void BrakeForTurn()` | the legs still carry the body (the pose shows 0.1 m/s or more). A motor that turns the body in place waits while it coasts (no yaw: the held feet would twist), asks for no travel and calls `BrakeForTurn` so the legs stop over `brakeDamping` (0.04 s): a 180 asked at a run coasts 0.23 m, then turns. `TurnThenMove` does this itself. |
+| `bool holdFeetOnStart` (field, default true) | on a start from standing each planted foot holds where it was seen until the stride lifts it 6 cm (a run start at 30 fps snapped the stance into a stride: both feet jumped 20 to 45 cm). While the legs slow down (a stop, or a speed asked 0.3 m/s under the pose's) planted feet hold too; once the body stands they step under the pose, and a new move does not wait for those steps. |
 | `bool moveWhileActing` (field, default false) | the opt-out: the body travels whatever plays (an upper-body attack while running) and `Move` returns the velocity as given. |
 | `void BeforeAnimator(float dt)`, `void AfterAnimator()` | what `Update` and `LateUpdate` do; an edit-mode tool that steps the Animator calls them around `Animator.Update(dt)` (the gates do). |
 
@@ -224,7 +227,9 @@ the hand), `Action` (hit, stagger, death, interact, pick-up, draw, holster). Gat
 `Action_roots_the_body` and `No_moonwalk` hold the contract: the body never travels faster than 0.2 m/s on legs that
 take less than 90 % of their pose from locomotion. `Standing_turn_keeps_planted_feet` (a 180 and a 90 turned by hand
 at `StandingTurnRate`) and `Action_end_steps_the_feet` (1.5 s after a standing action) hold each planted contact of
-the feet to <= 2 cm of drift.
+the feet to <= 2 cm of drift; `Run_start_and_stop_keep_planted_feet`, `Stop_then_go_does_not_wait` and
+`Turn_asked_while_coasting_brakes_then_turns` hold starts, stops and turns asked at a run (<= 3 cm, full speed within
+0.6 s, a new move within 0.2 s of a stop, no yaw while coasting).
 
 ## A sample motor (third person; the game writes its own)
 

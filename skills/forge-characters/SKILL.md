@@ -158,7 +158,8 @@ spec from the guide's palette and Unity recipe, then `build`:
 - The motor talks to `CharacterAnimator` only, and **moves the body by what `Move` returns**: animation drives
   movement (0 while an action plays, `IsActing`; held input cancels the action in its recovery, `CanCancel`,
   `CancelAction()`, `ActionRecovered`; `TurnThenMove(wanted, dt, out yaw)` turns before it travels; `moveWhileActing`
-  is the opt-out; gate C30). `Move(speed, dt)` or `Move(velocity, dt)` (strafes: the body faces
+  is the opt-out; on the ground `Move` returns the speed the legs show, so a start speeds up and a stop slows down
+  with the pose and the motor needs no ramp of its own, `travelWithThePose`; gate C30). `Move(speed, dt)` or `Move(velocity, dt)` (strafes: the body faces
   one way, moves another), `SetGrounded(grounded, verticalSpeed)`, `Jump()`, `Crouch = true`, `TurnInPlace(degrees)` (the
   body turns that far: one clip scaled, or several for a 180) then `body.Rotate(0, TakeTurn(), 0)` every frame, `Attack()` (a combo: again inside `ComboOpen`), `Hit()` or
   `HitFrom(attacker)`, `Dead = true` (a random death), `Trigger("Roll")`, `Hold("Victory", true)`; events

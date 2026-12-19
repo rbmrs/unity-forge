@@ -535,10 +535,12 @@ namespace __PROJECT__.Characters.Tests
             public float Worst { get; private set; }
             public int Count { get; private set; }
 
-            public Contacts(Transform[] feet)
+            /// <param name="floor">each foot's height standing on the ground, when the sampling starts with a foot in
+            /// the air (a stop from a run: a foot coming down is not on the ground yet)</param>
+            public Contacts(Transform[] feet, float[] floor = null)
             {
                 this.feet = feet;
-                low = feet.Select(f => f.position.y).ToArray();
+                low = floor != null ? (float[])floor.Clone() : feet.Select(f => f.position.y).ToArray();
                 start = new Vector3?[feet.Length];
                 lastY = feet.Select(f => f.position.y).ToArray();
             }
@@ -558,6 +560,121 @@ namespace __PROJECT__.Characters.Tests
             }
 
             public override string ToString() => $"{Count} planted contacts, the worst drifted {Worst * 100f:0.0} cm";
+        }
+
+        [UnityTest]
+        public IEnumerator Run_start_and_stop_keep_planted_feet([ValueSource(nameof(Prefabs))] string path)
+        {
+            yield return Spawn(path);
+            if (!character.travelWithThePose) Assert.Ignore("travelWithThePose is off: the motor ramps the speed itself");
+            var feet = Feet(animator);
+            if (feet.Length < 2) Assert.Ignore("no feet to read the ground from");
+            var run = character.SpeedOf("run") > 0f ? character.SpeedOf("run") : character.TopSpeed;
+            Assert.Greater(run, 0f, "no run speed on the bridge");
+            var scale = go.transform.lossyScale.y;
+            yield return Hold(1f, () => character.Move(Vector3.zero, Time.deltaTime));
+            var floor = feet.Select(f => f.position.y).ToArray();
+            // from idle the motor asks for the run at once (no ramp of its own): the body travels by what Move returns,
+            // so it speeds up with the legs and a planted foot does not skate (a 0.15 s ramp to 3.7 m/s skated it 29 cm)
+            var start = new Contacts(feet);
+            var full = -1f;
+            for (var t = 0f; t < 1.5f; t += Time.deltaTime)
+            {
+                var v = character.Move(go.transform.forward * run, Time.deltaTime);
+                go.transform.position += v * Time.deltaTime;
+                yield return null;
+                start.Sample();
+                if (full < 0f && v.magnitude >= 0.95f * run) full = t + Time.deltaTime;
+            }
+            // the stop: the body slows down with the legs, it does not stand on a running pose
+            var stop = new Contacts(feet, floor);
+            var from = go.transform.position;
+            // (sampled after the Animator's update: a foot read before it still rides the body's move of this frame)
+            for (var t = 0f; t < 1.2f; t += Time.deltaTime)
+            {
+                go.transform.position += character.Move(Vector3.zero, Time.deltaTime) * Time.deltaTime;
+                yield return null;
+                stop.Sample();
+            }
+            var coast = Vector3.ProjectOnPlane(go.transform.position - from, Vector3.up).magnitude;
+            Debug.Log($"[characters] {path}: run start to {run:0.00} m/s: 95 % of it {full:0.00} s after the input; {start}. Stop: coasted {coast:0.00} m; {stop}");
+            Assert.Greater(full, 0f, "the body never reached 95 % of the run speed in 1.5 s");
+            Assert.LessOrEqual(full, 0.6f, $"the body took {full:0.00} s to reach 95 % of the run speed: not responsive");
+            Assert.LessOrEqual(start.Worst, 0.03f * scale, $"a planted foot skated as the run started: {start}");
+            Assert.LessOrEqual(stop.Worst, 0.03f * scale, $"a planted foot slid as the run stopped: {stop}");
+        }
+
+        [UnityTest]
+        public IEnumerator Stop_then_go_does_not_wait([ValueSource(nameof(Prefabs))] string path)
+        {
+            yield return Spawn(path);
+            if (!character.travelWithThePose) Assert.Ignore("travelWithThePose is off");
+            var feet = Feet(animator);
+            if (feet.Length < 2) Assert.Ignore("no feet to read the ground from");
+            var run = character.SpeedOf("run") > 0f ? character.SpeedOf("run") : character.TopSpeed;
+            yield return Hold(1f, () => character.Move(Vector3.zero, Time.deltaTime));
+            var floor = feet.Select(f => f.position.y).ToArray();
+            void Step(float speed) => go.transform.position += character.Move(go.transform.forward * speed, Time.deltaTime) * Time.deltaTime;
+            yield return Hold(1f, () => Step(run));
+            // a stop, the body stands, its feet step under the pose ... and the input comes back at once: the body goes,
+            // it does not wait for the steps (a stop's settle held the body ~0.4 s)
+            var contacts = new Contacts(feet, floor);
+            for (var t = 0f; t < 0.6f; t += Time.deltaTime) { Step(0f); yield return null; contacts.Sample(); }
+            var from = go.transform.position;
+            var moved = -1f;
+            for (var t = 0f; t < 1f && moved < 0f; t += Time.deltaTime)
+            {
+                Step(run);
+                yield return null;
+                contacts.Sample();
+                if (Vector3.ProjectOnPlane(go.transform.position - from, Vector3.up).magnitude > 0.05f * go.transform.lossyScale.y) moved = t + Time.deltaTime;
+            }
+            Debug.Log($"[characters] {path}: stop 0.6 s then go: the body moved 5 cm {moved:0.00} s after the input; {contacts}");
+            Assert.Greater(moved, 0f, "the body did not go again within 1 s of the input after a stop");
+            Assert.LessOrEqual(moved, 0.2f, $"the body went {moved:0.00} s after the input: it waited for the stop's steps");
+        }
+
+        [UnityTest]
+        public IEnumerator Turn_asked_while_coasting_brakes_then_turns([ValueSource(nameof(Prefabs))] string path)
+        {
+            yield return Spawn(path);
+            if (!character.travelWithThePose) Assert.Ignore("travelWithThePose is off");
+            var feet = Feet(animator);
+            if (feet.Length < 2) Assert.Ignore("no feet to read the ground from");
+            var run = character.SpeedOf("run") > 0f ? character.SpeedOf("run") : character.TopSpeed;
+            yield return Hold(1f, () => character.Move(Vector3.zero, Time.deltaTime));
+            var floor = feet.Select(f => f.position.y).ToArray();
+            for (var t = 0f; t < 1f; t += Time.deltaTime)
+            {
+                var v = character.TurnThenMove(Vector3.forward * run, Time.deltaTime, out var yaw);
+                go.transform.Rotate(0f, yaw, 0f);
+                go.transform.position += v * Time.deltaTime;
+                yield return null;
+            }
+            // the way back, asked at a run: the legs brake, the body coasts straight (no yaw while it coasts: the held
+            // feet would twist), then it turns and runs back
+            var contacts = new Contacts(feet, floor);
+            var from = go.transform.position;
+            float coast = 0f, back = -1f, worst = 0f;
+            for (var t = 0f; t < 3f; t += Time.deltaTime)
+            {
+                var coasting = character.Coasting;
+                var v = character.TurnThenMove(Vector3.back * run, Time.deltaTime, out var yaw);
+                // (still carried ahead by the run: not yet the run back, which turns at turnRate as it goes)
+                if (coasting && v.z > 0.05f && Mathf.Abs(yaw) > 0.01f) worst = Mathf.Max(worst, Mathf.Abs(yaw));
+                go.transform.Rotate(0f, yaw, 0f);
+                go.transform.position += v * Time.deltaTime;
+                yield return null;
+                if (back < 0f) contacts.Sample();
+                if (back < 0f && v.z >= 0f) coast = Mathf.Max(coast, go.transform.position.z - from.z);
+                if (back < 0f && v.z < -0.5f * run) back = t + Time.deltaTime;
+            }
+            Debug.Log($"[characters] {path}: a turn back asked at a run: coasted {coast:0.00} m, running back at half speed {back:0.00} s after; {contacts}");
+            Assert.AreEqual(0f, worst, 0.001f, $"the body yawed {worst:0.0} degrees in a frame while it still coasted");
+            Assert.Greater(back, 0f, "the body never ran back within 3 s");
+            Assert.LessOrEqual(back, 1.5f, $"the body ran back {back:0.00} s after the input: too slow");
+            Assert.LessOrEqual(coast, 0.4f * go.transform.lossyScale.y, $"the body coasted {coast:0.00} m before it turned");
+            Assert.LessOrEqual(contacts.Worst, 0.03f * go.transform.lossyScale.y, $"a planted foot slid in the turn: {contacts}");
         }
 
         [UnityTest]

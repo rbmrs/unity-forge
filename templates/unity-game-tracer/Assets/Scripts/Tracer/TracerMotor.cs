@@ -39,7 +39,7 @@ namespace __PROJECT__.Tracer
         [SerializeField] float moveAlignDegrees = 40f;
         [Tooltip("Animation drives movement: no translation while an action plays, turn before moving. False: the free motor.")]
         [SerializeField] bool actionLocksMovement = true;
-        [Tooltip("Seconds the travel speed takes to come up from 0 after an action or a turn (the locomotion blend).")]
+        [Tooltip("Seconds the travel speed takes to come up from 0 after an action or a turn (the locomotion blend). Unused with a bridge that travels with the pose (CharacterAnimator.travelWithThePose): its Move ramps the speed by what the legs show.")]
         [SerializeField] float travelRamp = 0.15f;
         [Tooltip("How far in front of the body an attack reaches, in metres.")]
         [SerializeField] float reach = 1.4f;
@@ -56,6 +56,7 @@ namespace __PROJECT__.Tracer
         System.Reflection.PropertyInfo isActing, canCancel;
         Action cancelAction;                            // the bridge's CancelAction, when its version has it
         Func<Vector3, float, Vector3> moveReturning;     // the bridge's Move that returns the velocity to travel by
+        System.Reflection.FieldInfo travelWithThePose;   // the bridge's own ramp: Move returns the speed the legs show
         int locomotionHash;
         bool hasLocomotion;
         string phase = "idle";
@@ -104,8 +105,13 @@ namespace __PROJECT__.Tracer
             var moveInfo = t.GetMethod("Move", new[] { typeof(Vector3), typeof(float) });
             if (moveInfo != null && moveInfo.ReturnType == typeof(Vector3))
                 moveReturning = (Func<Vector3, float, Vector3>)Delegate.CreateDelegate(typeof(Func<Vector3, float, Vector3>), character, moveInfo);
+            travelWithThePose = t.GetField("travelWithThePose");
             locomotionHash = Animator.StringToHash("Locomotion");
         }
+
+        /// <summary>The bridge's Move returns the velocity the locomotion pose shows (its travelWithThePose): the body
+        /// speeds up with the legs, so the motor does not ramp the speed it asks for as well.</summary>
+        bool PoseRamps => moveReturning != null && travelWithThePose != null && (bool)travelWithThePose.GetValue(character);
 
         /// <summary>An action plays: the bridge's IsActing (when its version has it), an action layer, or, for a set
         /// whose actions play on the base layer, the base layer away from Locomotion while the body stands on the ground.</summary>
@@ -209,20 +215,27 @@ namespace __PROJECT__.Tracer
             Turning = actionLocksMovement && !Acting && moving && !strafe && (off > moveAlignDegrees || character.IsTurning);
             if (Acting || Turning || !onLocomotion) speed = 0f;
             if (!actionLocksMovement) Turning = false;
-            // after a hold or a turn the speed ramps up from 0 with the locomotion blend (no full speed on a still pose)
+            // after a hold or a turn the speed ramps up from 0 with the locomotion blend (no full speed on a still pose):
+            // a bridge that travels with the pose ramps it itself, by the speed the legs show (a 0.15 s ramp here
+            // reached run speed while the pose still stood: the planted foot skated 29 cm)
             travel = speed > 0f ? Mathf.MoveTowards(travel, 1f, dt / Mathf.Max(0.01f, travelRamp)) : 0f;
-            if (actionLocksMovement) speed *= travel;
+            if (actionLocksMovement && !PoseRamps) speed *= travel;
 
             // a turn clip's root rotation since the last frame: the body turns by it (every frame, or it snaps back)
             var clipYaw = character.TakeTurn();
-            if (!Acting && look.sqrMagnitude > 1e-4f)
+            // a turn asked while the body still coasts with its legs (the bridge's travelWithThePose): the legs brake and
+            // the body turns once it stands (a turn while it coasted twisted the held feet and slid it sideways)
+            var coasting = actionLocksMovement && Turning && character.Coasting;
+            if (coasting) character.BrakeForTurn();
+            if (!Acting && !coasting && look.sqrMagnitude > 1e-4f)
             {
                 // turning before a move: face the move, not a face target
                 var want = Turning ? wish : look;
                 var signed = Vector3.SignedAngle(transform.forward, want, Vector3.up);
                 // standing, the bridge turns the body: its turn clip when the set has one (TurnInPlace), else a turn at
                 // its standing rate while it steps the feet (StandingTurnRate): never a free pivot on the idle pose
-                var standing = actionLocksMovement && speed <= 0f;
+                // (a stop that still coasts with the legs, travelWithThePose, does not stand yet)
+                var standing = actionLocksMovement && speed <= 0f && GroundSpeed < 0.1f;
                 if (standing && (character.IsTurning || (Turning && character.TurnInPlace(signed))))
                     transform.Rotate(0f, clipYaw, 0f);
                 else
